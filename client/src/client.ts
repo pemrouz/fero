@@ -20,6 +20,7 @@ import { type Collected, collected, leaseMs, randomBytes } from './world.ts'
 import { type Printer, type Sink, printer, stderr } from './fault.ts'
 import { Unread } from './unread.ts'
 import { EMPTY, END_CODE, STALE_ATTEMPT } from './codec/code.ts'
+import { sameBytes } from './codec/num.ts'
 import { type Answer, readAnswer } from './codec/answer.ts'
 import { ANSWER, DELTA, END, HELLO, LISTING, MESSAGE_HEAD, PING, SNAP, type Message } from './codec/frame.ts'
 import { readHello, readPing } from './codec/link.ts'
@@ -584,12 +585,18 @@ export class Client {
   /**
    * `fero.drop(name)`: resolves once the table is gone, or where each of `hosts` has none of that
    * name; rejects `timeout` after `timeout` ms. What has the table open here ends, as anywhere else.
+   * `named` is called once a server said which table it is.
    */
-  drop(name: string, hosts: readonly string[], rendezvous: readonly string[], timeout: number): Promise<void> {
+  drop(name: string, hosts: readonly string[], rendezvous: readonly string[], timeout: number, named = (): void => {}): Promise<void> {
     const h = this.hold(this.resource(name, hosts, rendezvous))
     return new Promise((ok, no) => {
-      this.#opens.drop(h.res, timeout, (why) => {
-        if (why === null) this.#removed(h.res)
+      this.#opens.drop(h.res, timeout, named, (why, id) => {
+        if (why === null) {
+          this.#removed(h.res)
+          // The name may have been opened anew meanwhile.
+          const now = this.#opens.get(name)
+          if (now !== undefined && id !== null && sameBytes(now.id, id)) this.#removed(now)
+        }
         this.release(h)
         if (why === null) ok()
         else no(why)

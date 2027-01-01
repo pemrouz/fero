@@ -27,7 +27,7 @@ use wire::answer::DONE;
 use wire::code::{BAD_NAME, DROPPED, RETRY, WRONG_CLUSTER};
 use wire::num::{ix, len64};
 use wire::step::said;
-use wire::system::{put_drop, put_record, Body, DropStep, System};
+use wire::system::{put_drop, put_record, Body, DropStep, System, SystemAsk};
 use wire::Reader;
 
 use crate::consensus::{Drive, ELECTION_TICK};
@@ -106,7 +106,7 @@ impl Group {
 #[derive(Debug, Default)]
 pub(crate) struct Drops {
     of: BTreeMap<u64, Under>,
-    /// In the order asked, as the store answers them.
+    /// In the order asked, as the store answers them: one an id.
     looks: VecDeque<Look>,
     /// The tables whose drop the main thread is to hear of at the next
     /// gather.
@@ -117,16 +117,28 @@ pub(crate) struct Drops {
 }
 
 /// An id the store was asked about, and what waits: its link, its number
-/// there, and what it is.
+/// there, and what it is. What came after that ask waits for the `next`,
+/// since the id may have been marked in between.
 #[derive(Debug)]
 struct Look {
     id: [u8; 16],
     waits: Vec<(u32, u64, Late)>,
+    next: Vec<(u32, u64, Late)>,
 }
 
-/// What names the id of a table not open here.
+impl Look {
+    fn keep(&mut self, mut waits: impl FnMut(&(u32, u64, Late)) -> bool) {
+        self.waits.retain(&mut waits);
+        self.next.retain(&mut waits);
+    }
+}
+
+/// What names the id of a table not open here, or waits for the store's word
+/// on one that is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Late {
+    /// An ask which table a drop by its name is of: the one open here.
+    Name,
     /// An ask, or an open's or a link's check.
     Ask,
     /// An ask to drop it.
@@ -193,13 +205,13 @@ impl Drops {
     /// Link `link` is down: its asks wait no more.
     pub(crate) fn left(&mut self, link: u32) {
         self.of.values_mut().for_each(|u| u.asks.retain(|a| a.0 != link));
-        self.looks.iter_mut().for_each(|l| l.waits.retain(|w| w.0 != link));
+        self.looks.iter_mut().for_each(|l| l.keep(|w| w.0 != link));
     }
 
     /// Sub `sub` on `link` ended: it waits no more.
     pub(crate) fn sub_ended(&mut self, link: u32, sub: u64) {
         let it = |w: &(u32, u64, Late)| (w.0, w.1) == (link, sub) && matches!(w.2, Late::Sub(_));
-        self.looks.iter_mut().for_each(|l| l.waits.retain(|w| !it(w)));
+        self.looks.iter_mut().for_each(|l| l.keep(|w| !it(w)));
     }
 
     /// A line of the drop of the table numbered `number` is in its home
@@ -207,6 +219,12 @@ impl Drops {
     pub(crate) fn seen(&mut self, number: u64) {
         self.of.entry(number).or_default();
     }
+}
+
+/// The ask of the store whether the id of the table numbered `number`, or 0
+/// for one not open here, is marked.
+fn look(number: u64, name: &str, id: [u8; 16]) -> StoreAsk {
+    StoreAsk { resource: number, form: LOOK, name: String::from(name), id, group: None }
 }
 
 /// The system record of `step`, as a log holds it.
@@ -218,37 +236,49 @@ fn line(step: DropStep) -> Vec<u8> {
 }
 
 impl Node {
-    /// An ask to drop table `id`, from a client or the line, on `link`: it
-    /// waits here until the table is gone. One of a table not open is told
-    /// to ask again, by its name, or that it is gone; one of fero's own is
-    /// refused.
-    pub(crate) fn drop_asked(&mut self, link: u32, ask: u64, id: &[u8; 16], out: &mut NodeOut) {
-        let Some(&number) = self.ids.get(id) else {
-            self.late(id, (link, ask, Late::Drop), out);
+    /// A client's or the line's ask `a` to drop a table, on `link`. By its
+    /// name, it is told the id of the one open here, once the store says
+    /// that it is not one dropped before. By its id, it waits here until the
+    /// table is gone; one of a table not open is told to ask again, by its
+    /// name, or that it is gone. One of fero's own is refused.
+    pub(crate) fn drop_asked(&mut self, link: u32, a: &SystemAsk<'_>, out: &mut NodeOut) {
+        let (ask, named) = (a.ask, a.check.is_some());
+        let Some(number) = self.found(a.check, &a.resource) else {
+            self.not_open((link, ask, Late::Drop), a.check, &a.resource, out);
             return;
         };
-        if self.resources[&number].name.starts_with('#') {
+        let r = &self.resources[&number];
+        if r.name.starts_with('#') {
             self.answer_code(link, ask, BAD_NAME, None, out);
             return;
         }
-        if self.lost_says(number, (link, ask), link & LOCAL != 0, false, out) {
+        let id = r.id;
+        if self.lost_says(number, (link, ask), named || link & LOCAL != 0, named, out) {
+            return;
+        }
+        if named {
+            self.late(&id, (link, ask, Late::Name), out);
             return;
         }
         self.drops.of.entry(number).or_default().asks.push((link, ask));
     }
 
-    /// `what` names `id`, of no table open here: it waits for the store to
-    /// say whether that was dropped, asked once for all that wait meanwhile.
+    /// `what` waits for the store to say whether the table `id` was dropped:
+    /// asked once for all of one step, and once more for all that come
+    /// before its word.
     #[cold]
     pub(crate) fn late(&mut self, id: &[u8; 16], what: (u32, u64, Late), out: &mut NodeOut) {
         if let Some(l) = self.drops.looks.iter_mut().find(|l| l.id == *id) {
-            l.waits.push(what);
+            let asked = out.stores.iter().any(|s| (s.resource, s.form) == (0, LOOK) && s.id == *id);
+            (if asked { &mut l.waits } else { &mut l.next }).push(what);
             return;
         }
-        let mut waits = Vec::new();
-        waits.push(what);
-        self.drops.looks.push_back(Look { id: *id, waits });
-        out.stores.push(StoreAsk { resource: 0, form: LOOK, name: String::new(), id: *id, group: None });
+        self.look_up(*id, alloc::vec![what], out);
+    }
+
+    fn look_up(&mut self, id: [u8; 16], waits: Vec<(u32, u64, Late)>, out: &mut NodeOut) {
+        self.drops.looks.push_back(Look { id, waits, next: Vec::new() });
+        out.stores.push(look(0, "", id));
     }
 
     /// The store's word on the id asked about longest ago, `gone` when it is
@@ -257,14 +287,25 @@ impl Node {
     fn looked(&mut self, gone: [u8; 16], out: &mut NodeOut) {
         let Some(l) = self.drops.looks.pop_front() else { return };
         let gone = l.id == gone;
+        let open = self.ids.get(&l.id).copied();
+        // One dropped before, and open here still, goes now.
+        if let Some(number) = open.filter(|_| gone) {
+            self.drops.of.entry(number).or_default().gone = true;
+        }
+        if !l.next.is_empty() {
+            self.look_up(l.id, l.next, out);
+        }
         for (link, n, what) in l.waits {
             let code = match what {
                 Late::Drop if gone => DONE,
+                Late::Name if open.is_some() && !gone => DONE,
+                Late::Name => RETRY,
                 _ if gone => DROPPED,
                 Late::Ask => WRONG_CLUSTER,
                 Late::Drop | Late::Sub(_) => RETRY,
             };
             match what {
+                Late::Name => self.answer_code(link, n, code, open.filter(|_| code == DONE), out),
                 Late::Ask | Late::Drop => self.answer_code(link, n, code, None, out),
                 Late::Sub(group) => self.sub_over((link, n), group_no(0, group), code, None),
             }
@@ -273,7 +314,7 @@ impl Node {
 
     /// The store's answer to an ask of this file: the id of the table
     /// numbered `number` is marked; for a look, only when `id` is it.
-    /// Number 0 is of none open ([`Node::late`]).
+    /// Number 0 is for what waits ([`Node::late`]).
     pub(crate) fn drop_stored(&mut self, number: u64, form: u8, id: [u8; 16], out: &mut NodeOut) {
         if number == 0 {
             return self.looked(id, out);
@@ -291,19 +332,14 @@ impl Node {
     /// after as long. The others may have dropped it while this one was
     /// away, and a group that closed tells no one any more.
     pub(crate) fn drop_looks(&mut self, out: &mut NodeOut) {
+        let wait = self.grow.again_ms();
         for (number, at) in &mut self.drops.unled {
             if self.now < at.saturating_add(wait) {
                 continue;
             }
             *at = self.now;
             if let Some(r) = self.resources.get(number) {
-                out.stores.push(StoreAsk {
-                    resource: *number,
-                    form: LOOK,
-                    name: r.name.clone(),
-                    id: r.id,
-                    group: None,
-                });
+                out.stores.push(look(*number, &r.name, r.id));
             }
         }
     }
@@ -340,7 +376,6 @@ impl Node {
         let Some(at) = at else {
             // The first line, for the asks that wait: from the home's
             // leader, whoever that is, unless it is at the log end here.
-        let wait = self.grow.again_ms();
             let asks = !u.asks.is_empty() && home.is_none_or(|g| !g.is_shut());
             let due = asks && u.due(Line::Asked, now, wait);
             if due {

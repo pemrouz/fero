@@ -223,6 +223,7 @@ const CASES: &[&str] = &[
     "bad-heal-sys-trailing",
     "heal-ask-system",
     "heal-ask-system-drop",
+    "heal-ask-system-drop-name",
     "heal-ask-system-founding",
     "heal-ask-system-told",
     "bad-heal-ask-system-before",
@@ -231,6 +232,7 @@ const CASES: &[&str] = &[
     "bad-heal-ask-system-code-1",
     "bad-heal-ask-system-copy",
     "bad-heal-ask-system-count-0",
+    "bad-heal-ask-system-drop-name-id",
     "bad-heal-ask-system-field-path",
     "bad-heal-ask-system-floor",
     "bad-heal-ask-system-gone",
@@ -762,13 +764,20 @@ fn ask_system(verb: u8, flags: u8, body: &[u8]) -> Result<(String, Vec<u8>), Ref
         system::Body::Drop(step) => {
             let mut body = Vec::new();
             system::put_drop(&mut body, step);
-            system::put_system_ask_of(&mut out, a.ask, &a.resource, a.time_left, &body)?;
+            match &a.check {
+                Some(c) => system::put_drop_by_name(&mut out, a.ask, c, a.time_left)?,
+                None => system::put_system_ask_of(&mut out, a.ask, &a.resource, a.time_left, &body)?,
+            }
             format!("\"drop\":{}", drop_json(step))
         }
         _ => return Err(Refused::BadCode),
     };
+    let check = a.check.map_or(String::new(), |c| {
+        let name = format!("{{\"name\":{},\"version\":{},", text(c.name), c.version);
+        format!("\"check\":{name}\"incarnation\":{}}},", num(c.incarnation))
+    });
     let line = format!(
-        "{{\"form\":\"raft\",\"shape\":\"ask-system\",\"ask\":{},\"resource\":{},\"time_left\":{},{record}}}",
+        "{{\"form\":\"raft\",\"shape\":\"ask-system\",\"ask\":{},\"resource\":{},{check}\"time_left\":{},{record}}}",
         num(a.ask),
         hex(&a.resource),
         num(a.time_left)
@@ -1099,7 +1108,7 @@ fn every_heal_file_reads_as_its_meaning_and_writes_back_or_is_refused_by_name() 
             Err(e) => panic!("{e}"),
         }
     }
-    assert!(good == 90 && bad == 205, "{good} good and {bad} bad files");
+    assert!(good == 91 && bad == 206, "{good} good and {bad} bad files");
 }
 
 #[test]

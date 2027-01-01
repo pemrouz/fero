@@ -878,6 +878,25 @@ pub struct Check<'a> {
     pub incarnation: u64,
 }
 
+/// Appends a check (field 4).
+pub(crate) fn put_check(out: &mut Vec<u8>, c: &Check<'_>) {
+    put_text(out, c.name);
+    out.push(c.version);
+    put_varint(out, c.incarnation);
+}
+
+impl<'a> Reader<'a> {
+    /// Field 4, where `flags` say that there is one.
+    pub(crate) fn check(&mut self, flags: u8) -> Result<Option<Check<'a>>, Refused> {
+        if flags & HAS_CHECK == 0 {
+            return Ok(None);
+        }
+        let name = self.text()?;
+        let version = self.u8()?;
+        Ok(Some(Check { name, version, incarnation: self.varint()? }))
+    }
+}
+
 /// A call's method and argument (SHAPES 7.5 field 18).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Call<'a> {
@@ -939,10 +958,8 @@ pub fn begin_ask(out: &mut Vec<u8>, h: &AskHead<'_>) -> u64 {
     put_varint(out, h.ask);
     out.push(h.kind.code());
     out.extend_from_slice(&h.resource);
-    if let Some(c) = h.check {
-        put_text(out, c.name);
-        out.push(c.version);
-        put_varint(out, c.incarnation);
+    if let Some(c) = &h.check {
+        put_check(out, c);
     }
     crate::num::put_u64(out, h.stream);
     put_varint(out, h.number);
@@ -1113,13 +1130,7 @@ pub fn ask<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Ask<'a>, Re
         _ => return Err(Refused::BadCode),
     };
     let resource = r.take16()?;
-    let check = if flags & HAS_CHECK != 0 {
-        let name = r.text()?;
-        let version = r.u8()?;
-        Some(Check { name, version, incarnation: r.varint()? })
-    } else {
-        None
-    };
+    let check = r.check(flags)?;
     let stream = r.u64()?;
     let number = r.varint()?;
     let floor = r.varint()?;

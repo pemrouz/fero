@@ -27,7 +27,7 @@ import { crc32, crcUpdate } from './codec/crc.ts'
 import { type Hello, type Role, putHello, putQuestion } from './codec/link.ts'
 import { putCredit } from './codec/flow.ts'
 import { putDropAsk } from './codec/heal.ts'
-import { type AskBody, type AskHead, beginAsk, putAskBody } from './codec/ask.ts'
+import { type AskBody, type AskHead, beginAsk, type Check, putAskBody } from './codec/ask.ts'
 import { type Hint } from './opens.ts'
 import { type Attempt } from './attempt.ts'
 import { type Sub } from './subs.ts'
@@ -126,8 +126,8 @@ export class Link {
     })
   }
 
-  /** Puts the ask that removes the table whose id is `id` (spec/DROP.md 2), as `ask` puts any. */
-  drop(id: Uint8Array, timeLeft: number, sent: Sent): void { this.#ask(sent, (ask) => { putDropAsk(this.#out, ask, id, timeLeft) }) }
+  /** Puts the ask that removes the table whose id is `of`, or that has a check's told (spec/DROP.md 2), as `ask` puts any. */
+  drop(of: Uint8Array | Check, timeLeft: number, sent: Sent): void { this.#ask(sent, (ask) => { putDropAsk(this.#out, ask, of, timeLeft) }) }
 
   #ask(sent: Sent, put: (ask: number) => void): number {
     if (this.state !== 'up') throw new Error(`fero: an ask put on link ${this.id}, which is not up`)

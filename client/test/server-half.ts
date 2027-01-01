@@ -18,6 +18,7 @@
 // right, which the leader judges.
 //
 // **An answer** is the debugger's to write too, so its writer is there.
+import { type Check } from '../src/codec/ask.ts'
 import { type Head, CRC_LEN, ENTRY_RECORDS, HEAD } from '../src/codec/batch.ts'
 import { type Step, HAS_MARK, HAS_MORE, changeBits, putChange, putSteps, step, whole } from '../src/codec/change.ts'
 import { crc32 } from '../src/codec/crc.ts'
@@ -420,8 +421,8 @@ export const readCredit = (body: Uint8Array): Credit => {
   return { sub, bytes }
 }
 
-/** An ask to remove a table (spec/DROP.md 6): the table's id, and the time the client still waits. It names no resource check. */
-export interface DropAsk { ask: { ask: number, check: null }, id: Uint8Array, timeLeft: number }
+/** An ask to remove a table (spec/DROP.md 6): the table's id, or a check that asks for it, its id then zeros; and the time the client still waits. */
+export interface DropAsk { ask: { ask: number, check: Check | null }, id: Uint8Array, timeLeft: number }
 
 /** An ASK's body as one to remove a table, or null for an ask of another kind, which the client's own codec reads. */
 export const readDropAsk = (body: Uint8Array): DropAsk | null => {
@@ -429,9 +430,10 @@ export const readDropAsk = (body: Uint8Array): DropAsk | null => {
   const ask = r.varint()
   if (r.u8() !== 6) return null
   const id = r.take(16).slice()
+  const check = id.every((b) => b === 0) ? { name: readText(r), version: r.u8(), incarnation: r.varint() } : null
   // Fields 5 to 8 and 19: a stream's number and four counts.
   r.take(12)
-  return { ask: { ask, check: null }, id, timeLeft: r.varint() }
+  return { ask: { ask, check }, id, timeLeft: r.varint() }
 }
 
 /** Puts a PING message. A refusal leaves the writer as it was. */

@@ -46,7 +46,7 @@ use alloc::vec::Vec;
 use rule::rule;
 use wire::answer::{put_answer, put_check_answer, put_granted, Answer as Said, Group as CheckGroup, Member, Run};
 use wire::answer::{Grant, DONE, NO_LEADER_HINT, WRONG_CLUSTER};
-use wire::ask::{ask as read_ask, Ask, AskKind, AskParts, Item};
+use wire::ask::{ask as read_ask, Ask, AskKind, AskParts, Check, Item};
 use wire::code::{BAD_PATH, DROPPED, METHODS_ONLY, RETRY};
 use wire::frame::{self, ANSWER, ASK, CAP, CREDIT, END, HEAD, SUB};
 use wire::line::call::OPEN;
@@ -224,6 +224,36 @@ impl Node {
         Said { moved_to: to, retry_after: wait, ..said(ask, code) }
     }
 
+    /// The table open here that an ask's check names, or else its id.
+    pub(crate) fn found(&self, check: Option<Check<'_>>, id: &[u8; 16]) -> Option<u64> {
+        let Some(c) = check else { return self.ids.get(id).copied() };
+        let number = self.names.get(c.name).copied()?;
+        let same = *id == [0; 16] || *id == self.resources[&number].id;
+        (c.version == VERSION && c.incarnation == 0 && same).then_some(number)
+    }
+
+    /// The ask `what`, whose table is not open here, is told so.
+    pub(crate) fn not_open(
+        &mut self,
+        what: (u32, u64, Late),
+        check: Option<Check<'_>>,
+        id: &[u8; 16],
+        out: &mut NodeOut,
+    ) {
+        let (link, ask, _) = what;
+        if self.early(link, check, id) {
+            // An open that waits for a table a live server holds sends
+            // the client there (spec/DISK.md 2.10).
+            let holder: String = check.and_then(|c| self.opens.holder(c.name)).unwrap_or_default().into();
+            self.answer_with(link, &self.sent_on(ask, &holder, false), None, None, out);
+        } else if *id != [0; 16] {
+            // The table it had, maybe dropped since (spec/DROP.md 2).
+            self.late(id, what, out);
+        } else {
+            self.answer_code(link, ask, WRONG_CLUSTER, None, out);
+        }
+    }
+
     /// The ask `(link, number)` of a table lost: the client goes to the
     /// server that holds it, if one lives (spec/DISK.md 2.6), but for one
     /// that can be answered `here` while the table is followed (2.13).
@@ -281,26 +311,10 @@ impl Node {
         out: &mut NodeOut,
     ) {
         // 1. The resource check, or field 3's id.
-        let found = match a.check {
-            Some(c) => self.names.get(c.name).copied().filter(|n| {
-                let id = self.resources[n].id;
-                c.version == VERSION && c.incarnation == 0 && (a.resource == [0; 16] || a.resource == id)
-            }),
-            None => self.ids.get(&a.resource).copied(),
-        };
+        let found = self.found(a.check, &a.resource);
         let dead = self.drops.shut(found);
         let Some(number) = found else {
-            if self.early(link, a) {
-                // An open that waits for a table a live server holds sends
-                // the client there (spec/DISK.md 2.10).
-                let holder: String = a.check.and_then(|c| self.opens.holder(c.name)).unwrap_or_default().into();
-                self.answer_with(link, &self.sent_on(a.ask, &holder, false), None, None, out);
-            } else if a.resource != [0; 16] {
-                // The table it had, maybe dropped since (spec/DROP.md 2).
-                self.late(&a.resource, (link, a.ask, Late::Ask), out);
-            } else {
-                self.answer_code(link, a.ask, WRONG_CLUSTER, None, out);
-            }
+            self.not_open((link, a.ask, Late::Ask), a.check, &a.resource, out);
             return;
         };
         let owed = a.check.is_some();
@@ -620,11 +634,11 @@ impl Node {
     /// or has no more. A client's id alone will not do, since the client
     /// may be of another cluster. A search, with no allocation and no disk
     /// read.
-    fn early(&self, link: u32, a: &Ask<'_>) -> bool {
-        let Some(c) = a.check else {
+    fn early(&self, link: u32, check: Option<Check<'_>>, id: &[u8; 16]) -> bool {
+        let Some(c) = check else {
             return self.links.role(link) == Some(Role::Member);
         };
-        c.version == VERSION && c.incarnation == 0 && self.opens.early(c.name, &a.resource)
+        c.version == VERSION && c.incarnation == 0 && self.opens.early(c.name, id)
     }
 
     /// The front's record of line call `call` (tape kind 24): an open or

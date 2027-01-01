@@ -14,8 +14,9 @@
 //!   asks the store.
 
 use kernel::opens::{FREE, LEAVE, LOOK, MARK};
+use wire::ask::Check;
 use wire::code::DROPPED;
-use wire::system::{put_drop, put_system_ask_of, Body, DropStep, System};
+use wire::system::{put_drop, put_drop_by_name, put_system_ask_of, Body, DropStep, System};
 use wire::Reader;
 
 use super::call::call;
@@ -39,6 +40,13 @@ fn drop_of(ask: u64, id: &[u8; 16]) -> Vec<u8> {
     let (mut body, mut out) = (Vec::new(), Vec::new());
     put_drop(&mut body, DropStep::Closed);
     put_system_ask_of(&mut out, ask, id, 1000, &body).unwrap();
+    out
+}
+
+/// The ask which table of the name [`NAME`] a drop is of.
+fn drop_name(ask: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    put_drop_by_name(&mut out, ask, &Check { name: NAME, version: 1, incarnation: 0 }, 1000).unwrap();
     out
 }
 
@@ -304,8 +312,9 @@ fn n_drop_a_reader_hears_that_the_table_was_dropped() {
 }
 
 /// Who names a table that is not open here hears by the store's mark whether
-/// it was dropped, looked for once for all that wait: the check of an open
-/// or of a link, a write, a drop asked again and a reader.
+/// it was dropped, looked for once for all of a step, and once more for all
+/// that come before the word: the check of an open or of a link, a write, a
+/// drop asked again and a reader.
 #[test]
 fn n_drop_who_comes_late_hears_it_by_the_stores_mark() {
     let mut t = T::made(&NodeOpts { ids: &[], ..OPTS });
@@ -316,15 +325,16 @@ fn n_drop_who_comes_late_hears_it_by_the_stores_mark() {
         let word = if dropped { id() } else { [0; 16] };
         assert_eq!(t.messages(1, &[check(n), w(n + 1, 0, 1).plain().bytes(), drop_ask(n + 2)].concat()), []);
         assert_eq!(stores(&t), [LOOK], "one look for all");
-        // Meanwhile one more comes, and one whose link then goes.
+        // One more comes before the word, and one whose link then goes.
         assert_eq!(t.messages(1, &check(n + 3)), []);
         t.client(2);
         assert_eq!(t.messages(2, &check(0)), []);
         assert_eq!(stores(&t), []);
         t.step(NodeIn::LinkDown { link: 2 });
         answer(&mut t, 0, LOOK, word);
-        let want = [(0, code), (1, code), (2, drop), (3, code)].map(|(ask, c)| a(1, n + ask, c).sent());
+        let want = [(0, code), (1, code), (2, drop)].map(|(ask, c)| a(1, n + ask, c).sent());
         assert_eq!(t.sent(), want);
+        assert_eq!(t.store_says(dropped, T::sent), [a(1, n + 3, code).sent()]);
         // Two readers, one of them gone before the word.
         t.frame(1, &framed(&[whole(n + 1, 0), whole(n + 2, 1), end_msg(n + 1)].concat(), 1));
         assert_eq!(stores(&t), [LOOK]);
@@ -332,6 +342,30 @@ fn n_drop_who_comes_late_hears_it_by_the_stores_mark() {
         assert_eq!(ends(&t, 1), [(n + 2, end, None)]);
     }
     t.done();
+}
+
+/// A drop by name is told the table open here only once the store says that
+/// it was not dropped before; one that was closes here, and the drop asks
+/// again. Two that come after the store was asked wait for its next word. By
+/// then a drop may be under way: the table is still the one of that name.
+#[test]
+fn n_drop_by_name_is_told_no_table_dropped_before() {
+    let mut t = dropping(0);
+    t.client(2);
+    let named = |ask| a(1, ask, DONE).hints(ME);
+    assert_eq!(t.messages(1, &drop_name(3)), []);
+    assert_eq!(stores(&t), [LOOK]);
+    assert_eq!(t.messages(1, &drop_name(4)), []);
+    assert_eq!(t.messages(2, &drop_name(0)), []);
+    assert_eq!(stores(&t), [], "the next word is for both");
+    answer(&mut t, 0, LOOK, [0; 16]);
+    assert_eq!(t.sent(), [named(3).sent()]);
+    assert_eq!(t.store_says(true, T::sent), [a(1, 4, RETRY).sent(), a(1, 0, DONE).sent(), a(2, 0, RETRY).sent()]);
+    t.tick(20 * TICK);
+    assert!(items(&t.take(1 << 16)).iter().any(|i| i.0 == GONE), "it closes here");
+    let mut t = T::made(&NodeOpts { ids: &[], ..OPTS });
+    t.client(1);
+    assert_eq!(t.messages(1, &drop_name(0)), [a(1, 0, WRONG_CLUSTER).sent()], "none is open here");
 }
 
 /// A copy that may not stand for election never misses its leader by one.

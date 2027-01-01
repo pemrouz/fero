@@ -46,6 +46,7 @@
 use alloc::vec::Vec;
 
 use crate::answer::Run;
+use crate::ask::{put_check, Check, HAS_CHECK};
 use crate::frame::{begin_message, end_message, ASK};
 use crate::num::{len64, put_u16, put_u32, put_u64, put_varint};
 use crate::raft_heal::{put_peers, Peers};
@@ -673,6 +674,8 @@ pub struct SystemAsk<'a> {
     pub ask: u64,
     /// Field 3: the resource.
     pub resource: [u8; 16],
+    /// Field 4: of a drop that names its table and no id yet, the name.
+    pub check: Option<Check<'a>>,
     /// Field 9: the time left, in milliseconds.
     pub time_left: u64,
     /// The record it carries: a group record or a step of a drop.
@@ -693,7 +696,7 @@ pub fn put_system_ask(
     time_left: u64,
     g: &GroupRecord<'_>,
 ) -> Result<(), Refused> {
-    let at = begin_system_ask(out, ask, resource, time_left);
+    let at = begin_system_ask(out, ask, resource, None, time_left);
     put_group(out, g);
     end_message(out, at, 0)
 }
@@ -710,18 +713,38 @@ pub fn put_system_ask_of(
     time_left: u64,
     record: &[u8],
 ) -> Result<(), Refused> {
-    let at = begin_system_ask(out, ask, resource, time_left);
+    let at = begin_system_ask(out, ask, resource, None, time_left);
     out.extend_from_slice(record);
+    end_message(out, at, 0)
+}
+
+/// Appends the `ASK` of kind 6 that asks which table the drop of a name is
+/// of (spec/DROP.md 2): the check alone, no id, with the drop's first line.
+///
+/// # Errors
+/// As [`end_message`].
+pub fn put_drop_by_name(out: &mut Vec<u8>, ask: u64, name: &Check<'_>, time_left: u64) -> Result<(), Refused> {
+    let at = begin_system_ask(out, ask, &[0; 16], Some(name), time_left);
+    put_drop(out, DropStep::Closed);
     end_message(out, at, 0)
 }
 
 /// A kind 6 `ASK`'s head and fields up to its one write's kind byte; the
 /// message's start.
-fn begin_system_ask(out: &mut Vec<u8>, ask: u64, resource: &[u8; 16], time_left: u64) -> u64 {
-    let at = begin_message(out, ASK, 0);
+fn begin_system_ask(
+    out: &mut Vec<u8>,
+    ask: u64,
+    resource: &[u8; 16],
+    check: Option<&Check<'_>>,
+    time_left: u64,
+) -> u64 {
+    let at = begin_message(out, ASK, if check.is_some() { HAS_CHECK } else { 0 });
     put_varint(out, ask);
     out.push(ASK_SYSTEM);
     out.extend_from_slice(resource);
+    if let Some(c) = check {
+        put_check(out, c);
+    }
     put_u64(out, 0);
     // Fields 6, 7, 8, 19, then 9, 10, 11, the path's two counts and 13.
     out.extend_from_slice(&[0, 0, 0, 0]);
@@ -742,7 +765,9 @@ pub fn is_system_ask(body: &[u8]) -> bool {
 /// gave them.
 ///
 /// # Errors
-/// [`Refused::BadFlags`] for any flag; [`Refused::BadCode`] for a kind
+/// [`Refused::BadFlags`] for a flag other than the check's, or a check
+/// beside an id or a record other than a drop's first line;
+/// [`Refused::BadCode`] for a kind
 /// other than 6, a stage past 2 a body code other than 2 and 7, or a
 /// drop's last step;
 /// [`Refused::NotZero`] for stage 1 or 2, or a field 5 to 8, 10, 12 or 19
@@ -752,7 +777,7 @@ pub fn is_system_ask(body: &[u8]) -> bool {
 /// [`Refused::Trailing`] for bytes after the record; and as the
 /// readers of each field and of the record.
 pub fn system_ask(flags: u8, body: &[u8]) -> Result<SystemAsk<'_>, Refused> {
-    if flags != 0 {
+    if flags & !HAS_CHECK != 0 {
         return Err(Refused::BadFlags);
     }
     let mut r = Reader::new(body);
@@ -761,6 +786,7 @@ pub fn system_ask(flags: u8, body: &[u8]) -> Result<SystemAsk<'_>, Refused> {
         return Err(Refused::BadCode);
     }
     let resource = r.take16()?;
+    let check = r.check(flags)?;
     let stream = r.u64()?;
     let number = r.varint()?;
     let floor = r.varint()?;
@@ -806,5 +832,8 @@ pub fn system_ask(flags: u8, body: &[u8]) -> Result<SystemAsk<'_>, Refused> {
     if !r.is_done() {
         return Err(Refused::Trailing);
     }
-    Ok(SystemAsk { ask, resource, time_left, body, record: r.since(from) })
+    if check.is_some() && (resource != [0; 16] || body != Body::Drop(DropStep::Closed)) {
+        return Err(Refused::BadFlags);
+    }
+    Ok(SystemAsk { ask, resource, check, time_left, body, record: r.since(from) })
 }

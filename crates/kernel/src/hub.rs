@@ -581,7 +581,8 @@ impl Router {
         // 7.5).
         if wire::system::is_system_ask(body) {
             let Ok(a) = wire::system::system_ask(flags, body) else { return FRONT };
-            return self.ids.get(&a.resource).and_then(|n| self.open.get(n)).map_or(FRONT, |o| o.threads[0]);
+            let number = a.check.map_or_else(|| self.ids.get(&a.resource), |c| self.names.get(c.name));
+            return number.and_then(|n| self.open.get(n)).map_or(FRONT, |o| o.threads[0]);
         }
         let Ok(a) = read_ask(flags, body, &mut self.keys) else { return FRONT };
         let number = match a.check {

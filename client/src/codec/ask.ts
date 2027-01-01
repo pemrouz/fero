@@ -454,6 +454,15 @@ export interface Check { name: string, version: number, incarnation: number }
 /** A call's method and argument (field 18). */
 export interface Call { method: string, arg: unknown }
 
+/** Puts a check; true when its incarnation is past what a number holds, for the caller to refuse. */
+export const putCheck = (w: Writer, c: Check): boolean => {
+  putText(w, c.name)
+  w.u8(checkUint(c.version, 0xff, 'protocol version'))
+  const wide = isWide(c.incarnation, 'incarnation')
+  w.varint(wide ? 0 : c.incarnation)
+  return wide
+}
+
 /**
  * An ask's stream and its numbers (fields 5, 6, 7 and 10). On a deriver reader's stream (bit 63)
  * the numbers are marks, bigints, and `mark` is true; on any other they are JavaScript numbers
@@ -499,7 +508,7 @@ export type AskHead = Omit<Ask, 'item' | 'more' | 'call'>
 export type AskBody = { kind: 'item', marked: boolean, bytes: Uint8Array, count?: number, tied?: boolean, kept?: boolean } | { kind: 'call', bytes: Uint8Array }
 
 /** ASK's flag bit 0: the resource check (field 4) follows field 3. */
-const HAS_CHECK = 1
+export const HAS_CHECK = 1
 /** The highest answer stage SHAPES 11.6 names: 2, `replicated`. */
 export const STAGE_MAX = 2
 
@@ -568,13 +577,7 @@ const askHead = (w: Writer, a: AskHead, items: number): { at: number, wide: bool
   w.u8(kindCode(a.kind))
   const resource = checkId16(a.resource, 'resource id')
   w.raw(resource)
-  if (a.check !== null) {
-    putText(w, a.check.name)
-    w.u8(checkUint(a.check.version, 0xff, 'protocol version'))
-    const incarnation = isWide(a.check.incarnation, 'incarnation')
-    wide = wide || incarnation
-    w.varint(incarnation ? 0 : a.check.incarnation)
-  }
+  if (a.check !== null && putCheck(w, a.check)) wide = true
   const nb = a.numbers
   if (!(typeof nb.stream === 'bigint' && nb.stream >= 0n && nb.stream < 1n << 64n)) throw new Refused('Unencodable', `a stream of ${String(nb.stream)}`)
   // The numbers' form follows the stream: marks on a deriver reader's stream, and only there.

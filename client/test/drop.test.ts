@@ -157,6 +157,7 @@ test('what has it open hears at once: a write the door refused, one with no answ
   assert.deepEqual(await codes(root(f)[k].set(4)), ['closed', 'refused'])
   assert.deepEqual(await codes(root(f)[k].get()), ['closed', 'refused'])
   assert.equal(await f.close(), true, 'its handle closes as any')
+  s.anew('orders')
   const g = await opened(s)
   assert.notEqual(g, f)
   assert.equal(s.faults.length + s.printed.length, 0)
@@ -261,24 +262,17 @@ test('a server that came later says so at the check, which names the table this 
   assert.deepEqual(s.faults, [])
 })
 
-test('one call removes one table: asked again by its name, it names the one it began with, and hears that it is gone', async () => {
+test('one call removes one table: a server asked next is asked for the one the first gave, not by the name', async () => {
   const s = new Script()
   const p = start(s)
-  s.auto.hints = false
   await answer(s, s.drops[0]!, RETRY)
   s.anew('orders')
-  const n = s.got.length
-  let check: Got | undefined
-  for (let i = 0; i < 40 && check === undefined; i++) {
-    wait(s, 50)
-    check = s.got.slice(n).find((g) => g.ask.check?.name === 'orders')
-  }
-  assert.notDeepEqual(check?.ask.resource, s.idOf('orders'))
-  assert.deepEqual(check?.ask.resource, s.drops[0]!.id)
-  s.reply(check!, { code: DROPPED, check: null })
-  s.flush()
+  for (let i = 0; i < 40 && s.drops.length < 2; i++) wait(s, 50)
+  assert.deepEqual(s.drops[1]!.id, s.drops[0]!.id)
+  await answer(s, s.drops[1]!)
   await p
-  assert.equal(s.drops.length, 1, 'the next table of the name is not asked for')
+  for (let i = 0; i < 20; i++) wait(s, 50)
+  assert.equal(s.drops.length, 2, 'the next table of the name is not asked for')
 })
 
 test('the client\'s stop ends a drop that waits, `closed`', async () => {

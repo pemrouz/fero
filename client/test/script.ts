@@ -53,7 +53,7 @@ export const PROJECT = 'shop'
 export const MEMBERS = ['a', 'b', 'c'] as const
 
 /** 16 bytes, each `n`. */
-const id16 = (n: number): Uint8Array => new Uint8Array(16).fill(n)
+export const id16 = (n: number): Uint8Array => new Uint8Array(16).fill(n)
 
 /** The layout the script answers a check with, its leaders given as member indexes. Its resource id is replaced by the name's own (Script.idOf). */
 export const layout = (lead0 = 0, lead1 = 1): CheckAnswer => {
@@ -200,6 +200,8 @@ export class Script {
   readonly got: Got[] = []
   /** Every ask to remove a table, in order. A test answers each. */
   readonly drops: GotDrop[] = []
+  /** Every ask for the id of the table to remove, in order: answered as a check is. */
+  readonly named: GotDrop[] = []
   readonly frames: { link: number, address: string, bytes: Uint8Array }[] = []
   readonly drains: Drained[] = []
   readonly closed: number[] = []
@@ -379,7 +381,12 @@ export class Script {
       if (end.hello === null) throw new Error('the client sent an ASK before its HELLO')
       const drop = readDropAsk(m.body)
       if (drop !== null) {
-        this.drops.push({ link, address: end.address, ...drop, answered: false })
+        const got: GotDrop = { link, address: end.address, ...drop, answered: false }
+        if (drop.ask.check === null) this.drops.push(got)
+        else {
+          this.named.push(got)
+          this.#checked(got, drop.ask.check.name)
+        }
         continue
       }
       const got: Got = { link, address: end.address, ask: readAsk(m.flags, m.body), answered: false }
@@ -422,14 +429,17 @@ export class Script {
     end.waiting = true
   }
 
+  /** The servers answer `g`, a check of the table `name`, or of no table. */
+  #checked(g: Got | GotDrop, name: string | null): void {
+    if (!this.auto.hints) return
+    if (name !== null && (this.wrongCluster.has(name) || this.wrongAt.has(g.address))) this.reply(g, { code: 124 })
+    else this.reply(g, { code: this.earlyAt.has(g.address) ? RETRY : 0 })
+  }
+
   #auto(g: Got): void {
     const a = g.ask
-    if (a.kind === 'hint') {
-      if (!this.auto.hints) return
-      if (a.check !== null && (this.wrongCluster.has(a.check.name) || this.wrongAt.has(g.address))) this.reply(g, { code: 124 })
-      else if (this.earlyAt.has(g.address)) this.reply(g, { code: RETRY })
-      else this.reply(g, { code: 0 })
-    } else if (a.kind === 'write' && this.auto.writes) {
+    if (a.kind === 'hint') this.#checked(g, a.check?.name ?? null)
+    else if (a.kind === 'write' && this.auto.writes) {
       const item = a.item
       if (item === null) {
         this.reply(g, { code: 0, version: { epoch: 0, seq: this.nextSeq(slotOfAsk(a), a.resource) } })

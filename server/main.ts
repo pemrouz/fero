@@ -124,13 +124,16 @@ export interface Held {
   readonly dropped: boolean
 }
 
+/** This process's own removal of a table: where that is open, and whether the removal knows that table yet. `over` is told as kind 17 closes it here, of what `rest` gave. */
+interface Removal { at: Res, named: boolean, readonly over: (rest: Promise<void> | null) => void }
+
 /** A resource this life opened (call 8). */
 interface Res extends Held {
   /** Call 8's number for it: another once the table its open waited for was removed. */
   number: number
   dropped: boolean
-  /** This process's own removals of its table under way: each is told as kind 17 closes it here, of what `rest` gave. The last one made, for an open of the name to wait for. */
-  readonly drops: Set<(rest: Promise<void> | null) => void>
+  /** This process's own removals of its table under way, and the last one made, for an open of the name to wait for. */
+  readonly drops: Set<Removal>
   drop: Promise<void> | null
   /** Settles once kind 10 names its number; rejects when the life ends first. */
   readonly opened: Promise<void>
@@ -633,11 +636,14 @@ export class Main {
   /**
    * Kind 17: `fero.drop()` removed the table of `r`, so it closes here as at its last handle's
    * close(), and its name is free: the next open may give other rows and methods. An open that
-   * waits still goes on to the new table of the name.
+   * waits still goes on to the new table of the name, and so does a removal asked here that has not
+   * named its table: this one was gone before it.
    */
   #dropped(r: Res): void {
     this.#reacting = true
     const { name, number } = r
+    const mine = [...r.drops].filter((d) => d.named)
+    for (const d of mine) r.drops.delete(d)
     let rest: Promise<void> | null = null
     if (!r.ready && r.broken === null && r.handles > 0) {
       this.#byNumber.delete(number)
@@ -649,11 +655,19 @@ export class Main {
       r.dropped = true
       this.#first.delete(name)
       this.#client?.removed(name)
-      rest = this.close(name, true)
-      if (r.drops.size === 0) this.say(`${name} was removed by fero.drop(), and is closed here.${rest === null ? '' : ' This server has nothing else open, so it stops.'}`)
+      this.#shut(r, true)
+      if (r.drops.size > 0) {
+        const next = this.#make(name)
+        next.drop = r.drop
+        for (const d of r.drops) {
+          d.at = next
+          next.drops.add(d)
+        }
+      }
+      rest = this.rest()
+      if (mine.length === 0) this.say(`${name} was removed by fero.drop(), and is closed here.${rest === null ? '' : ' This server has nothing else open, so it stops.'}`)
     }
-    for (const over of r.drops) over(rest)
-    r.drops.clear()
+    for (const d of mine) d.over(rest)
     if (!r.dropped) return
     for (const removed of r.removals) removed()
     r.removals.clear()
@@ -762,6 +776,8 @@ export class Main {
       : r === undefined && this.#closedIds.some((x) => sameBytes(x, ask.resource))
     if (gone) return
     if (r === undefined || !r.ready || r.id === null) throw new Error(`fero: a call ${ask.ask} on link ${link} to a resource this life has not opened`)
+    // Open for its removal alone, with no methods: the call ends as the table closes.
+    if (r.handles === 0 && r.drops.size > 0) return
     const { id, name, number, layout, asks: { methods, check, rows } } = r
     const depth = depthOf(rows)
     const groupOf = (slot: number): number => {
@@ -862,13 +878,13 @@ export class Main {
     this.#reacting = true
     const r = this.#byName.get(name) ?? this.#make(name)
     return r.drop = new Promise<void>((ok, no) => {
-      const over = (rest: Promise<void> | null): void => { ok(rest ?? undefined) }
-      r.drops.add(over)
-      c.drop(name, ['line'], [], timeout).catch((why: unknown) => {
+      const d: Removal = { at: r, named: false, over: (rest) => { ok(rest ?? undefined) } }
+      r.drops.add(d)
+      c.drop(name, ['line'], [], timeout, () => { d.named = true }).catch((why: unknown) => {
         // It went meanwhile, whatever the ask was told.
-        if (!r.drops.delete(over)) return
+        if (!d.at.drops.delete(d)) return
         no(why)
-        if (r.handles === 0 && r.drops.size === 0) void this.close(name)
+        if (d.at.handles === 0 && d.at.drops.size === 0) void this.close(name)
       })
     })
   }
@@ -1006,6 +1022,12 @@ export class Main {
     const r = this.#byName.get(name)
     // A stopped server has closed all it held.
     if (r === undefined || this.#ended) return null
+    this.#shut(r, dropped)
+    return this.rest()
+  }
+
+  #shut(r: Res, dropped: boolean): void {
+    const { name } = r
     this.#byName.delete(name)
     this.#byNumber.delete(r.number)
     this.#closedNames.add(name)
@@ -1028,7 +1050,6 @@ export class Main {
         p.settle(false)
       }
     }
-    return this.rest()
   }
 
   /** Tells the live shell when app code has nothing open here: gives what settles once it has done what follows, else null. */

@@ -404,7 +404,7 @@ impl Node {
     pub(crate) fn system_ask_in(&mut self, link: u32, flags: u8, body: &[u8], out: &mut NodeOut) {
         let a = system_ask(flags, body).expect("kernel: a kept ask reads, as it did at the frame");
         if self.links.role(link) != Some(wire::link::Role::Member) {
-            self.drop_asked(link, a.ask, &a.resource, out);
+            self.drop_asked(link, &a, out);
             return;
         }
         let Some(r) = self.ids.get(&a.resource).and_then(|n| self.resources.get(n)) else {

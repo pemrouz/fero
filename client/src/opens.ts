@@ -113,8 +113,8 @@ export interface Hint {
   readonly drop: Drop | null
 }
 
-/** A table's removal: its id, from a server's first word on, so one call removes one table; whether the server asked next has it open; whether one was asked to remove it; and how it ends, told once, with why it was not done or null. */
-interface Drop { id: Uint8Array, there: boolean, asked: boolean, readonly over: (why: FeroError | null) => void }
+/** A table's removal: its id, from the first server that gave it on, so one call removes one table; whether one was asked to remove it; and how it ends, told once, with why it was not done or null. */
+interface Drop { id: Uint8Array | null, asked: boolean, readonly named: () => void, readonly over: (why: FeroError | null) => void }
 
 /** The resources open, by name, and their hints not answered. */
 export class Opens {
@@ -208,13 +208,13 @@ export class Opens {
    * Has the table of `res` removed: `over` is told once, with why it was not within `timeout` ms, or
    * null. It outlives `res`, which ends here as soon as a server says that its table goes.
    */
-  drop(res: Resource, timeout: number, over: (why: FeroError | null) => void): void {
+  drop(res: Resource, timeout: number, named: () => void, over: (why: FeroError | null, id: Uint8Array | null) => void): void {
     this.#drops++
-    const drop: Drop = { id: ZERO16, there: false, asked: false, over: (why) => {
+    const drop: Drop = { id: null, asked: false, named, over: (why) => {
       if (h.state === 'done') return
       h.state = 'done'
       late()
-      over(why)
+      over(why, drop.id)
       this.#drops--
       this.#last()
     } }
@@ -302,13 +302,14 @@ export class Opens {
     const { now, span, session } = this.#net
     h.state = 'out'
     h.at = now + span
-    if (h.drop?.there === true) {
-      h.drop.asked = true
-      link.drop(h.drop.id, span, { attempt: null, copy: h.copies++, left: false, hint: h })
+    const check = { name: res.name, version: VERSION, incarnation: 0 }
+    if (h.drop !== null) {
+      h.drop.asked = h.drop.id !== null
+      link.drop(h.drop.id ?? check, span, { attempt: null, copy: h.copies++, left: false, hint: h })
       return
     }
     const head: Omit<AskHead, 'ask'> = {
-      kind: 'hint', resource: h.drop?.id ?? res.id, check: { name: res.name, version: VERSION, incarnation: 0 },
+      kind: 'hint', resource: res.id, check,
       numbers: { stream: session, number: 0, floor: 0, before: 0 },
       copy: h.copies++, callId: 0, timeLeft: span, stage: 0, rows: [], path: [],
     }
@@ -345,7 +346,6 @@ export class Opens {
     const res = h.res
     // The table this client had of the name was removed, wherever it is asked after (spec/DROP.md 3).
     if (ans.code === DROPPED) {
-      if (drop !== null) return drop.over(null)
       h.state = 'done'
       return this.#net.dropped(res)
     }
@@ -353,7 +353,7 @@ export class Opens {
       if (ans.check === null) return drop.over(null)
       // The table's id: the server that gave it is asked next.
       drop.id = ans.check.resource
-      drop.there = true
+      drop.named()
       h.to = link.address
       this.#again(h, 0)
       this.#net.poke()
@@ -388,7 +388,6 @@ export class Opens {
         h.to = null
         h.turn++
       }
-      if (drop !== null) drop.there = false
       this.#again(h, Math.max(ans.retryAfter ?? 0, drop !== null ? this.#net.lineWait || AGAIN_MS : h.fixed === null ? this.#net.lineWait : AGAIN_MS))
       if (h.at <= this.#net.now) this.#net.poke()
       return
@@ -530,7 +529,6 @@ export class Opens {
   #next(h: Hint): void {
     h.to = null
     h.turn++
-    if (h.drop !== null) h.drop.there = false
     this.#again(h, AGAIN_MS)
   }
 
