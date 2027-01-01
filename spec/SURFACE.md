@@ -239,7 +239,7 @@ Slice 4 holds **157 rules, of the 160 its cap allows** ([card 0023](cards/0023-m
 
 ### 5.1 The world
 
-No world but `judge` and `grouped` draws an op, a batch, a merge, a ttl, a touch, or a guard but `version`, and `grouped` alone draws rows in groups and room writes. The tests of the kernel, of `wire`, of the client and of the server hold those parts alone (5.5 to 5.16).
+No world but `judge`, `grouped` and `past` draws an op, a batch, a merge, a ttl, a touch, or a guard but `version`, and the last two alone draw rows in groups and room writes. The tests of the kernel, of `wire`, of the client and of the server hold those parts alone (5.5 to 5.16).
 
 **New configurations.** Each gets its monitors and its planted mistakes before its step's code. Each must be green on seeds 1 to 200 twice, with the same lines.
 
@@ -247,6 +247,7 @@ No world but `judge` and `grouped` draws an op, a batch, a merge, a ttl, a touch
 |---|---|---|
 | `judge` | ops, value guards, `touch`, merges, batches and expiry on two groups, with a lagging commit and leader kills. Among the guards, `absent` and `present` (kinds 3 and 4) on rows and on fields; the plain model learns them then | `log-end`: each judged answer is a plain model's at the log end. `ttl`: no copy reads an expired row after the position where it ended |
 | `grouped` | rows in groups: `judge`'s writes on them, whole rooms set and emptied, methods on a room and on a row, links and reads of a row, a room and the whole | `judge`'s on each room, `alone`, `room-live` and `room-read` ([GROUPED](GROUPED.md) 4) |
+| `past` | `grouped`'s, and pasts of a row, a room, a row of one and a field, from every kind of position to every kind of end, with a ring of 1 KiB | `past-exact`: each value, each commit walked and each step back is the plain fold's ([PAST](PAST.md) 3) |
 | `steps` | methods on rows and partitions that read one row, several, or the whole, beside other writers, slow commits, clashes, holds and leader kills | `alone`: the answers and the rows are those of a plain model that runs each taken step whole, one by one, in log order |
 | `pace` | readers that grant little, a reconnect storm (every client's links cut at one tick), credits given back on a retry | `credit`: no link has more out than it granted, but one frame sent when none was (5.19) |
 | `log` | log readers from versions, cursors, counts back and times, below the ring's floor too | `log-exact`: a reader's records are exactly the log's (`past-reader.5`) |

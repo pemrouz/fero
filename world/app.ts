@@ -51,6 +51,7 @@ import { type History, type ReadOp, type WriteOp, placeOfCursor } from './histor
 import { GROUPED, past } from './log.ts'
 import { type Final, MonitorRed, insideFault, rywFault } from './monitor.ts'
 import { type Reads } from './reads.ts'
+import { type Pasts } from './past.ts'
 import { type Rooms } from './rooms.ts'
 import type { Wrote } from './server-app.ts'
 import { PARTS } from './wasm.ts'
@@ -246,6 +247,8 @@ export class App {
 
   /** On `grouped`, its links, reads and calls in rooms (rooms.ts); null elsewhere. */
   rooms: Rooms | null = null
+  /** On `past`, its pasts (past.ts); null elsewhere. */
+  pasts: Pasts | null = null
 
   /** On `dirhost`, client 1's: its opens wait until this says the host's machine is killed (spec/HEAL.md 5.1). */
   opensWhen: (() => boolean) | null = null
@@ -747,7 +750,7 @@ export class App {
   }
 
   /** What it does beside its own writes, reads and calls. */
-  #beside(): readonly (Reads | Judges | Rooms)[] { return [this.reads, this.judges, this.rooms].filter((x) => x !== null) }
+  #beside(): readonly (Reads | Judges | Rooms | Pasts)[] { return [this.reads, this.judges, this.rooms, this.pasts].filter((x) => x !== null) }
 
   /** What the heal still waits for of that, or of its links; null with none. */
   #waits(): string | null {

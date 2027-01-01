@@ -14,7 +14,7 @@ import { MonitorRed, insideFault, same, show } from './monitor.ts'
 export const HALLS = 'halls'
 export const ROOMS = 'rooms'
 /** The rows of a room or a hall that the links, the reads and `turn` draw from. */
-const KEYS: readonly string[] = ['a', 'b', 'c']
+export const KEYS: readonly string[] = ['a', 'b', 'c']
 /** The most reads and calls a client has out at once, and the most links open. */
 const READS_MOST = 3, CALLS_MOST = 2, LINKS_MOST = 4
 
@@ -151,7 +151,7 @@ export class Mirror {
 }
 
 /** Rows, rooms of rows or one row as text, the keys in text order. */
-const text = (x: unknown): string => {
+export const text = (x: unknown): string => {
   if (x instanceof Map) return x.size === 0 ? 'none' : `{${[...x].map(([k, v]) => `${k}: ${text(v)}`).sort().join(', ')}}`
   return x === undefined ? 'none' : show(x)
 }
@@ -189,6 +189,11 @@ export class Rooms {
 
   /** Whether an answer may have left a reaction to run: the runner then lets the client's promises run. */
   started(): boolean { return this.#reading > 0 || this.#calling > 0 || this.#links.size > 0 }
+
+  /** The last version a link has shown in a room: a past's floor. */
+  shown(resource: string, room: string): number {
+    return Math.max(0, ...this.mirrors.filter((m) => m.resource === resource).flatMap((m) => m.shown.filter((s) => s.room === room).flatMap((s) => [...s.told.values()].map((seq) => seq ?? 0))))
+  }
 
   /** What the heal still waits for, or null. */
   unsettled(): string | null {

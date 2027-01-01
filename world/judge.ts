@@ -20,7 +20,7 @@ import { slotOfText } from '../client/src/codec/slot.ts'
 import { type Parts, readVersionText } from '../client/src/codec/version.ts'
 import { codeName } from '../client/src/codec/code.ts'
 import type { Draw } from './app.ts'
-import type { ConfigName } from './wasm.ts'
+import { type ConfigName, inRooms } from './wasm.ts'
 import { type Fold, type Rec, past } from './log.ts'
 import { MonitorRed, insideFault, same, show } from './monitor.ts'
 
@@ -29,7 +29,7 @@ export const JUDGED: readonly string[] = ['j0', 'j1', 'j4', 'j5']
 interface On { readonly resource: string, readonly rows: readonly string[] }
 /** What a configuration's judged writes go to, and the rows of each partition there; null on one that makes none. */
 export const judgedOn = (config: ConfigName): On | null =>
-  config === 'judge' ? { resource: 'orders', rows: [''] } : config === 'grouped' ? { resource: 'rooms', rows: ['a', 'b', 'j0'] } : null
+  config === 'judge' ? { resource: 'orders', rows: [''] } : inRooms(config) ? { resource: 'rooms', rows: ['a', 'b', 'j0'] } : null
 /** The most writes a client has out at once. */
 const OUT_MOST = 4
 
@@ -218,9 +218,11 @@ export class Judges {
     this.#rows = rows
   }
 
-  /** The highest version of a partition told, for a read's floor. */
+  /** The last version of a partition told. */
+  last(part: string): string | undefined { return this.#told.get(part)?.at(-1) }
+  /** Its parts, for a read's floor. */
   told(part: string): Parts | null {
-    const v = this.#told.get(part)?.at(-1)
+    const v = this.last(part)
     return v === undefined ? null : readVersionText(v)
   }
 

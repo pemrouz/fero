@@ -8,6 +8,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Client } from '../client/src/client.ts'
+import { LOG_READ } from '../client/src/codec/flow.ts'
 import { Reader, Writer } from '../client/src/codec/num.ts'
 import { readText } from '../client/src/codec/text.ts'
 import { FeroError } from '../client/src/error.ts'
@@ -29,6 +30,7 @@ import { KIND, lineOver } from './line.ts'
 import { Fold, LogFault, readLog } from './log.ts'
 import { logExact } from './readers.ts'
 import { type JudgeCounts, judgedHold, judgedOn } from './judge.ts'
+import { pastExact } from './past.ts'
 import { HALL_METHODS, type Mirror, roomLate, roomsHold } from './rooms.ts'
 import { READS, loopLast } from './reads.ts'
 import { type Checked, checksHold, worldCheck } from './checked.ts'
@@ -40,7 +42,7 @@ import { METHODS, PEEK, ServerApp } from './server-app.ts'
 import { type SeedTrace, Recorder } from './tape.ts'
 import {
   type ConfigName, type Cut, type WasmModule, CLIENT_TICK, CONFIG, DELIVER, END, EXTRA, HAND_FORMS, PROJECT, START, START_MS, Sim,
-  TURN, callsMethods, churns, directs, rests, runsMethods, shares, votersOf,
+  TURN, callsMethods, churns, directs, inRooms, rests, runsMethods, shares, votersOf,
 } from './wasm.ts'
 import { type ClientReach, clientReach } from './watch.ts'
 
@@ -286,9 +288,9 @@ export class Runner {
         rank = r
         if (it.kind === MORE) st.more = true
         if (it.kind === OPENED && it.number !== undefined) s.opened.add(it.number)
-        // A listened notice or a kind 8 item only where an app reads `data`, on `text-key` (2.8) and `grouped`:
+        // A listened notice or a kind 8 item only where an app reads `data`, on `text-key` (2.8) and in rooms:
         // elsewhere nothing listens, so notices hold flags, row and version alone (5.4).
-        if (((it.kind === NOTICES && it.listened === true) || it.kind === AGAIN) && this.#config !== 'text-key' && this.#config !== 'grouped' && !(this.#config === 'still' && this.#o.still.listen !== 'none')) {
+        if (((it.kind === NOTICES && it.listened === true) || it.kind === AGAIN) && this.#config !== 'text-key' && !inRooms(this.#config) && !(this.#config === 'still' && this.#o.still.listen !== 'none')) {
           throw new Error(`a ${it.kind === AGAIN ? 'kind 8 item' : 'listened notice'} on ${this.#config}, where nothing listens`)
         }
         if ((it.kind === NOTICES || it.kind === AGAIN) && it.group !== undefined) {
@@ -636,9 +638,11 @@ export class Runner {
       const on = judgedOn(config)
       if (on !== null) judgedHold(folds.get(on.resource) as Fold, this.#endpoints.flatMap((p) => p.app.judges?.asks ?? []), this.counts.judged)
       // `alone`, `room-live` and `room-read` (rooms.ts), over the links of every life, a dead one's ended.
-      if (config === 'grouped') {
+      if (inRooms(config)) {
         roomsHold(folds, this.#endpoints.flatMap((p) => p.app.rooms ?? []), this.#mirrors(), this.counts.judged)
       }
+      // `past-exact` (past.ts), over each client's pasts.
+      for (const p of this.#endpoints) if (p.app.pasts !== null) pastExact(folds, p.app.pasts.asked, p.watch.subs.filter((s) => s.selector === LOG_READ).length, this.counts.judged)
       // `loop-last` (spec/READS.md, "The world"): each link left open, against the plain fold.
       for (const { reads } of this.#endpoints.map((p) => p.app)) {
         if (reads === null) continue
@@ -772,7 +776,7 @@ export class Runner {
         if (behind !== null) return `client ${p.at}: ${behind}`
       }
     }
-    return this.#config === 'grouped' ? roomLate([...this.#endpoints.flatMap((p) => p.app.rooms?.mirrors ?? []), ...this.#mirrors()], v.folds) : null
+    return inRooms(this.#config) ? roomLate([...this.#endpoints.flatMap((p) => p.app.rooms?.mirrors ?? []), ...this.#mirrors()], v.folds) : null
   }
 
   /** The judged writes and the rooms' calls told `lapsed`, which the history does not hold. */
@@ -781,7 +785,7 @@ export class Runner {
       x.answer !== null && 'code' in x.answer && x.answer.code === 'lapsed' ? { stream: x.stream, at: x.answered as number, what: 'part' in x ? `judged write to ${x.part}` : `call of ${x.method}` } : [])
   }
 
-  /** On `grouped`, the link of each server life on the whole of `rooms`, a dead one's ended. */
+  /** In rooms, the link of each server life on the whole of `rooms`, a dead one's ended. */
   #mirrors(): Mirror[] {
     for (const a of this.#apps) if (a.mirror !== null) a.mirror.open = this.#servers.some((s) => s.app === a)
     return this.#apps.flatMap((a) => a.mirror ?? [])
@@ -945,7 +949,7 @@ export class Runner {
     const extra = this.sim.extra(s.at)
     // The Rust stand-in's clients call no method, so its `totals` has none: with some, their writes are `methods-only`.
     const scripts = this.#o.clients === 'typescript'
-    const methods = !scripts || !callsMethods(this.#config) ? [] : this.#config === 'grouped' ? Object.keys(HALL_METHODS) : shares(this.#config) ? [...METHODS, PEEK] : METHODS
+    const methods = !scripts || !callsMethods(this.#config) ? [] : inRooms(this.#config) ? Object.keys(HALL_METHODS) : shares(this.#config) ? [...METHODS, PEEK] : METHODS
     s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, scripts, s.life, methods, deriving, cfg.points === true, this.#config === 'short', extra === null ? null : START_MS + extra, () => this.sim.wakeOwed(s.at), scripts && this.#config === 'checked')
     this.#apps.push(s.app)
     if (shares(this.#config)) s.app.holds = (name) => this.sim.holds(s.at, cfg.resources.indexOf(name))

@@ -2,7 +2,7 @@
 
 `lens.past(pos)` gives a row, or a room, as it was: a value read once from the log. This page is step A13 of [SURFACE.md](SURFACE.md) (2.12): what a user writes, what is fixed before the code, and the checks. A deriver's rows (`derive-rows.1` to `.3`) are A13's second half and not here. Words are as SURFACE's "Before you read" has them.
 
-**State.** Built but for the world and the example (section 4, 6 and 7). It builds on the log over a link ([LOG.md](LOG.md)), whose reader it is a user of.
+**State.** It is all built. It builds on the log over a link ([LOG.md](LOG.md)), whose reader it is a user of.
 
 ## 1. What a user writes
 
@@ -57,11 +57,12 @@ Written before the code; each plant must turn the named check red.
 
 **`past`'s frame**, written before its code (`world/past.ts`).
 
-- *Its world* is all of `grouped`'s ([GROUPED.md](GROUPED.md) 4). The pasts draw from a stream of their own.
-- *What is drawn.* At each tick before the heal a client asks a past with a chance of 80 in 1,000, at most 3 not answered: of a row of `orders`, or of a room, a row or a field of `rooms` or `halls`. It is asked from now, the log's start, one to six commits back, a time of the last few seconds, a version or a cursor; half of them to an end, which is now, a version, a cursor or a time. Versions and cursors are those its earlier pasts of that partition gave, or the last version it was told there, so a past of a row may name another row's commit.
-- *`past-exact`*, at the seed's end, works each past out on the log as the page says, batch by batch, from the plain fold. There is a now, no older than the last version the client was told in that partition as it asked, with which all of it fits: the value, its version and its cursor; the walk, each commit's value, version, cursor, time, diff and count of records; each step back to the near edge, and none past it or past the end. A past is never refused, since nothing here cuts a log.
+- *Its world* is all of `grouped`'s ([GROUPED.md](GROUPED.md) 4), with `flow`'s ring at 1 KiB, so a past is read below it as often as in it. The pasts draw from a stream of their own.
+- *What is drawn.* At each tick before the heal a client asks a past with a chance of 60 in 1,000, at most 3 not answered: of a row of `orders`, or of a room, a row or a field of `rooms` or `halls`. Three times in ten it asks one of a room of `rooms` as soon as it is told of a write there, when the server it asks may not hold it yet. It is asked from now, the log's start, one to six commits back, a time of the last few seconds, a version or a cursor; half of them to an end, which is now, a version, a cursor or a time. Versions and cursors are those its earlier pasts of that partition gave, or the last version it was told there, so a past of a row may name another row's commit.
+- *`past-exact`*, at the seed's end, works each past out on the log as the page says, batch by batch, from the plain fold. There is a now, no older than the last version the client was told in that partition, or shown there by a link, as it asked, with which all of it fits: the value, its version and its cursor; the walk, each commit's value, version, cursor, time, diff and count of records; each step back to the near edge, and none past it or past the end. A past is never refused, since nothing here cuts a log.
 - *Must be met* in seeds 1 to 200: each lens from each position and to each end, a walk of several commits, one of none, a step back over a remove, and a past that went to another server before its answer.
 - *Plants*, each red within 20 seeds: `past-reader.2`, `.4` and `.5` switched off; a feed that begins at its start, with no walk back to a whole value; a client that takes a now older than what it has seen.
+- *As run.* Seeds 1 to 1,000 green under each thread setting, all of the above met by seed 200, the plants red at seeds 1, 1, 1, 1 and 15. They found two faults in the client. The version told for a remove of nothing could not be read from, by `changes()` too: it is now the place before every write of the row (LOG.md pick 10). And a past whose first commit wrote a field and then the row whole put the field on a row it did not hold.
 
 **The costs, set before any run, and as read** by [perf/past/bench.ts](../perf/past/bench.ts) on the cloud box *(provisional)*.
 - A past of a row whose last whole write is in the ring: at most twice a plain `get()` of the row that makes the trip, at the middle of 2,000. 1.3 and 1.2 times, 0.12 and 0.11 ms, with 2,000 writes to other rows since. The ring is walked back by slot, so the writes beside cost about a nanosecond each: 9,000 of them took 1 ms before that, and 0.02 after.
