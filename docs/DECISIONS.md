@@ -1449,3 +1449,15 @@ Decision: **they follow the world**, for the whole process, from `fero.world()` 
 
 Consequences:
 - Nothing changes in the code. What a module keeps of its own, such as `node:timers/promises` or `process.hrtime`, stays real, and the page's section 3 says which.
+
+## V5-120 — `fero run server.ts --servers 3`: a run's servers share one folder (2027-01-01; the owner's pick)
+
+Context: `fero run` started three servers with `--copies 3`, each on a folder of its own, as if each were a computer. On one computer the three copies sit on one disk and are lost together, so the flag named a promise that it could not keep, and every write was written three times.
+
+Decision: **the flag is `--servers`, and the servers of a run share the run's folder** ([spec/DISK.md](../spec/DISK.md) 2.1, 2.14), which holds the rows once.
+
+Consequences:
+- Any number from 1 to 9, and another one at each start. One server left of three goes on with every table alone, where a majority of three copies could not.
+- A server that is frozen, by a debugger or a stop signal, keeps the groups it holds, and writes to them wait until it goes on or ends (DISK 2.2). Three copies went on without it.
+- Copies on several computers come with the stage that starts servers on them, under a word of its own.
+- A run made with `--copies` is refused by name and nothing in its folder is touched: its rows stay in the old form.
