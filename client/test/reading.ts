@@ -95,3 +95,14 @@ export const valueBytes = (v: unknown): Uint8Array => {
 
 /** A view's rows as a plain object. */
 export const plain = (v: unknown): unknown => JSON.parse(JSON.stringify(v))
+
+/** One slot's place. */
+export const at = (sl: number, seq: number, epoch = 0): { slot: number, at: { epoch: number, seq: number } } => ({ slot: sl, at: { epoch, seq } })
+
+/** Whether the run switched a rule off itself (RULE_OFF, tools/bite.mjs): it stays off for the
+ * file, so a test that switches one off for itself skips. */
+export const ruleRun = (t: { skip: (m: string) => void }): boolean => {
+  if ((process.env.RULE_OFF ?? '') === '') return false
+  t.skip('a rule is off for the run')
+  return true
+}
