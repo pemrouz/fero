@@ -18,6 +18,9 @@ export class KeptRows {
   readonly #end = new Link()
   #bytes = 0
 
+  /** What it keeps. */
+  get bytes(): number { return this.#bytes }
+
   /** Takes out what the selection of `key` left, if it is here. */
   take(key: string | null): Kept | null {
     const l = this.#all.get(key)

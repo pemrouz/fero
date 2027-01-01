@@ -43,8 +43,9 @@
 //      takes such a module whole, or fails at it. Node's half, `client/src/node.ts`, is reached
 //      from live.ts and server/ only (spec/SHELL.md 2.12).
 //   7. In client/src an import by a path stays in client/src; only data.ts imports `data`; a
-//      Node built-in is imported by node.ts alone (`net`, `child_process`) and by rule-env.ts
-//      (`fs`), which a runner loads and no module imports; only web.ts names `WebSocket`, a page's
+//      Node built-in is imported by node.ts alone (`net`, `child_process`, and `v8` and `vm` for
+//      what its process uses) and by rule-env.ts (`fs`), which a runner loads and no module
+//      imports; only web.ts names `WebSocket`, a page's
 //      half (spec/BROWSER.md 4), and no file another way out of a page, such as `fetch`, or holds
 //      one's name as a string's whole text (`x['fetch']`); no file names
 //      `WeakRef`, and only world.ts names `FinalizationRegistry`, for the line in development
@@ -96,7 +97,7 @@ const BINDS = new Set([WORLD_FILE, OPEN_FILE, STAGE_WORLD])
 const PUTS = { standIn: [LINE_FILE, STAGE_WORLD], setStage: ['server/shared.ts', STAGE_WORLD], WebAssembly: [STAGE_CORE] }
 const CLIENT_SRC = 'client/src'
 /** The built-ins a file of client/src may import; every other file there takes none. */
-const CLIENT_BUILTINS = { 'client/src/node.ts': ['net', 'child_process'], 'client/src/rule-env.ts': ['fs'] }
+const CLIENT_BUILTINS = { 'client/src/node.ts': ['net', 'child_process', 'v8', 'vm'], 'client/src/rule-env.ts': ['fs'] }
 const SOCKETS = ['WebSocket', 'WebSocketStream', 'XMLHttpRequest', 'EventSource', 'RTCPeerConnection', 'WebTransport', 'fetch']
 /** What tells of the collector: world.ts alone may name the registry. */
 const REGISTRY = 'FinalizationRegistry'

@@ -15,6 +15,7 @@
 import { Client } from './client.ts'
 import { CAP, HEAD } from './codec/frame.ts'
 import { useClient } from './index.ts'
+import { type Room } from './memory.ts'
 import { TICK_MS } from './net.ts'
 import { WAITS } from './silence.ts'
 import { every, mono, onlyLive } from './world.ts'
@@ -38,6 +39,8 @@ export interface Half {
   dial(address: string, ends: Ends): Dialed
   /** Keeps the process alive until what it gives back is called. */
   hold(): () => void
+  /** What the process uses (memory.ts): a page is told nothing of it. */
+  readonly room?: Room
 }
 
 /**
@@ -171,8 +174,9 @@ let live: Live | null = null
  * Makes this process's client for `project` and drives it on `half`'s sockets, until the last
  * resource opened on it ends. Throws if one is already running, and under a world with a runner.
  * `development`: whether the app is in development (`link-ends.6`). `ended` is told of its stop.
+ * `memory`: the key, in bytes.
  */
-export const startClient = (half: Half, project: string, development = false, ended: () => void = () => {}): Client => {
+export const startClient = (half: Half, project: string, development = false, ended: () => void = () => {}, memory: number | null = null): Client => {
   onlyLive('no client runs in this process; its runner gives it one', true)
   if (live !== null) throw new Error('fero: a live client already runs in this process')
   let queued = false
@@ -181,7 +185,8 @@ export const startClient = (half: Half, project: string, development = false, en
     queued = true
     queueMicrotask(drive)
   }
-  const client = new Client({ project, wake, clock: mono, development, silence: WAITS })
+  const { room } = half
+  const client = new Client({ project, wake, clock: mono, development, silence: WAITS, ...(room === undefined ? {} : { memory: { room, most: memory } }) })
   const sockets = new Sockets(client, half.dial)
   // What lets the process go, while the client holds it.
   let release: (() => void) | null = null

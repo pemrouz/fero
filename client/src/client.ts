@@ -41,6 +41,7 @@ import { roomAtIssue } from './room.ts'
 import { callAtIssue } from './call.ts'
 import { type Beats, Cluster, type ClusterHost, LOOK_MS, Outcomes, Pulse, type Seen, Writes, looks, made } from './cluster.ts'
 import { isFn } from './lens.ts'
+import { Guard, type Room } from './memory.ts'
 import { AGAIN_MS, TICK_MS, type Net, Timers, soonest } from './net.ts'
 import { KEYS } from './opening.ts'
 import { Selections } from './select.ts'
@@ -76,6 +77,8 @@ export interface ClientOptions {
   development?: boolean
   /** The times by which a link that says nothing is asked, and left (silence.ts): the live client's. With none, no link is. */
   silence?: Waits
+  /** What this process uses, and the `memory` key in bytes, or null with none: what bounds the wholes it holds (memory.ts). With none, nothing does. */
+  memory?: { readonly room: Room, readonly most: number | null }
   /**
    * The line (the server page's 2.10): a server life's client for its own asks. Its one link is
    * the line's, local link 0; and a copy goes again with no wait, since Node answers each own ask
@@ -102,6 +105,8 @@ export interface ClientOptions {
  */
 export class Client {
   readonly project: string
+  /** The `memory` key it was made with, in bytes, or null. */
+  readonly memory: number | null
   /** Frames sealed and items encoded, for the counted pins. */
   readonly tally: Tally = { encodes: 0, frames: 0 }
   /** `lane()` calls and commit objects made, for the counted pins (2.1, 5.5). */
@@ -138,6 +143,8 @@ export class Client {
   /** What an app sees of it: the servers and its open links, and its writes (cluster.ts). */
   readonly #pulse = new Pulse()
   readonly #outcomes = new Outcomes()
+  /** What bounds the wholes it holds; null where nothing says what the process uses. */
+  readonly #guard: Guard | null
   /** Who listens to either: each holds the process, as a link does. */
   #listening = 0
   /** `set(fn)`s not ended: each holds the process, as a write does. */
@@ -157,6 +164,7 @@ export class Client {
 
   constructor(opts: ClientOptions) {
     this.project = opts.project
+    this.memory = opts.memory?.most ?? null
     this.#wake = opts.wake
     const print = opts.print ?? printer()
     // By its address: a server that is dialed again and again gives its line once.
@@ -180,6 +188,9 @@ export class Client {
       if (t > this.#now) this.#now = t
       return this.#now
     }
+    const { memory } = opts
+    const after = (ms: number, fire: () => void): () => void => this.#timers.add(this.#clock() + ms, fire)
+    this.#guard = memory === undefined ? null : new Guard(memory.room, memory.most, { after, spare: () => this.reads.spare(), changed: () => { this.#pulse.beat() }, less: 'End links on whole resources, link only the rows you need' })
     const net: Net = {
       get now() { return clock() },
       clock: this.#clock,
@@ -201,7 +212,8 @@ export class Client {
       pulse: this.#pulse,
       outcomes: this.#outcomes,
       lapsed: (s) => { if (s === this.session && this.#lease !== null) this.#lapse() },
-      after: (ms, fire) => this.#timers.add(this.#clock() + ms, fire),
+      guard: this.#guard,
+      after,
     }
     this.#net = net
     this.unread = new Unread(this.#clock, net.say)
@@ -649,6 +661,7 @@ export class Client {
       session: () => this.session.id,
       peers: () => this.#links.peers(),
       opened: (res) => this.reads.opened(res),
+      health: () => this.#guard?.health() ?? [],
     }
     const pulse = this.#pulse
     const beats: Beats = {
@@ -791,7 +804,11 @@ export class Client {
     let freed = 0
     link.sign(this.#clock())
     try {
-      for (const m of link.read(bytes)) freed += this.#message(link, m)
+      for (const m of link.read(bytes)) {
+        const took = this.#message(link, m)
+        freed += took
+        this.#guard?.took(took)
+      }
     } catch (e) {
       this.#fault(link.id, e)
       this.#links.close(link)

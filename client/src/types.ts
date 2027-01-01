@@ -430,6 +430,17 @@ export interface ClusterValue {
   /** Each group by its number, and its leader: null while none is known. */
   readonly groups: Readonly<Record<number, { readonly leader: string | null }>> | undefined
   readonly links: readonly OpenLink[]
+  readonly health: readonly HealthRow[]
+}
+/** Something a process has to say of itself, and what to do about it: none while all is well. */
+export interface HealthRow {
+  /** `memory`: much of what this process may use is used (spec/MEMORY.md). */
+  readonly kind: 'memory'
+  readonly severity: 'info' | 'warn' | 'down'
+  /** When it began, in ms since 1970. */
+  readonly since: number
+  readonly message: string
+  readonly fix: string
 }
 /** A write or a method call that is not committed; or, from `lookup`, how one ended. */
 export interface WriteRow {

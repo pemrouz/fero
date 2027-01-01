@@ -222,10 +222,14 @@ export class Reads {
   connect(rows: readonly string[], path: readonly Step[], fn: Callback | null, ends?: LinkArgs): LiveLink {
     // Off, each connect makes a selection of its own, with its own SUBs.
     const share = rule('hold.1', () => true, false)
-    let sel: Whole | Part
+    let sel: Whole | Part, no: FeroError | null = null
     if (rows.length === 0) {
       const had = this.#whole
-      sel = share && had !== null && !had.done ? had : this.#newWhole()
+      if (share && had !== null && !had.done) sel = had
+      else {
+        no = this.#net.guard?.opens(this) ?? null
+        sel = this.#newWhole()
+      }
     } else {
       const key = rows[0] as string
       const had = this.#parts.get(key)
@@ -233,14 +237,18 @@ export class Reads {
     }
     sel.holds++
     // Inside its linger it is taken back, with no trip where it is at the floor.
-    if (this.#unlinger(sel)) this.#retake(sel)
+    if (this.#unlinger(sel)) {
+      this.#retake(sel)
+      if (sel.kind === 'whole') this.#net.guard?.again(this)
+    }
     // A row of a room is a place below its partition, as a field is.
     const link = new LiveLink(this.#source(sel), rows.length < 2 ? path : [...rows.slice(1), ...path], fn)
     sel.links.add(link)
     this.#net.pulse.beat()
     // Its ends first: one that has come ends it before its picture, held here or not (`connect.10`).
     if (ends !== undefined) link.listen(ends.signal, ends.until)
-    if (sel.ready) link.due()
+    if (no !== null) this.over(no)
+    else if (sel.ready) link.due()
     this.#net.poke()
     return link
   }
@@ -499,6 +507,7 @@ export class Reads {
     if (sel.kind === 'whole') {
       for (const s of sel.subs.values()) this.#subs.close(s, 'ended', true)
       if (this.#whole === sel) this.#whole = null
+      this.#net.guard?.ended(this)
       this.#uncover(sel)
     } else {
       if (sel.sub !== null) this.#subs.close(sel.sub, 'ended', true)
@@ -506,6 +515,32 @@ export class Reads {
     }
     this.#prune(sel)
     this.#told()
+  }
+
+  /** The whole ends with `why`, each link on it, as this process has no room for it (memory.ts): its rows go now, no linger over them. */
+  over(why: FeroError): void {
+    const sel = this.#whole
+    if (sel === null) return
+    if (says([...sel.links].filter((l) => l.fail(why)).length > 0)) this.#net.fault(-1, why)
+    if (this.#unlinger(sel)) this.#endSel(sel)
+    this.#told()
+  }
+
+  /** The pictures on their way into the whole. */
+  #coming(): Picture[] { return [...this.#whole?.subs.values() ?? []].flatMap((s) => s.picture ?? []) }
+
+  /** The most bytes its store asks for in one piece over its next `rows`, those on their way among them. */
+  grows(rows: number): number { return this.#store.grows(this.#coming().reduce((n, p) => n + p.size, rows)) }
+
+  /** The bytes its rows take, those on their way too. */
+  weighs(): number { return this.#coming().reduce((n, p) => n + p.weighs, this.#store.weighs()) }
+
+  /** Lets go of what no link uses, the selections that linger and the rows closed ones left: gives its bytes, a lingering row's not counted. */
+  spare(): number {
+    const bytes = this.#kept.bytes + (this.#whole?.linger == null ? 0 : this.weighs())
+    for (const sel of [...this.#parts.values(), this.#whole]) if (this.#unlinger(sel)) this.#endSel(sel)
+    this.#kept.fit(0)
+    return bytes
   }
 
   /** The most bytes closed selections may keep: the largest size of the opens not closed, 0 with none. */
@@ -758,7 +793,7 @@ export class Reads {
   /** A `SNAP`, `DELTA` or `END` for the subscription `s` of this resource. A throw closes its link. */
   frame(s: Sub, m: Message): void {
     try {
-      if (m.verb === SNAP) this.#snap(s, readSnap(m.flags, m.body))
+      if (m.verb === SNAP) this.#snap(s, readSnap(m.flags, m.body), m.body.length)
       else if (m.verb === DELTA) this.#delta(s, readDelta(m.flags, m.body))
       else this.#ended(s, readEnd(m.flags, m.body))
     } catch (e) {
@@ -776,7 +811,7 @@ export class Reads {
 
   // ---- A picture ----
 
-  #snap(s: Sub, snap: Snap): void {
+  #snap(s: Sub, snap: Snap, bytes: number): void {
     // A live subscription takes a fresh picture on its own number, a skip's (spec/SURFACE.md
     // 5.19 pick 5), folded as any: one change a row. Off, only one that waits for its first.
     if (s.state !== 'out' && !(s.state === 'live' && rule('subscribe.34', () => true, false))) fault('a picture for a subscription that has its picture')
@@ -787,7 +822,7 @@ export class Reads {
       fault('a picture\'s part with no first part before it')
     }
     const picture = s.picture as Picture
-    picture.take(snap)
+    picture.take(snap, bytes)
     this.#net.tally.parts++
     // Off, each part goes in as it comes, a picture of its own.
     if (rule('subscribe.37', () => true, false) && !snap.last) return

@@ -64,6 +64,13 @@ export interface Store {
   has(part: string): boolean
   /** Every partition that has a row. */
   parts(): string[]
+  /**
+   * The most bytes it asks for in one piece over its next `rows`: its lists grow by half, as a copy
+   * beside the old one, and its map by key doubles as its rows pass a power of two.
+   */
+  grows(rows: number): number
+  /** The bytes all its rows take, as `data` counts a few hundred of them. */
+  weighs(): number
   /** The bytes a row takes, as `data` counts them (`data-store.9`): the store's, or of `part`'s rows in a store alone. */
   bytes(part: string | null): number
 }
@@ -150,6 +157,11 @@ export const store = (rt: Rt, grouped: boolean, refused: (why: unknown) => void,
       shape.each((part) => { if (out[out.length - 1] !== part) out.push(part) })
       return out
     },
+    grows: (rows) => {
+      const n = d.rowCount(), full = 2 ** Math.floor(Math.log2(n + rows))
+      return full > n ? 56 * full : 12 * (n + rows)
+    },
+    weighs: () => d.rowCount() * (bytesPerRow(d) ?? 0),
     bytes: (part) => {
       if (part === null) return bytesPerRow(d) ?? 0
       const rows: Record<string, unknown> = Object.create(null)

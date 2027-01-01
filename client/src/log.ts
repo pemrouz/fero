@@ -143,7 +143,7 @@ export class LogPart {
   #snap(s: Sub, snap: Snap, bytes: number): void {
     if (snap.first === (this.picture !== null)) throw new LinkFault('a log reader\'s picture part out of order')
     const pic = (this.picture ??= new Picture())
-    pic.take(snap)
+    pic.take(snap, bytes)
     // A picture's part gives no entry: freed at once.
     this.owed += bytes
     if (!snap.last) return

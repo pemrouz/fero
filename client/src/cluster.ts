@@ -19,7 +19,7 @@ import { FeroError, attemptText, refused, streamHex } from './error.ts'
 import { type Printer } from './fault.ts'
 import { Ack } from './handle.ts'
 import { type Resource } from './opens.ts'
-import type { ClusterValue, OpenLink, WriteRow } from './types.ts'
+import type { ClusterValue, HealthRow, OpenLink, WriteRow } from './types.ts'
 
 // ---- When something changed ----
 
@@ -205,6 +205,8 @@ export interface ClusterHost {
   peers(): string[]
   /** `res`'s links and readers that are open. */
   opened(res: Resource): Iterable<OpenAt>
+  /** What this process has to say of itself. */
+  health(): HealthRow[]
 }
 
 /** What client `c` knows of `res`'s servers, and has open there. */
@@ -218,6 +220,7 @@ export const made = (c: ClusterHost, res: Resource): ClusterValue => {
     members: routes === null ? unsaid([]) : [...new Set(routes.all())],
     groups: routes === null ? unsaid({}) : Object.fromEntries(routes.groups().map((g) => [g, { leader: routes.leader(g) }])),
     links: counted(c.opened(res)),
+    health: c.health(),
   }
 }
 

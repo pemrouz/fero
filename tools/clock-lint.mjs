@@ -44,7 +44,8 @@
 //     (`net` and `child_process` are no clock, but a test world must meet neither: two files of
 //     a live process may name them and no other of these, and are read for every other name:
 //     client/src/node.ts, Node's half, both, and server/folder.ts, a run's ports and its door,
-//     `net` alone; spec/SHELL.md 2.12);
+//     `net` alone; spec/SHELL.md 2.12. Node's half may name `vm` too: a new context is the one
+//     way to V8's collection in a process started without a flag for it, spec/MEMORY.md 2);
 //   - a `\u` escape in code outside a string: `D\u0061te` is the name Date;
 //   - a relative path into server/test/, whose files it does not read, or to a file of an ending
 //     it does not read as code (`./clock.md`); but in server/line.ts, the one file that loads
@@ -68,7 +69,7 @@ const ROOTS = ['client/src', 'server']
 const SKIP = 'server/test'
 const ONE_FILE = 'client/src/world.ts'
 // A socket and a child process, named nowhere else.
-const SOCKETS = { 'client/src/node.ts': /^(?:node:)?(?:net|child_process)$/, 'server/folder.ts': /^(?:node:)?net$/ }
+const SOCKETS = { 'client/src/node.ts': /^(?:node:)?(?:net|child_process|vm)$/, 'server/folder.ts': /^(?:node:)?net$/ }
 const CODE = /\.(?:ts|mts|cts|js|mjs|cjs)$/
 const DATA = /\.(?:json|md)$/
 
@@ -327,7 +328,7 @@ const PLANTS = [
 // Plants that must stay green: the one file, server/test/, comments, strings, longer names.
 const LET_IN = [
   ['server/folder.ts', "import net from 'node:net'\nexport const n = net"],
-  ['client/src/node.ts', "import net from 'node:net'\nimport { spawn } from 'child_process'\nimport { fork } from 'node:child_process'\nexport const n = [net, spawn, fork]"],
+  ['client/src/node.ts', "import net from 'node:net'\nimport { spawn } from 'child_process'\nimport { fork } from 'node:child_process'\nimport vm from 'node:vm'\nexport const n = [net, spawn, fork, vm]"],
   ['client/src/world.ts', 'export const t = Date.now() + Math.random() + performance.now()'],
   ['client/src/world.ts', 'export const r = new FinalizationRegistry(() => {})'],
   ['server/test-world/clock.ts', 'export const t = [Date, setTimeout, setInterval, setImmediate, performance, Math.random, crypto.randomUUID]'],

@@ -54,6 +54,9 @@ export class Selections {
   /** An open that held `res` closed: what its closed selections keep fits the sizes left (`share.3`). */
   fit(res: Resource): void { this.#reads.get(res.name)?.fit() }
 
+  /** Every resource lets go of the rows no link uses: gives their bytes. */
+  spare(): number { return [...this.#reads.values()].reduce((n, r) => n + r.spare(), 0) }
+
   /** The positions seen of `res`. */
   positions(res: Resource): Positions { return this.#of(res).positions }
 

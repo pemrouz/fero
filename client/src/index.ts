@@ -113,7 +113,7 @@ const seedsOf = (name: string, opts: unknown): Asked | FeroError => {
   }
   for (const k of Object.keys(o)) {
     if (o[k] === undefined || k === 'hosts' || k === 'rendezvous' || k === 'server' || k === 'hold' || k === 'rows' || READING.some((r) => r.key === k) || SERVER_KEYS.includes(k)) continue
-    return refused('config', name, { detail: `the option ${k}`, hint: `Leave ${k} out: a client takes hosts, rendezvous, server: false, linger, connect, hold, rows and, on Node, project.` })
+    return refused('config', name, { detail: `the option ${k}`, hint: `Leave ${k} out: a client takes hosts, rendezvous, server: false, linger, connect, hold, rows and, on Node, project and memory.` })
   }
   const hold = holdOf(o['hold'])
   if (hold === null) return refused('config', name, { detail: `hold ${shown(o['hold'])}: it must be 'all' or a size from 1MB`, hint: 'Give hold: \'all\' to keep every row here, a size such as \'200MB\' to keep rows after their last link ends, for the next link to start from, or leave it out: connect() keeps what it names.' })

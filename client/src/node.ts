@@ -1,13 +1,17 @@
-// Node's half of a live client process: a socket, a child process, and a hold on the process
-// (spec/SHELL.md 2.12). None of them is a clock, random source or timer, but a test world must
-// not meet them, and a browser must not load them: this is the one file that names `node:net`
-// and `node:child_process`, and it is reached only from server/ and cli/, which give its `half` to
-// the live client (live.ts), never from `web.ts`'s cone, a page's. The walls hold that (wall 6),
-// and the clock lint lets this file name those two modules and no other (tools/clock-lint.mjs).
-// Under a world each call throws, by `onlyLive`.
+// Node's half of a live client process: a socket, a child process, a hold on the process
+// (spec/SHELL.md 2.12), and what the process uses of its memory (spec/MEMORY.md). None of them is
+// a clock, random source or timer, but a test world must not meet them, and a browser must not
+// load them: this is the one file that names `node:net`, `node:child_process`, `node:v8` and
+// `node:vm`, and it is reached only from server/ and cli/, which give its `half` to the live client
+// (live.ts), never from `web.ts`'s cone, a page's. The walls hold that (wall 6), and the clock lint
+// lets this file name those modules and no other (tools/clock-lint.mjs). Under a world each call
+// throws, by `onlyLive`, but for what the process uses, which a world is not given.
 import net from 'node:net'
 import { spawn, type ChildProcess } from 'node:child_process'
+import v8 from 'node:v8'
+import vm from 'node:vm'
 import { DIAL_MS, type Dialed, type Ends, type Half } from './live.ts'
+import { type Room } from './memory.ts'
 import { later, onlyLive } from './world.ts'
 
 /**
@@ -64,5 +68,34 @@ export const hold = (): (() => void) => {
   return () => { port1.close() }
 }
 
+/**
+ * What V8 keeps of its limit for values just made, in bytes: three spaces, of 16 MB each as Node
+ * starts it, and two of them are what V8 says it has of them now. The limit Node reports has them
+ * in it, and V8 ends the process where the rest is full.
+ */
+const young = (): number => Math.max(3 * 2 ** 24, 1.5 * (v8.getHeapSpaceStatistics().find((s) => s.space_name === 'new_space')?.space_size ?? 0))
+
+let gc: ((how: { type: 'major', execution: 'sync', flavor: 'last-resort' }) => void) | null = null
+
+/**
+ * What this process uses, and the collection V8 makes when it is told that memory is low: the one
+ * that gives pages back to the computer. Node gives `gc` to a new context made while its flag is
+ * on, so a process needs no flag of its own (`memory-guard.5`).
+ */
+export const room: Room = {
+  read: () => {
+    const { rss, heapUsed } = process.memoryUsage()
+    return { rss, heap: heapUsed, most: v8.getHeapStatistics().heap_size_limit - young() }
+  },
+  collect: () => {
+    if (gc === null) {
+      v8.setFlagsFromString('--expose-gc')
+      gc = vm.runInNewContext('gc') as NonNullable<typeof gc>
+      v8.setFlagsFromString('--no-expose-gc')
+    }
+    gc({ type: 'major', execution: 'sync', flavor: 'last-resort' })
+  },
+}
+
 /** Node's half of a live client. @internal */
-export const half: Half = { dial, hold }
+export const half: Half = { dial, hold, room }
