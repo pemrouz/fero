@@ -324,13 +324,17 @@ export class LiveLink {
   }
 
   /**
-   * Its handle was collected while it is open: one line says so, unless a loop runs over it,
-   * which ends it (`link-ends.6`). It runs on: the collector ends no link.
+   * Its handle was collected while it is open, unless a loop runs over it, which ends it
+   * (`link-ends.6`). It runs on: the collector ends no link. One such link on a path may be meant
+   * to live as long as its program; where `gone` has the path of another still open, a line says so.
    */
-  lost(say: Sink): void {
+  lost(say: Sink, gone: Set<string>): void {
     if (this.#loop !== null) return
     rule('link-ends.6', () => {
-      say(`fero: a link on ${clean([this.resource, ...this.#source.key, ...this.path].join('.'))} was collected while open, with no signal, until or parent; it still runs. End it with disconnect(), a signal or until.`)
+      const path = clean([this.resource, ...this.#source.key, ...this.path].join('.'))
+      if (gone.has(path)) return say(`fero: another link on ${path} was collected while open, with no signal, until or parent; each of them still runs. End such a link with disconnect(), a signal or until.`)
+      gone.add(path)
+      this.#unlisten = () => { gone.delete(path) }
     })
   }
 

@@ -224,7 +224,8 @@ export class Client {
     }
     this.#net = net
     this.unread = new Unread(this.#clock, net.say)
-    this.#lost = opts.development === true ? collected((l) => { l.lost(net.say) }) : null
+    const gone = new Set<string>()
+    this.#lost = opts.development === true ? collected((l) => { l.lost(net.say, gone) }) : null
     this.reads = new Selections(net)
     this.#behind = new Behind(this.reads)
     this.#opens = new Opens(net, this.#links, this.reads, this.#finder, (res, fresh) => {

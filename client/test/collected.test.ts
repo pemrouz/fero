@@ -1,6 +1,6 @@
 // The line in development (`link-ends.6`; spec/READS.md pick 14 and C10): the handle of an open
-// link that nothing can end, collected, gives one line with its path, and the link runs on. The
-// collector is run by hand here, twice, in a macrotask of its own, so a handle that app code let
+// link that nothing can end, collected, leaves the link running, and a second on the same path
+// gives one line with the path. The collector is run by hand here, twice, in a macrotask of its own, so a handle that app code let
 // go is gone by then.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -38,9 +38,9 @@ const start = async (development = true, opts: Partial<OpenOptions> = {}): Promi
 }
 
 const line = (path: string): string =>
-  `fero: a link on ${path} was collected while open, with no signal, until or parent; it still runs. End it with disconnect(), a signal or until.`
+  `fero: another link on ${path} was collected while open, with no signal, until or parent; each of them still runs. End such a link with disconnect(), a signal or until.`
 
-test('C10 a link with no end whose handle is collected gives one line with its path, and runs on (link-ends.6)', async () => {
+test('C10 a link with no end whose handle is collected runs on, and a second on its path gives one line with the path (link-ends.6)', async () => {
   const { s, f } = await start()
   const { fn, got } = keeper()
   // Made in a function of its own, whose frame is gone when the collector runs.
@@ -56,13 +56,38 @@ test('C10 a link with no end whose handle is collected gives one line with its p
   await go(s)
   assert.deepEqual(s.said, [], 'a handle not collected yet says nothing')
   await collect()
+  assert.deepEqual(s.said, [], 'one on a path may be meant to live as long as the program')
+  await drop()
+  await go(s)
+  await collect()
   assert.deepEqual(s.said.toSorted(), ['orders', `orders.${J}.n`, `orders.${K}`, `orders.${M}`, `orders.${M}.n`].map(line).toSorted())
   got.length = 0
   s.put({ [K]: { n: 2 } })
   await go(s)
-  assert.equal(got.length, 2, 'the row\'s link and the root\'s run on')
+  assert.equal(got.length, 4, 'the row\'s two links and the root\'s run on')
   await collect()
   assert.equal(s.said.length, 5, 'one line a link')
+})
+
+test('C10 a lost link that has ended counts for nothing: the next on its path gives no line (link-ends.6)', async () => {
+  const { s, f } = await start()
+  const drop = (on: Any): void => { on.data[K].connect(() => {}) }
+  drop(f)
+  await go(s)
+  await collect()
+  await f.close()
+  const again = open('orders', { hosts: ['a', 'b', 'c'] }, s.client)
+  s.pump()
+  await go(s)
+  const g = await again as Any
+  drop(g)
+  await go(s)
+  await collect()
+  assert.deepEqual(s.said, [])
+  drop(g)
+  await go(s)
+  await collect()
+  assert.deepEqual(s.said, [line(`orders.${K}`)])
 })
 
 test('C10 a link that app code can still end gives no line: its handle or its disconnect held, a signal, an until, a loop; nor one that has ended (link-ends.6)', async () => {
@@ -109,11 +134,12 @@ test('C10 a row\'s key goes into the line cleaned: one line, whatever is in it',
   const { s, f } = await start()
   const drop = (): void => { f.data['a\nfero: b\u001b[2J'].connect(() => {}) }
   drop()
+  drop()
   await go(s)
   await collect()
   assert.equal(s.said.length, 1)
   assert.doesNotMatch(s.said[0] as string, /[\n\u001b]/)
-  assert.match(s.said[0] as string, /^fero: a link on orders\.a.*fero: b/)
+  assert.match(s.said[0] as string, /^fero: another link on orders\.a.*fero: b/)
 })
 
 test('C10 a client on Node told that the app is in development gives the line (link-ends.6)', async () => {
@@ -125,6 +151,7 @@ test('C10 a client on Node told that the app is in development gives the line (l
     const client = startClient(half, 'p', true)
     const f = await open('orders', { hosts: ['127.0.0.1:1'], connect: { wait: 100 } }, client) as Any
     const drop = (): void => { f.data[K].connect(() => {}) }
+    drop()
     drop()
     await collect()
     await f.close()
@@ -167,6 +194,7 @@ test('C10 out of development no link gives a line (link-ends.6)', async () => {
   const { s, f } = await start(false)
   const drop = (): void => { f.data[K].connect(() => {}) }
   drop()
+  drop()
   await settle()
   await collect()
   assert.deepEqual(s.said, [])
@@ -178,6 +206,7 @@ test('C10 the marker bites: off, a handle collected gives no line (link-ends.6)'
     switchOff('link-ends.6')
     const { s, f } = await start()
     const drop = (): void => { f.data[K].connect(() => {}) }
+    drop()
     drop()
     await settle()
     await collect()

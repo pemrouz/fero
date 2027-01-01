@@ -37,11 +37,12 @@ test('C10 a world gives no registry of the collector, so no seed sees when it ru
   }
 })
 
-test('C10 a link of a live process whose handle is collected says so in development, and not in production (link-ends.6)', () => {
+test('C10 a live process whose second link on a path is lost says so in development, and not in production (link-ends.6)', () => {
   // No server answers there: the open goes on without one, and the link waits for its picture.
   const app = `import { fero } from ${JSON.stringify(path.join(import.meta.dirname, '..', 'index.ts'))}
 const f = await fero('orders', { hosts: ['127.0.0.1:9'], project: 'sources-test', connect: { wait: 100 } })
 const drop = () => { f.data['o-1'].total.connect(() => {}) }
+drop()
 drop()
 for (let i = 0; i < 2; i++) { await new Promise((ok) => setTimeout(ok, 0)); gc() }
 await new Promise((ok) => setTimeout(ok, 0))
@@ -51,6 +52,6 @@ process.exit(0)
     const { NODE_ENV: _, ...env } = process.env
     const run = spawnSync(process.execPath, ['--expose-gc', '--experimental-strip-types', '--no-warnings', '--input-type=module', '--eval', app], { encoding: 'utf8', env: is === undefined ? env : { ...env, NODE_ENV: is } })
     assert.equal(run.status, 0, run.stderr)
-    assert.deepEqual(run.stderr.split('\n').filter((l) => l.includes('collected')), new Array<string>(want).fill('fero: a link on orders.o-1.total was collected while open, with no signal, until or parent; it still runs. End it with disconnect(), a signal or until.'), `NODE_ENV ${is}`)
+    assert.deepEqual(run.stderr.split('\n').filter((l) => l.includes('collected')), new Array<string>(want).fill('fero: another link on orders.o-1.total was collected while open, with no signal, until or parent; each of them still runs. End such a link with disconnect(), a signal or until.'), `NODE_ENV ${is}`)
   }
 })
