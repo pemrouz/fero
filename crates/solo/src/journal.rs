@@ -9,7 +9,7 @@ use kernel::{Row, RowBody};
 use wire::journal::{kind, put_entry, put_row, Entry};
 use wire::num::{ix64, len64};
 use wire::rows::put_member;
-use wire::tape::Group;
+use wire::tape::{Ends, Group};
 
 /// The most bytes of rows one piece of a reopen holds, as a live server
 /// reads them.
@@ -95,9 +95,9 @@ impl Journal {
     }
 
     /// Every row to chain number `last` in a reopen's pieces: each its first
-    /// and last number, whether it is the last piece, and its rows.
-    pub(crate) fn pieces(&self, last: u64) -> Vec<(u64, u64, bool, Vec<Row>)> {
-        let mut out: Vec<(u64, u64, bool, Vec<Row>)> = Vec::new();
+    /// and last number, what comes after it, and its rows.
+    pub(crate) fn pieces(&self, last: u64) -> Vec<(u64, u64, Ends, Vec<Row>)> {
+        let mut out: Vec<(u64, u64, Ends, Vec<Row>)> = Vec::new();
         let mut bytes = 0;
         for row in &self.rows[..ix64(last)] {
             bytes += row.bytes();
@@ -108,12 +108,12 @@ impl Journal {
                 }
                 _ => {
                     bytes = row.bytes();
-                    out.push((row.chain, row.chain, false, alloc::vec![row.clone()]));
+                    out.push((row.chain, row.chain, Ends::More, alloc::vec![row.clone()]));
                 }
             }
         }
         if let Some(p) = out.last_mut() {
-            p.2 = true;
+            p.2 = Ends::Last;
         }
         out
     }

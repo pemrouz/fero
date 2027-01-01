@@ -60,7 +60,7 @@ enum In {
     Durable { chain: u64 },
     Store { resource: u64, form: u8, id: [u8; 16] },
     Back { group: Group, first: u64, last: u64 },
-    Restore { last: u64 },
+    Restore { group: Group, last: u64 },
 }
 
 /// One server alone.
@@ -286,7 +286,7 @@ impl Solo {
             self.waits.push_back(In::Back { group: b.group, first: b.first, last: b.last });
         }
         for r in o.restores.drain(..) {
-            self.waits.push_back(In::Restore { last: r.last });
+            self.waits.push_back(In::Restore { group: r.named(), last: r.last });
         }
     }
 
@@ -298,7 +298,7 @@ impl Solo {
                 Some(In::Durable { chain }) => self.step(NodeIn::Durable { chain }),
                 Some(In::Store { resource, form, id }) => self.step(NodeIn::Store { resource, form, id }),
                 Some(In::Back { group, first, last }) => self.back(group, first, last),
-                Some(In::Restore { last }) => self.restore(last),
+                Some(In::Restore { group, last }) => self.restore(group, last),
                 None if self.feed() => {}
                 None => return,
             }
@@ -317,9 +317,9 @@ impl Solo {
     }
 
     /// A reopen's rows, in pieces: every one to chain number `last`.
-    fn restore(&mut self, last: u64) {
+    fn restore(&mut self, group: Group, last: u64) {
         for (first, last, end, rows) in self.journal.pieces(last) {
-            self.step(NodeIn::Boot { first, last, end, rows: &rows });
+            self.step(NodeIn::Boot { group, first, last, end, rows: &rows });
         }
     }
 }
