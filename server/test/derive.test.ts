@@ -17,7 +17,7 @@ import { slotOfText } from '../../client/src/codec/slot.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 import { DONE, END_CODE } from '../../client/src/codec/code.ts'
 import { layout } from '../../client/test/script.ts'
-import { type Entry } from '../derive/derive.ts'
+import { type Given } from '../derive/derive.ts'
 import { localOf, readMarks } from '../derive/local.ts'
 import { type MarkAt } from '../derive/marks.ts'
 import { derive } from '../derive/index.ts'
@@ -235,7 +235,7 @@ test('a deriver\'s life runs whole through the main thread, every line call insi
     const steps = async (n: number): Promise<void> => { for (let i = 0; i < n; i++) await step() }
     const runs: string[] = []
     inStep = true
-    const run = derive(orders, totals, (e: Entry) => {
+    const run = derive(orders, totals, (e: Given) => {
       runs.push(`${e.partition} ${e.version}`)
       if (e.value === 'boom') throw new Error('fn threw')
       void totals.set([`o:${e.partition}`], e.value, { from: e }).then(undefined, () => undefined)

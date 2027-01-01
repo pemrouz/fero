@@ -25,7 +25,7 @@
 use core::fmt::Debug;
 use sim::beside::codes::code_name;
 use sim::beside::shapes::{
-    put_question, read_question, AskWrite, Change, Guard, Op, Position, Question, Refused, Step, Type, Value,
+    put_question, read_question, AskWrite, Change, Guard, Op, Position, Question, Read, Refused, Step, Type, Value,
 };
 use wire::Keys;
 use wire::Reader;
@@ -57,7 +57,7 @@ impl Rng {
 
 /// The laws of the page the fuzz bends, each with the name both readers
 /// refuse it by when it alone is bent.
-const LAWS: [(&str, &str); 17] = [
+const LAWS: [(&str, &str); 18] = [
     ("a text that is not UTF-8", "NotUtf8"),
     ("a value nested past 60", "TooDeep"),
     ("a float that holds a whole number of `i32`", "IntAsFloat"),
@@ -75,6 +75,7 @@ const LAWS: [(&str, &str); 17] = [
     ("a code 11.7 does not name", "BadHand"),
     ("a write beside a code", "BadHand"),
     ("a read of no step", "BadHand"),
+    ("a place of no step", "BadHand"),
 ];
 const TEXT: usize = 0;
 const DEEP: usize = 1;
@@ -93,6 +94,7 @@ const NO_BOUND: usize = 13;
 const UNNAMED: usize = 14;
 const REFUSED_WITH_WRITES: usize = 15;
 const NO_STEP: usize = 16;
+const NO_PLACE: usize = 17;
 
 /// A maker of questions that counts the laws it bends: `bent` is 0 for one
 /// the page allows, and `last` is the law bent last.
@@ -201,11 +203,13 @@ impl Maker {
 
     /// A write's op (SHAPES 7.5 field 16), of those a step's write takes.
     fn op(&mut self) -> Op {
-        match self.rng.below(7) {
+        match self.rng.below(9) {
             0 => Op::Add,
             1 => Op::Max,
             2 => Op::Min,
             3 => Op::Merge,
+            7 => Op::Now,
+            8 => Op::Push,
             4 => Op::Bounded(Some(self.value(1)), None),
             5 => Op::Bounded(None, Some(self.value(1))),
             // Bounds that name none: a plain add's own form is not this.
@@ -274,7 +278,10 @@ impl Maker {
         let writes: Vec<AskWrite> = (0..self.rng.below(4)).map(|_| self.write()).collect();
         let reads = (0..if end.is_none() { self.rng.below(3) } else { 0 }).map(|_| {
             let steps = if self.bend(60, NO_STEP) { 0 } else { 1 + self.rng.below(2) };
-            (self.rng.rarely(2), (0..steps).map(|_| self.step()).collect())
+            let key = (0..steps).map(|_| self.step()).collect();
+            let form = self.rng.pick(&[0, 1, 2]);
+            let places = if form != 2 || self.bend(60, NO_PLACE) { 0 } else { 1 + self.rng.below(3) };
+            Read { form, key, path: (0..places).map(|_| self.step()).collect() }
         });
         let reads = reads.collect();
         if let Some((code @ 1.., _)) = end {
@@ -350,9 +357,11 @@ fn both(bytes: &[u8], keys: &mut Keys) -> Result<(), (String, Refused)> {
         assert_eq!(flags, (plain.mark, plain.ttl.unwrap_or(none), plain.room), "{bytes:02x?}");
         assert!(same_op(&w.op, &plain.op), "{bytes:02x?}: the ops {:?} and {:?}", w.op, plain.op);
     }
-    for (partition, key) in &tree.reads {
+    for plain in &tree.reads {
         let read = q.reads.look().expect("wire walks fewer reads");
-        assert_eq!((read.partition, read.key.left()), (*partition, u64::try_from(key.len()).unwrap()), "{bytes:02x?}");
+        let steps = |of: &[Step]| u64::try_from(of.len()).unwrap();
+        let plain = (plain.form == 1, steps(&plain.key), steps(&plain.path));
+        assert_eq!((read.partition, read.key.left(), read.path.left()), plain, "{bytes:02x?}");
     }
     assert_eq!((q.writes.left(), q.reads.left()), (0, 0), "{bytes:02x?}: wire walks more");
     Ok(())

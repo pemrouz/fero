@@ -128,7 +128,7 @@ const CASES: &[&str] = &[
     "msg-ask-marked-write-op",
     "bad-msg-ask-write-op-more-0",
     "msg-ask-write-op-ttl",
-    "bad-msg-ask-write-op-kind-7",
+    "bad-msg-ask-write-op-kind-9",
     "msg-ask-write-ttl",
     "msg-ask-write-ttl-expired",
     "msg-ask-write-field-ttl",
@@ -178,6 +178,8 @@ const CASES: &[&str] = &[
     "msg-answer-threw",
     "msg-answer-no-such-method",
     "msg-answer-methods-only",
+    "msg-answer-bad-path",
+    "msg-answer-conflict-reason",
     "msg-answer-invalid",
     "msg-answer-schema",
     "msg-answer-wrong-cluster",
@@ -191,6 +193,8 @@ const CASES: &[&str] = &[
     "msg-answer-hint-group-300",
     "bad-msg-answer-skipped-refused",
     "bad-msg-answer-version-refused",
+    "bad-msg-answer-reason-empty",
+    "bad-msg-answer-reason-done",
     "bad-msg-answer-skipped-version",
     "bad-msg-answer-check-wrong-cluster",
     "bad-msg-answer-wrong-cluster-short",
@@ -199,7 +203,6 @@ const CASES: &[&str] = &[
     "bad-msg-answer-stage-1",
     "bad-msg-answer-stage-2",
     "bad-msg-answer-trailing",
-    "bad-msg-answer-result-refused",
     "bad-msg-answer-result-key-twice",
     "bad-msg-answer-code-27",
     "bad-msg-answer-code-69",
@@ -226,6 +229,8 @@ const CASES: &[&str] = &[
     "bad-msg-answer-leader",
     "msg-answer-granted",
     "msg-answer-conflict-grant-1",
+    "msg-answer-conflict-item",
+    "bad-msg-answer-item-short",
     "msg-answer-places",
     "msg-answer-places-more",
     "msg-answer-places-16",
@@ -242,6 +247,10 @@ const CASES: &[&str] = &[
     "bad-msg-credit-flag",
     "bad-msg-credit-trailing",
     "msg-sub-at",
+    "msg-sub-at-word",
+    "msg-sub-partition-word",
+    "bad-msg-sub-word-from-now",
+    "bad-msg-sub-word-one-read",
     "msg-sub-from-now",
     "msg-sub-one-read",
     "msg-sub-one-read-two-slots",
@@ -333,6 +342,8 @@ const CASES: &[&str] = &[
     "msg-delta-at",
     "bad-msg-delta-at-step-0",
     "msg-delta-one",
+    "msg-delta-word",
+    "msg-delta-at-word",
     "bad-msg-delta-no-slot",
     "bad-msg-delta-no-run",
     "bad-msg-delta-run-empty",
@@ -630,11 +641,11 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
         }
         frame::ANSWER => {
             let (a, grant) = answer::granted(m.flags, m.body, &mut keys)?;
-            // A grant and places print only when given, so a file of
+            // A grant, places and an item print only when given, so a file of
             // before reads as it did.
             let places = a.places.map(|p| slots(Reader::new(p).places().unwrap()));
             format!(
-                "{{\"form\":\"answer\",\"ask\":{},\"stage\":{},\"code\":{},\"version\":{},\"skipped\":{},\"retry_after\":{},\"where\":{},\"current\":{},\"reason\":{},\"result\":{},\"check\":{},\"home\":{}{}{}}}",
+                "{{\"form\":\"answer\",\"ask\":{},\"stage\":{},\"code\":{},\"version\":{},\"skipped\":{},\"retry_after\":{},\"where\":{},\"current\":{},\"reason\":{},\"result\":{},\"check\":{},\"home\":{}{}{}{}}}",
                 num(a.ask),
                 num(a.stage),
                 num(a.code),
@@ -649,6 +660,7 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
                 opt(a.home, num),
                 grant.map_or_else(String::new, |g| format!(",\"grant\":{}", num(g))),
                 places.map_or_else(String::new, |p| format!(",\"places\":{p}")),
+                a.item.map_or_else(String::new, |n| format!(",\"item\":{}", num(n))),
             )
         }
         frame::CREDIT => {
@@ -657,9 +669,10 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
         }
         frame::SUB => {
             let s = flow::sub(m.flags, m.body)?;
-            // Fresh and a place in the group's log print only when set, so
+            // Fresh, the word and a place in the group's log print only when set, so
             // a file of before reads as it did.
             let fresh = if s.fresh { ",\"fresh\":true" } else { "" };
+            let word = if s.word { ",\"word\":true" } else { "" };
             let at = s.at.map_or_else(String::new, |p| format!(",\"at\":{}", place(p)));
             // A log read's body prints only on a log read, so a file of
             // before reads as it did.
@@ -682,7 +695,7 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
                 format!(",\"log\":{{\"rows\":{rows},\"path\":{path},\"start\":{start},\"end\":{end}}}")
             });
             format!(
-                "{{\"form\":\"sub\",\"sub\":{},\"resource\":{},\"selector\":{},\"mode\":{},\"group\":{},\"cursor\":{},\"key\":{}{log}{fresh}{at}}}",
+                "{{\"form\":\"sub\",\"sub\":{},\"resource\":{},\"selector\":{},\"mode\":{},\"group\":{},\"cursor\":{},\"key\":{}{log}{fresh}{word}{at}}}",
                 num(s.sub),
                 hex(&s.resource),
                 num(s.selector),
@@ -731,7 +744,13 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
                 let index = if d.whole { format!(",\"index\":{}", num(run.index)) } else { String::new() };
                 format!("{{\"time_step\":{}{index},\"records\":{records}}}", num(run.time_step))
             }));
-            format!("{{\"form\":\"delta\",\"sub\":{},\"touched\":{},\"runs\":{runs}}}", num(d.sub), slots(d.touched))
+            // A run's index says whose it is; the word, of no run, says so.
+            let whole = if d.whole && d.touched.left() == 0 { ",\"whole\":true" } else { "" };
+            format!(
+                "{{\"form\":\"delta\",\"sub\":{},\"touched\":{},\"runs\":{runs}{whole}}}",
+                num(d.sub),
+                slots(d.touched)
+            )
         }
         _ => {
             let e = flow::end(m.flags, m.body)?;

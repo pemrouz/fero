@@ -95,7 +95,13 @@ impl Group {
     /// a row key's steps handed in ready were copied before that test, on
     /// every write (DESIGN 2.5, point 3).
     #[inline]
-    pub(crate) fn behind<'a>(&self, rows: impl FnOnce() -> Steps<'a>, s: &Sent, mark: u64, fx: &mut Effects) -> bool {
+    pub(crate) fn behind<'a>(
+        &self,
+        rows: impl FnOnce() -> Steps<'a>,
+        s: &Sent<'_>,
+        mark: u64,
+        fx: &mut Effects,
+    ) -> bool {
         // The test a write pays when no call runs.
         if self.calls.none() {
             return false;
@@ -104,7 +110,7 @@ impl Group {
     }
 
     /// The walk of the running calls, and the refusal.
-    fn refuse_behind(&self, rows: &Steps<'_>, s: &Sent, mark: u64, fx: &mut Effects) -> bool {
+    fn refuse_behind(&self, rows: &Steps<'_>, s: &Sent<'_>, mark: u64, fx: &mut Effects) -> bool {
         // A later write of a writer to a partition, while a run of that
         // writer's call to it is live, is refused. Off, it is not: the
         // steps below judge it.

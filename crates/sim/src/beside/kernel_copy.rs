@@ -43,6 +43,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+pub use kernel::Stamp;
 use kernel::{CallAsk, Chunks, Effects, Group, GroupOpts, Held, Input, NoneHeld, Reply, Span};
 use wire::ask::{put_ask_write, AskParts, Item};
 use wire::change::{put_steps, Step, Type};
@@ -55,7 +56,7 @@ use crate::num::{ix, len64};
 use crate::words::{Answer, AnswerOut, Ask, AskBody, CallId, CallUp, Change, ChangeKind, EndItem};
 use crate::words::{Ends, Guard, Judged, Key, LogEntry, Notice, NumberedVisit, PathTally};
 use crate::words::{RowVisit, StepAsk, StepReads, StepSaid, TableItem, Taken, Val, Verdict, Version};
-use crate::words::{DONE, RESOURCE, SLOTS, THREW};
+use crate::words::{DONE, RESOURCE, RULE, SLOTS, THREW};
 
 /// The link a question names for a call this copy never took: no endpoint
 /// has it, so the kernel finds no call.
@@ -175,21 +176,63 @@ impl KernelCopy {
 
     /// One step of writes: `asks`, none a call, warmed together.
     fn writes(&mut self, asks: &[Ask], out: &mut Vec<AnswerOut>) -> Vec<Judged> {
-        let writes: Vec<Vec<u8>> = asks
-            .iter()
-            .map(|a| {
-                let mut w = Vec::new();
-                write_of(a, &mut w, &mut self.value);
-                w
-            })
-            .collect();
-        let given: Vec<kernel::Ask<'_>> =
-            asks.iter().zip(&writes).map(|(a, w)| kernel_ask(a, w, &mut self.keys)).collect();
+        let writes = self.bytes_of(asks);
+        let given: Vec<_> = asks.iter().zip(&writes).map(|(a, w)| kernel_ask(a, w, &mut self.keys)).collect();
         door(&mut self.g, &mut self.chunks, &mut self.fx, Input::Asks(&given), &self.held);
         self.answers(out);
         let j = self.judged();
         assert_eq!(j.len(), asks.len(), "the kernel's copy: each ask gives one judgement");
         j
+    }
+
+    /// Each write of `asks` as an ask's bytes.
+    fn bytes_of(&mut self, asks: &[Ask]) -> Vec<Vec<u8>> {
+        let mut bytes = |a| {
+            let mut w = Vec::new();
+            write_of(a, &mut w, &mut self.value);
+            w
+        };
+        asks.iter().map(&mut bytes).collect()
+    }
+
+    /// A look at `asks`, writes of one slot (spec/RULES.md 3): of each looked
+    /// at, its row before and after it, as the value's bytes.
+    pub fn look(&mut self, asks: &[Ask]) -> Vec<[Option<Vec<u8>>; 2]> {
+        const READS: &str = "the kernel's copy: what a look says reads";
+        let writes = self.bytes_of(asks);
+        let given: Vec<_> = asks.iter().zip(&writes).map(|(a, w)| kernel_ask(a, w, &mut self.keys)).collect();
+        door(&mut self.g, &mut self.chunks, &mut self.fx, Input::Look(&given), &self.held);
+        assert!(self.fx.answers.is_empty() && self.fx.full.is_none(), "the kernel's copy: a look answers nothing");
+        let (r, mut last) = (&mut Reader::new(&self.fx.said), None);
+        let mut pair = |_| {
+            assert!(r.steps().is_ok_and(|k| k.left() > 0), "the kernel's copy: a pair names its row");
+            let mut row = |last: &Option<Vec<u8>>| match r.u8().expect(READS) {
+                said::GONE => None,
+                said::LAST => last.clone(),
+                _ => Some(r.value(&mut Keys::new()).expect(READS).to_vec()),
+            };
+            let now = row(&last);
+            last = row(&None);
+            assert_eq!(r.varint(), Ok(0), "the kernel's copy: a write alone has one pair");
+            [now, last.clone()]
+        };
+        let pairs = (0..self.fx.looked).map(&mut pair).collect();
+        assert!(r.is_done(), "the kernel's copy: what a look says ends with its last pair");
+        pairs
+    }
+
+    /// The log end of a slot, told apart from its others.
+    pub fn stamp(&self, slot: u32) -> Stamp {
+        self.g.stamp(u16::try_from(slot).expect("few slots"))
+    }
+
+    /// Refuses `ask`, a write, by the app's check.
+    pub fn refuse(&mut self, ask: &Ask, out: &mut Vec<AnswerOut>) -> Judged {
+        let writes = self.bytes_of(core::slice::from_ref(ask));
+        let given = kernel_ask(ask, &writes[0], &mut self.keys);
+        door(&mut self.g, &mut self.chunks, &mut self.fx, Input::Refuse(&given, RULE, &[]), &self.held);
+        self.answers(out);
+        self.judged()[0]
     }
 
     /// E2: one call through the door, by its own input: the parts the
@@ -555,11 +598,12 @@ const TAKE: u8 = 1 << 3;
 const MADE: u8 = 1 << 4;
 /// Which answers are calls' at their handler's end, and their values.
 const ENDS: u8 = 1 << 5;
-/// What is said to a step's question.
+/// What is said to a step's question, or by a look.
 const SAID: u8 = 1 << 6;
 
 /// The parts of the effects that the path's call giving input `i` hands
-/// on: `judge` the answers and the judgements, `ask` those, what is said and
+/// on: `judge` and `refuse` the answers and the judgements, `look` what is
+/// said, `ask` those, what is said and
 /// which answers are calls' ends, `batch` the batch, `dropped` and `lost` the
 /// answers, `committed` those and which are calls' ends, `apply` the count of
 /// notices made, `take` what a take gives, and `appended`, `gained`, `cut`,
@@ -567,7 +611,8 @@ const SAID: u8 = 1 << 6;
 /// pins them all.
 const fn reads(i: &Input<'_>) -> u8 {
     match i {
-        Input::Asks(_) | Input::Call(_) => ANSWERS | JUDGED,
+        Input::Asks(_) | Input::Call(_) | Input::Refuse(..) => ANSWERS | JUDGED,
+        Input::Look(_) => SAID,
         Input::Step(_) => ANSWERS | JUDGED | ENDS | SAID,
         Input::Seal { .. } => BATCH,
         Input::Dropped { .. } | Input::Lost => ANSWERS,
@@ -598,6 +643,8 @@ fn input_name(i: &Input<'_>) -> &'static str {
         Input::Asks(_) => "Asks",
         Input::Call(_) => "Call",
         Input::Step(_) => "Step",
+        Input::Look(_) => "Look",
+        Input::Refuse(..) => "Refuse",
         Input::Seal { .. } => "Seal",
         Input::Appended { .. } => "Appended",
         Input::Dropped { .. } => "Dropped",

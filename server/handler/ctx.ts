@@ -10,6 +10,7 @@ import { type Stop, type Stopper, stopper } from '../../client/src/world.ts'
 import { rule } from '../../client/src/rule.ts'
 import { FeroError, refused } from '../../client/src/error.ts'
 import type { Ack, Handle } from '../../client/src/handle.ts'
+import type { Ctx } from '../../client/src/types.ts'
 import { wordOf } from '../../client/src/unread.ts'
 import { depthOf } from '../../client/src/key.ts'
 import { IN_HANDLER, type Item, itemAtIssue, optsOf, touchAtIssue } from '../../client/src/write.ts'
@@ -22,22 +23,6 @@ import type { Life } from './reads.ts'
 const INSTEAD = {
   connect: 'Read with get(), or, in a method called on the root, wait for a value with get({ when }): a link made in a handler would live as long as its one call.',
   changes: 'Read the changes on the handle its open gave, outside the handler.',
-}
-
-/** What a handler is given beside its argument. */
-export interface Ctx {
-  /** The lens the call was made on. */
-  readonly at: unknown
-  /** The resource's root lens. */
-  readonly data: unknown
-  /** Several changes to one partition, all or none, as `f.batch` (spec/SURFACE.md 5.8 pick 11). */
-  batch(writes: readonly unknown[], opts?: unknown): Handle<Ack[]>
-  /** Aborts once the handler has ended, or the call can no more be answered from here (`methods.3`). */
-  readonly signal: Stop
-  /** The clock, in milliseconds since 1970: read at the first ask, and the same until the handler next waits. */
-  now(): number
-  /** A new id at each call, as text to use as a row's key: ids sort by the millisecond they were made in. */
-  id(): string
 }
 
 /** A method's handler, as app code gives it in `methods` (methods.ts). */
@@ -91,13 +76,13 @@ export abstract class Running {
     // Off, ctx.at is the root (J1).
     const at = rule('methods.2', () => lens(host, path.map(String)), root)
     const signal = (): Stop => this.#signal()
-    const ctx: Ctx = Object.freeze({
+    const ctx = Object.freeze({
       at, data: root,
       batch: (writes: readonly unknown[], opts?: unknown) => this.given(this.late('batch', opts) ?? this.batch(writes, opts), 'batch', [], false),
       get signal() { return signal() },
       now: () => this.#time(),
       id: () => idText(this.#clock.id()),
-    })
+    }) as unknown as Ctx
     let got: unknown
     let then: unknown
     try {

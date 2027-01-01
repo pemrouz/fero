@@ -3,7 +3,7 @@
 
 mod meaning;
 
-pub use meaning::{nested, read, Case, Form, Meaning, Root, C, Q, R, RB, V, X};
+pub use meaning::{nested, read, Case, Form, Meaning, Root, C, Q, R, RB, V, W, X};
 
 use meaning::{with_op, with_ttl, PLAIN, ROOM};
 use wire::ask::{Guard, TTL_MOST};
@@ -633,6 +633,11 @@ pub const CASES: &[(&str, Case)] = &[
     ("ask-write-op-add", Good(Meaning::AskWrite(u1_set(N, V::Int(-1)), Guard::None, false, with_op(Op::Add, 0)))),
     ("ask-write-op-max", Good(Meaning::AskWrite(u1_set(N, V::Int(-1)), Guard::None, false, with_op(Op::Max, 0)))),
     ("ask-write-op-min", Good(Meaning::AskWrite(u1_set(N, V::Int(-1)), Guard::None, false, with_op(Op::Min, 0)))),
+    ("ask-write-op-now", Good(Meaning::AskWrite(u1_set(N, V::Int(1000)), Guard::None, false, with_op(Op::Now, 0)))),
+    (
+        "ask-write-op-push",
+        Good(Meaning::AskWrite(u1_set(N, V::Array(&[V::Int(1), V::Int(2)])), Guard::None, false, with_op(Op::Push, 0))),
+    ),
     (
         "ask-write-op-merge",
         Good(Meaning::AskWrite(
@@ -704,7 +709,7 @@ pub const CASES: &[(&str, Case)] = &[
     ("bad-ask-tie-remove", Bad(Form::AskWrite, Refused::BadKind)),
     ("bad-ask-tie-mark", Bad(Form::AskWrite, Refused::BadKind)),
     ("bad-ask-op-0", Bad(Form::AskWrite, Refused::BadOp)),
-    ("bad-ask-op-7", Bad(Form::AskWrite, Refused::BadOp)),
+    ("bad-ask-op-9", Bad(Form::AskWrite, Refused::BadOp)),
     ("bad-ask-op-bounds-0", Bad(Form::AskWrite, Refused::BadOp)),
     ("bad-ask-op-bounds-4", Bad(Form::AskWrite, Refused::BadOp)),
     ("bad-ask-op-insert", Bad(Form::AskWrite, Refused::BadOp)),
@@ -733,6 +738,9 @@ pub const CASES: &[(&str, Case)] = &[
         })),
     ),
     ("root-end-refused", Good(Meaning::Root(Root { call: (7, 3), end: (56, V::Text("boom")), places: None }))),
+    // The words of an app's checks (spec/RULES.md 3).
+    ("word-taken", Good(Meaning::Word(W { look: (300, 4095, 7), taken: 2, refused: None }))),
+    ("word-refused", Good(Meaning::Word(W { look: (1, 0, 1), taken: 0, refused: Some((52, &[U1], "only 3 left")) }))),
     // The questions of a step (spec/STEPS.md 1).
     (
         "step-look",
@@ -742,7 +750,7 @@ pub const CASES: &[(&str, Case)] = &[
             behind: false,
             end: None,
             writes: &[],
-            reads: &[(false, &[U1])],
+            reads: &[(false, &[U1], &[])],
         })),
     ),
     (
@@ -753,7 +761,18 @@ pub const CASES: &[(&str, Case)] = &[
             behind: true,
             end: None,
             writes: &[(u1_set(&[], V::Int(7)), Guard::None, PLAIN)],
-            reads: &[(false, &[U1]), (true, G1)],
+            reads: &[(false, &[U1], &[]), (true, G1, &[])],
+        })),
+    ),
+    (
+        "step-look-place",
+        Good(Meaning::Question(Q {
+            call: (7, 3),
+            first: true,
+            behind: false,
+            end: None,
+            writes: &[],
+            reads: &[(false, &[U1], &[Step::Text("list"), Step::Number(2)])],
         })),
     ),
     (
@@ -808,7 +827,8 @@ pub const CASES: &[(&str, Case)] = &[
     ("bad-step-refused-write", Bad(Form::Question, Refused::BadHand)),
     ("bad-step-marked", Bad(Form::Question, Refused::BadMark)),
     ("bad-step-tied", Bad(Form::Question, Refused::BadKind)),
-    ("bad-step-read-2", Bad(Form::Question, Refused::BadHand)),
+    ("bad-step-read-3", Bad(Form::Question, Refused::BadHand)),
+    ("bad-step-place-no-step", Bad(Form::Question, Refused::BadHand)),
     ("bad-step-read-no-step", Bad(Form::Question, Refused::BadHand)),
     ("bad-step-no-reads", Bad(Form::Question, Refused::PastEnd)),
     ("bad-step-count-past", Bad(Form::Question, Refused::PastEnd)),
@@ -818,4 +838,8 @@ pub const CASES: &[(&str, Case)] = &[
     ("bad-root-end-placed-17", Bad(Form::Root, Refused::BadCursor)),
     ("bad-root-end-short", Bad(Form::Root, Refused::PastEnd)),
     ("bad-root-end-key-twice", Bad(Form::Root, Refused::DuplicateKey)),
+    ("bad-word-slot-4096", Bad(Form::Word, Refused::BadHand)),
+    ("bad-word-code-1", Bad(Form::Word, Refused::BadHand)),
+    ("bad-word-no-row", Bad(Form::Word, Refused::EmptyKey)),
+    ("bad-word-no-reason", Bad(Form::Word, Refused::PastEnd)),
 ];

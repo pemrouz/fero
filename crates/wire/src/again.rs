@@ -245,12 +245,12 @@ impl Again<'_, '_> {
         Ok(())
     }
 
-    /// An op (SHAPES 7.5 field 16): its kind, 1 to 6, and for 4 which
-    /// bounds follow, then each. A merge, 5, and a touch, 6, have no bytes
-    /// past their kind; a touch's form is left for the strict read.
+    /// An op (SHAPES 7.5 field 16): its kind, 1 to 8, and for 4 which
+    /// bounds follow, then each. No other kind has a byte past itself, and
+    /// what operand each takes is left for the strict read.
     fn op(&mut self) -> Result<(), Refused> {
         match self.byte()? {
-            1..=3 | 5 | 6 => Ok(()),
+            1..=3 | 5..=8 => Ok(()),
             4 => {
                 let which = self.byte()?;
                 if which == 0 || which & !3 != 0 {

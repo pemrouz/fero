@@ -450,10 +450,11 @@ test('C2 a wait lets go of its signal\'s listener and its timeout at its end: at
     abort() { this.aborted = true; for (const fn of [...fns]) fn() },
   }
   // Answered: a when, and a one-time read of a row not held.
-  const t0 = s.now
   const p = f.data[K].n.get({ when: (v: unknown) => v === 2, signal: sig, timeout: '1m' })
   await settle()
   assert.equal(fns.size, 1, 'it waits: its listener')
+  const t0 = s.now
+  s.quiet()
   assert.equal(s.client.due(), t0 + 60_000, 'it waits: its timeout')
   await f.set([K, 'n'], 2)
   assert.equal(await p, 2)
@@ -466,6 +467,7 @@ test('C2 a wait lets go of its signal\'s listener and its timeout at its end: at
   const t1 = s.now
   const q = f.data[K].n.get({ when: () => false, signal: sig, timeout: '2m' })
   await settle()
+  s.quiet()
   assert.equal(s.client.due(), t1 + 120_000)
   sig.abort()
   assert.equal((await rejection(q)).code, 'aborted')
@@ -551,8 +553,9 @@ test('C2 get({ when }) ends: a test that throws rejects with its throw; a timeou
   const t0 = s.now
   const late = f.data[K].n.get({ when: () => false, timeout: '1s' })
   await settle()
+  s.quiet()
   assert.equal(s.client.due(), t0 + 1000)
-  s.tick(1000)
+  s.tick(t0 + 1000 - s.now)
   const el = await rejection(late)
   assert.equal(el.code, 'aborted')
   assert.match(el.message, /get\(\{ when \}\) waited past its timeout of 1000 ms/)

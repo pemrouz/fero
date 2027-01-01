@@ -132,6 +132,24 @@ test('node alone where it can not be the folder\'s own is refused, and says what
   assert.equal(await beside.code, 0)
 })
 
+test('a client whose run is not up says which other run is, and goes on once its own starts', { timeout: 60_000 }, async (t) => {
+  const p = await project(t)
+  await node(p, '--fero.run=fresh')
+  const c = p.start(['client.ts'])
+  await until('it says so', () => c.err.length > 0)
+  assert.equal((await p.start(['client.ts', '--fero.run=fresh']).code), 0, 'as it was told')
+  await node(p)
+  assert.equal(await c.code, 0, c.err.join('\n'))
+  assert.deepEqual([c.err, c.out], [['fero: still waiting for a server of this project\'s run 1. To join a run that is up, start this program with FERO_RUN=fresh.'], ['undefined']])
+  // With its own run up, one that waits for a resource nobody opened is told of no other.
+  p.write('menu.ts', `import { fero } from ${ENTRY}
+await (await fero('menu', { connect: { wait: 1500 } })).close()
+`)
+  const menu = p.start(['menu.ts'])
+  assert.equal(await menu.code, 0)
+  assert.match(menu.err.join('\n'), /^fero: no server of menu in the project shop-\w+ answered in 1\.5 s[^\n]*$/)
+})
+
 test('a resource with methods is changed by them alone, and call runs one', { timeout: 60_000 }, async (t) => {
   const p = await project(t)
   p.write('server.ts', `import { fero, op } from ${ENTRY}

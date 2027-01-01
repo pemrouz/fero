@@ -401,11 +401,13 @@ test('C6 a selection\'s END goes linger.ms after its last link ended, by the cli
     await h.ready
     const subs = on === 'row' ? [subOf(s, PARTITION, K)] : [whole(s, 0), whole(s, 1)]
     h.disconnect()
+    const at = s.now
     await settle()
     assert.deepEqual(subs.map((x) => endsOf(s, x)), subs.map(() => 0), `${on}: no END at the last disconnect`)
     assert.equal(await h.closed, undefined, `${on}: the link ended at once`)
-    assert.equal(s.client.due(), s.now + 500, `${on}: due() names the linger's end`)
-    s.tick(499)
+    s.quiet()
+    assert.equal(s.client.due(), at + 500, `${on}: due() names the linger's end`)
+    s.tick(at + 499 - s.now)
     await settle()
     assert.deepEqual(subs.map((x) => endsOf(s, x)), subs.map(() => 0), `${on}: none before linger.ms`)
     assert.deepEqual(s.client.reads.held('orders'), [K], `${on}: its rows stay while it lingers`)
@@ -717,7 +719,7 @@ test('C6 under a hold as a size a closed selection\'s rows stay with their place
   }
 })
 
-test('C6 no read is served from the rows a size keeps: get() makes its trip, get({ when }) takes a fresh picture, a root get() is not-held (share.3)', async () => {
+test('C6 no read is served from the rows a size keeps: get() makes its trip, get({ when }) tests what the server has, a root get() is not-held (share.3)', async () => {
   const { s, f } = await start('1MB')
   s.put({ [K]: { n: 1 }, [J]: { n: 1 } })
   await visited(f.data[K])
@@ -732,7 +734,68 @@ test('C6 no read is served from the rows a size keeps: get() makes its trip, get
   const seen: unknown[] = []
   assert.deepEqual(await f.data[J].get({ when: (v: unknown) => { seen.push(plain(v)); return true } }), { n: 2 })
   assert.deepEqual(seen, [{ n: 2 }], 'the test never sees the kept row')
-  assert.deepEqual(subOf(s, PARTITION, J).sub.cursor, [], 'a fresh picture')
+  assert.equal(seqIn(subOf(s, PARTITION, J).sub.cursor, slot(J)), 1, 'its SUB resumes from the kept row')
+})
+
+test('C6 a get() beside a new link on kept rows is not older than one with no link: the link shows them at once, a row\'s get() makes its trip and a root\'s waits for each group\'s word, and from the word on both answer here (share.3; V5-116)', async () => {
+  for (const on of ['row', 'root'] as const) {
+    for (const news of [true, false]) {
+      const { s, f } = await start('1MB')
+      const what = `${on}, ${news ? 'with news' : 'with none'}`
+      s.put({ [K]: { n: 1 }, [J]: { n: 1 } })
+      s.put({ [X]: { n: 1 } })
+      const lens = on === 'row' ? f.data[K] : f.data
+      await visited(lens)
+      if (news) s.put({ [K]: { n: 2 } })
+      const [old, now] = [1, news ? 2 : 1].map((n) => (on === 'row' ? { n } : { [K]: { n }, [J]: { n: 1 }, [X]: { n: 1 } }))
+      const n = s.subs.length
+      s.auto.subs = false
+      const h = lens.connect()
+      await h.ready
+      assert.deepEqual(plain(h.value), old, `${what}: the link shows the kept rows at once`)
+      const links = s.subs.slice(n)
+      assert.deepEqual(links.map((x) => x.sub.word), on === 'row' ? [true] : [true, true], `${what}: its SUBs ask for the word`)
+      const read = lens.get()
+      await go(s)
+      const trips = s.subs.slice(n).filter((x) => x.sub.selector === ONE_READ)
+      assert.equal(trips.length, on === 'row' ? 1 : 0, what)
+      assert.equal(await settled(read), false, `${what}: no answer from the kept rows`)
+      for (const x of trips) s.answer(x)
+      for (const [i, x] of links.entries()) {
+        if (on === 'root') assert.equal(await settled(read), false, `${what}: with ${i} of 2 words in`)
+        s.answer(x)
+        await go(s)
+      }
+      assert.deepEqual(plain(await read), now, `${what}: what the server has`)
+      const m = s.subs.length
+      assert.deepEqual(plain(await lens.get()), now, `${what}: from the word on`)
+      assert.equal(s.subs.length, m, `${what}: with no trip`)
+      assert.equal(s.client.folds.parts, on === 'row' ? 2 : 2, `${what}: and no picture but the first and a read's`)
+    }
+  }
+})
+
+test('C6 a link on kept rows whose server is lost before its word asks the next one for it (share.3; subscribe.20)', async () => {
+  const { s, f } = await start('1MB')
+  s.put({ [K]: { n: 1 } })
+  await visited(f.data[K])
+  s.auto.subs = false
+  const h = f.data[K].connect()
+  await h.ready
+  const first = subOf(s, PARTITION, K)
+  s.drop(first.link)
+  s.tick(AGAIN_MS)
+  await go(s)
+  const next = subOf(s, PARTITION, K)
+  assert.notEqual(next, first)
+  assert.deepEqual([next.sub.word, seqIn(next.sub.cursor, slot(K))], [true, 1])
+  s.auto.subs = true
+  assert.deepEqual(await f.data[K].get(), { n: 1 })
+  s.answer(next)
+  await go(s)
+  const n = s.subs.length
+  assert.deepEqual(await f.data[K].get(), { n: 1 })
+  assert.equal(s.subs.length, n, 'from the word on, with no trip')
 })
 
 test('C6 a size keeps the rows whose last link ended last: past it the least recently used go first, by data\'s bytes; one past the size alone is not kept and pushes none out (share.3)', async () => {

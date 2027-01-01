@@ -4,6 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Client } from '../src/client.ts'
+import type { FeroError } from '../src/error.ts'
 import { ASK, HELLO, readFrame } from '../src/codec/frame.ts'
 import { type Ask, readAsk } from '../src/codec/ask.ts'
 import { type Answer } from '../src/codec/answer.ts'
@@ -78,7 +79,7 @@ test('on the line a copy refused no-leader, retry or moved, or a write\'s told u
     c.deliver(link, frameOf(...first.asks.map((a) => answerBytes(answer(a.ask)))))
     const [w] = writes(c)
     assert.ok(w !== undefined)
-    assert.equal(c.due(), null, 'nothing waits yet')
+    assert.equal(c.due(), c.span, 'its answer not come, it goes again the resend span later')
     c.deliver(link, frameOf(answerBytes(notNow(w, code))))
     c.tick(0)
     assert.deepEqual(writes(c), [], 'the copy waits')
@@ -88,19 +89,19 @@ test('on the line a copy refused no-leader, retry or moved, or a write\'s told u
     c.tick(50)
     const [again] = writes(c)
     assert.equal(again?.copy, 1, 'it goes again once its wait has passed')
-    assert.equal(c.due(), null)
+    assert.equal(c.due(), 50 + c.span)
     // Refused again; a leader change the main thread sees ends the wait at once.
     c.deliver(link, frameOf(answerBytes(notNow(again as Ask, code))))
     c.tick(50)
     assert.deepEqual(writes(c), [])
     assert.equal(c.due(), 100)
     c.resend()
-    assert.equal(c.due(), null)
+    assert.equal(c.due(), 50, 'now')
     assert.deepEqual(writes(c).map((a) => a.copy), [2], 'resend() sends it now')
     c.resend()
     assert.deepEqual(writes(c), [], 'and only once')
   }
-  // With no line wait (the world's), the copy goes in the same turn, and due() says nothing of it.
+  // With no line wait (the world's), the copy goes in the same turn: due() names now.
   const c = new Client({ project: 'shop', wake: () => {}, line: true, now: 0 })
   c.write(c.hold(c.resource('orders', ['line'])), [keyIn(0)], 'update', 1, undefined)
   const first = drained(c)
@@ -108,9 +109,32 @@ test('on the line a copy refused no-leader, retry or moved, or a write\'s told u
   c.deliver(link, frameOf(...first.asks.map((a) => answerBytes(answer(a.ask)))))
   const [w] = writes(c)
   c.deliver(link, frameOf(answerBytes({ ...answer(w as Ask, NO_LEADER), retryAfter: 5 })))
-  assert.equal(c.due(), null)
+  assert.equal(c.due(), 0)
   assert.deepEqual(writes(c).map((a) => a.copy), [1])
   assert.throws(() => new Client({ project: 'shop', wake: () => {}, line: true, lineWait: -1 }), /line wait/)
+})
+
+test('a deadline counts from the driver\'s clock, not from the last tick, and due() names it', async () => {
+  let t = 0
+  const c = new Client({ project: 'shop', wake: () => {}, line: true, clock: () => t, lineWait: 50 })
+  const holder = c.hold(c.resource('orders', ['line']))
+  const how: string[] = []
+  const ask = (what: string, h: unknown): void => { (h as Promise<unknown>).catch((e: FeroError) => { how.push(`${what} ${e.code} ${e.outcome} at ${t}`) }) }
+  // Three seconds with no tick, as an idle server's client has between two renews.
+  t = 3_000
+  ask('call', c.call(holder, [keyIn(0)], 'ping', 1, { timeout: 200 }))
+  ask('write', c.write(holder, [keyIn(1)], 'update', 1, { timeout: 300 }))
+  c.write(holder, [keyIn(1, 1)], 'update', 1, undefined)
+  const first = drained(c)
+  const link = (first.asks[0] as { link: number }).link
+  c.deliver(link, frameOf(...first.asks.map((a) => answerBytes(answer(a.ask)))))
+  assert.equal(drained(c).asks.length, 3)
+  for (const at of [3_200, 3_300]) {
+    assert.equal(c.due(), at)
+    for (t = at - 1; t <= at; t++) { c.tick(t); await new Promise((ok) => { setImmediate(ok) }) }
+  }
+  assert.equal(c.due(), 3_000 + c.span, 'the write with no timeout goes again')
+  assert.deepEqual(how, ['call timeout unknown at 3200', 'write timeout unknown at 3300'])
 })
 
 test('on the line, an ask behind a call of its own stream goes when the call ends, and due() says nothing of it (2.4)', () => {
@@ -123,14 +147,14 @@ test('on the line, an ask behind a call of its own stream goes when the call end
   c.deliver(link, frameOf(...first.asks.map((a) => answerBytes(answer(a.ask)))))
   const [call, write] = drained(c).asks
   c.deliver(link, frameOf(answerBytes({ ...answer((write as { ask: Ask }).ask, RETRY), retryAfter: 5 })))
-  assert.equal(c.due(), null)
+  assert.equal(c.due(), 10_000, 'the call\'s own deadline, and nothing before it')
   c.tick(1_000)
   assert.deepEqual(drained(c).asks, [])
   c.deliver(link, frameOf(answerBytes(answer((call as { ask: Ask }).ask))))
   assert.deepEqual(drained(c).asks.map((a) => [a.ask.kind, a.ask.copy]), [['write', 1]])
 })
 
-test('due() of a client with only not-now waits is the earliest of them, and none once they have gone (SHELL 2.8)', () => {
+test('due() names the earliest not-now wait before a resend, which is a span after its copy (SHELL 2.8)', () => {
   const writes = (c: Client): { link: number, ask: Ask }[] => drained(c).asks.filter((a) => a.ask.kind === 'write')
   const c = new Client({ project: 'shop', wake: () => {}, line: true, now: 0, lineWait: 50 })
   const holder = c.hold(c.resource('orders', ['line']))
@@ -141,7 +165,7 @@ test('due() of a client with only not-now waits is the earliest of them, and non
   c.deliver(link, frameOf(...first.asks.map((a) => answerBytes(answer(a.ask)))))
   const [w1, w2] = writes(c)
   assert.ok(w1 !== undefined && w2 !== undefined)
-  assert.equal(c.due(), null, 'nothing waits yet')
+  assert.equal(c.due(), c.span, 'both out: their resend')
   // The first copy is refused at 0 ms, the second at 10 ms: they are due at 50 and at 60.
   c.deliver(link, frameOf(answerBytes({ ...answer(w1.ask, NO_LEADER), retryAfter: 5 })))
   c.tick(10)
@@ -153,7 +177,7 @@ test('due() of a client with only not-now waits is the earliest of them, and non
   assert.equal(c.due(), 60, 'the second is next')
   c.tick(60)
   assert.equal(writes(c).length, 1, 'the second copy went')
-  assert.equal(c.due(), null, 'none is left')
+  assert.equal(c.due(), 50 + c.span, 'no wait is left: the first copy\'s resend')
 })
 
 test('on the line a hint told retry, no-leader or moved waits the line wait too, and due() names it: a resource another server holds makes no step after step', () => {
@@ -170,7 +194,7 @@ test('on the line a hint told retry, no-leader or moved waits the line wait too,
     assert.equal(hints().length, 0, `${code}: nor before it`)
     c.tick(50)
     assert.deepEqual(hints().map((a) => [a.link, a.ask.copy]), [[first.link, 1]], `${code}: then once`)
-    assert.equal(c.due(), null, `${code}: nothing more is due`)
+    assert.equal(c.due(), c.span, `${code}: then no more than a resend, of the hint for the sessions' table, out since 0`)
   }
 })
 
@@ -217,7 +241,7 @@ test('the line client holds a lease only when asked, and says when its next rene
     c.deliver(link, frameOf(...first.asks.map((a) => answerBytes(answer(a.ask)))))
     const writes = drained(c).asks.filter((a) => a.ask.kind === 'write')
     assert.equal(writes.length, lease ? 1 : 0, lease ? 'the register, beside the open' : 'no lease on the line unless asked')
-    assert.equal(c.due(), null, 'no renew is due while the register is out')
+    assert.equal(c.due(), lease ? c.span : null, 'no renew is due while the register is out: its resend')
     if (!lease) continue
     c.deliver(link, frameOf(answerBytes({ ...answer((writes[0] as { ask: Ask }).ask), version: { epoch: 0, seq: 1 } })))
     assert.equal(c.due(), 500, 'the renew is due a third of session.ms after the done')
@@ -225,6 +249,6 @@ test('the line client holds a lease only when asked, and says when its next rene
     assert.equal(drained(c).asks.length, 0)
     c.tick(500)
     assert.equal(drained(c).asks.filter((a) => a.ask.kind === 'write').length, 1, 'the renew goes when due')
-    assert.equal(c.due(), null, 'and none is due while it is out')
+    assert.equal(c.due(), 500 + c.span, 'and none is due while it is out')
   }
 })

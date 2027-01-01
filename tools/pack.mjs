@@ -22,6 +22,10 @@
 // (require, import.meta.resolve, dlopen) stops the build, but `dlopen` in server/line.js, the
 // addon's loader (spec/SHELL.md 2.8), the one place allowed.
 //
+// The types (spec/TYPES.md): TypeScript writes the declarations of Node's entry, what is marked
+// `@internal` left out, and those the entry reaches go in beside their modules. A page's code reads
+// the same ones, so a page may take its types from the server's file.
+//
 // The example of three servers (spec/SHELL.md 2.12) is stripped beside the package, into
 // target/pack/examples/, file for file with the checks' lib.ts, as a user's copy of it: a path to
 // `server/index.ts` becomes `fero`, one to a file of the copy ends `.js`, and any other specifier
@@ -34,6 +38,8 @@
 // package, outside the repo: so the addon it loads is the packed one; and the example's check
 // runs there with plain `node`, its three servers and its client on the installed package. Then
 // the command: `fero init` in an empty folder, `fero run`, the starter's client and `fero get`.
+// Last the types: types/'s right and wrong lines, naming `fero`, are checked there as Node's code
+// and as a bundled page's.
 //
 // The self test copies server/, client/src/, cli/ and the example to a scratch folder, plants
 // one mistake at a time in a server file (or an example's) and runs the build there: each plant must fail by the gate named beside it,
@@ -47,6 +53,7 @@ import { stripTypeScriptTypes } from 'node:module'
 import vm from 'node:vm'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { compiler } from './tsc.mjs'
 
 // V8's module parser is behind a flag: run again with it, and without the experimental notes.
 if (vm.SourceTextModule === undefined) {
@@ -62,7 +69,7 @@ if (vm.SourceTextModule === undefined) {
  * The package's entries (spec/SHELL.md 2.12): on Node, what an example imports,
  * `server/index.ts` (`fero`, with `fero.spawn` and `fero.derive` on it); in any other place, a page's open, `client/src/web.ts` (spec/BROWSER.md 4).
  */
-const EXPORTS = { '.': { node: './server/index.js', default: './client/src/web.js' } }
+const EXPORTS = { '.': { types: './server/index.d.ts', node: './server/index.js', default: './client/src/web.js' } }
 /** The command, `fero` (cli/DESIGN.md), and the file it loads into each server it starts. */
 const BIN = { fero: './cli/index.js' }
 const LOADED = ['./cli/copy.js']
@@ -79,6 +86,9 @@ const EXAMPLE_HOME = `${EXAMPLE}/package.json`
 /** The command as the checks' lib.ts names it, and as the installed package has it. */
 const COMMAND = ['../cli/index.ts', '../node_modules/fero/cli/index.js']
 const ENTRY = 'server/index.ts'
+/** The lines that say what the types let through (spec/TYPES.md), and what these name `fero` by here. */
+const TYPE_LINES = ['right.ts', 'wrong.ts', 'page.ts']
+const TYPE_ENTRIES = [`../${ENTRY}`, '../client/src/web.ts']
 /** A test version: publishing, and the version it carries, are the owner's (BUILD 4.4). */
 const VERSION = '0.0.0-test'
 
@@ -160,7 +170,7 @@ fs.rmSync(out, { recursive: true, force: true })
 fs.mkdirSync(pkgDir, { recursive: true })
 
 const quoted = (spec) => new RegExp(`(['"])${spec.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\1`, 'g')
-const entries = [...new Set([...Object.values(EXPORTS).flatMap(e => Object.values(e)), ...Object.values(BIN), ...LOADED])]
+const entries = [...new Set([EXPORTS['.'].node, EXPORTS['.'].default, ...Object.values(BIN), ...LOADED])]
 const seen = new Set()
 const queue = entries.map(e => {
   const f = path.join(root, e.replace(/\.js$/, '.ts'))
@@ -279,11 +289,44 @@ for (const f of own) {
 for (const e of entries) if (!fs.existsSync(path.join(pkgDir, e))) fail(`entry ${e} was not emitted`)
 if (Object.keys(pkg.dependencies).join() !== 'data') fail('the package declares a dependency other than data')
 
+// ── the types ───────────────────────────────────────────────────────────────────
+const tsc = compiler(fail)
+const declared = scratchDir('fero-pack-types-')
+const checked = (config, cwd) => {
+  const { errors, wrong } = tsc.check(config, cwd)
+  if (errors.length > 0) fail(`the types: ${errors.slice(0, 3).join(' / ')}`)
+  return wrong
+}
+fs.writeFileSync(path.join(declared, 'tsconfig.json'), JSON.stringify({
+  compilerOptions: {
+    target: 'es2023', module: 'nodenext', lib: ['es2023', 'dom', 'dom.iterable'], types: ['node'], strict: true,
+    noCheck: true, declaration: true, emitDeclarationOnly: true, stripInternal: true, rewriteRelativeImportExtensions: true,
+    rootDir: root, outDir: path.join(declared, 'out'), paths: { data: [path.join(dataOut, 'types', 'public.d.ts')] },
+  },
+  files: [path.join(root, ENTRY)],
+}))
+checked(path.join(declared, 'tsconfig.json'), declared)
+let typeBytes = 0
+const typeFiles = new Set([EXPORTS['.'].types.slice(2)])
+for (const rel of typeFiles) {
+  let text = fs.readFileSync(path.join(declared, 'out', rel), 'utf8')
+  for (const [, spec] of text.matchAll(/(?:\bfrom |\bimport\()['"]([^'"]+)['"]/g)) {
+    if (!spec.startsWith('.')) {
+      if (spec !== 'data' && !spec.startsWith('node:')) fail(`${rel} names ${spec}: only data and node: built-ins may be named`)
+      continue
+    }
+    typeFiles.add(path.posix.join(path.posix.dirname(rel), spec.replace(/\.[jt]s$/, '.d.ts')))
+    text = text.replace(quoted(spec), (_, q) => `${q}${spec.replace(/\.ts$/, '.js')}${q}`)
+  }
+  fs.writeFileSync(path.join(pkgDir, rel), text)
+  typeBytes += Buffer.byteLength(text)
+}
+
 const tgzName = run('npm', ['pack', '--silent', '--pack-destination', out], { cwd: pkgDir }).trim().split('\n').pop()
 const tgz = path.join(out, tgzName)
 const packed = run('tar', ['-tzf', tgz]).split('\n').filter(Boolean)
 if (!packed.includes('package/node_modules/data/package.json')) fail('the tarball does not carry data')
-const built = `${own.length} modules (${Math.round(bytes / 1024)} KiB), data ${dataPkg.version} at ${PIN.slice(0, 12)} inside, ${packed.length} files in ${path.relative(root, tgz)}`
+const built = `${own.length} modules (${Math.round(bytes / 1024)} KiB), ${typeFiles.size} type files (${Math.round(typeBytes / 1024)} KiB), data ${dataPkg.version} at ${PIN.slice(0, 12)} inside, ${packed.length} files in ${path.relative(root, tgz)}`
 const addonText = addon === null ? 'addon: none' : testing ? 'addon packed, and a server started through the packed loader' : 'addon put in'
 if (!testing) {
   console.log(`ok pack: built, ${built}; ${addonText}`)
@@ -357,10 +400,23 @@ for (const [, node] of nodes) {
   await command(node, env)
   commands.push(version)
 }
+// The types, as an app's own files meet them: Node's code, and a page's, through a bundler.
+const typed = path.join(home, 'types')
+fs.mkdirSync(typed)
+for (const f of TYPE_LINES) {
+  const text = fs.readFileSync(path.join(root, 'types', f), 'utf8')
+  if (!TYPE_ENTRIES.some((e) => quoted(e).test(text))) fail(`types/${f} imports fero from no entry`)
+  fs.writeFileSync(path.join(typed, f), TYPE_ENTRIES.reduce((t, e) => t.replace(quoted(e), "'fero'"), text))
+}
+const compilerOptions = { target: 'es2023', lib: ['es2023', 'dom', 'dom.iterable'], types: ['node'], strict: true, noEmit: true, allowImportingTsExtensions: true }
+const wrong = [['nodenext', 'nodenext', ['right.ts', 'wrong.ts']], ['esnext', 'bundler', TYPE_LINES]].map(([module, moduleResolution, files]) => {
+  fs.writeFileSync(path.join(typed, 'tsconfig.json'), JSON.stringify({ compilerOptions: { ...compilerOptions, module, moduleResolution }, files }))
+  return checked(path.join(typed, 'tsconfig.json'), typed)
+})
 const alone = process.env.NODE26 ? '' : ' (Node 22 alone: name Node 26 by NODE26)'
 const exampleText = addon === null ? 'the example\'s check needs --addon' : `the example's check ok on ${examples.join(' and ')}`
 const commandText = addon === null ? 'the command needs --addon' : `fero init, run and the starter's client ok on ${commands.join(' and ')}`
-console.log(`ok pack: ${built}; installed offline and imported on ${ran.join(' and ')}${alone}; ${addonText}; ${exampleText}; ${commandText}`)
+console.log(`ok pack: ${built}; installed offline and imported on ${ran.join(' and ')}${alone}; ${addonText}; ${exampleText}; ${commandText}; its types hold on Node and in a bundled page, ${wrong[0]} wrong lines refused in each`)
 
 /**
  * The installed command, as a new user types it (cli/DESIGN.md 1.2): `fero init` in an empty folder
@@ -424,6 +480,7 @@ function selftest () {
     ['a missing file', "export const f = () => import('./nothere.ts')", 'does not exist'],
     ['a world file', "import { w } from '../world/w.ts'", "not the product's"],
     ['a syntax error', 'export const bad = (', 'cannot be stripped'],
+    ['a type from a package', "export type { Z } from 'eviltype'", 'only data and node:', 'server/types.ts'],
     ['a comment naming paths', "// see './world/run.ts' and import x from 'y'", 'ok'],
     ['a block comment with an import', "/*\nimport x from 'y'\n*/", 'ok'],
     ['a string naming a path', "export const s = 'see ./world/run.ts'", 'ok'],
@@ -434,7 +491,7 @@ function selftest () {
   const copy = scratchDir('fero-pack-self-')
   for (const d of ['server', path.join('client', 'src'), 'cli', ...EXAMPLE_FILES, EXAMPLE_HOME]) fs.cpSync(path.join(root, d), path.join(copy, d), { recursive: true })
   fs.mkdirSync(path.join(copy, 'tools'))
-  for (const f of ['pack.mjs', 'data.mjs']) fs.copyFileSync(path.join(root, 'tools', f), path.join(copy, 'tools', f))
+  for (const f of ['pack.mjs', 'data.mjs', 'tsc.mjs']) fs.copyFileSync(path.join(root, 'tools', f), path.join(copy, 'tools', f))
   fs.mkdirSync(path.join(copy, 'world'))
   fs.writeFileSync(path.join(copy, 'world', 'w.ts'), 'export const w = 1\n')
   const bases = new Map()

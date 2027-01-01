@@ -5,12 +5,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import { inspect } from 'node:util'
 import { Writer } from '../src/codec/num.ts'
 import { CAP, HEAD, readFrame } from '../src/codec/frame.ts'
 import { putHello } from '../src/codec/link.ts'
 import { putAsk } from '../src/codec/ask.ts'
 import { PARTITION, putEnd } from '../src/codec/flow.ts'
 import { BAD_CURSOR, END_CODE, EXPIRED, REDEPLOYED, VIEW_TOO_BIG, codeName } from '../src/codec/code.ts'
+import { printer } from '../src/fault.ts'
 import { FeroError } from '../src/error.ts'
 import { offHits, switchAllOn, switchOff } from '../src/rule.ts'
 import { type Answer } from '../src/codec/answer.ts'
@@ -124,7 +126,7 @@ test('a message a client is never sent closes its link: an ASK, an END, a second
 })
 
 test('the server\'s HELLO must name the client\'s project and role 1, else the link closes', async () => {
-  for (const [project, role, why] of [['other', 'member', /a HELLO of the project other/], [PROJECT, 'client', /a HELLO of a client/]] as const) {
+  for (const [project, role, why] of [['other', 'member', /its server is in the project other/], [PROJECT, 'client', /a HELLO of a client/]] as const) {
     const s = new Script({ serverProject: project })
     // No hint is answered, so the one fault is the HELLO's, not an answer before it.
     s.auto.hints = false
@@ -144,6 +146,18 @@ test('the server\'s HELLO must name the client\'s project and role 1, else the l
     assert.equal(s.faults.length, 1)
     assert.match(String(s.faults[0]), why)
   }
+})
+
+test('a server of another project gives one line an address, which names it and both projects, however often it is dialed', async () => {
+  const lines: string[] = []
+  const s = new Script({ serverProject: 'other', untyped: { fault: undefined, print: printer((line) => { lines.push(line) }, ['file:']) } })
+  void opened(s)
+  for (let i = 0; i < 20; i++) {
+    await settle()
+    s.tick(1_000)
+  }
+  assert.ok(s.closed.length > 5, `dialed again and again: ${s.closed.length}`)
+  assert.deepEqual(lines, ['a', 'b', 'c'].map((a) => `fero: the link to ${a} threw (LinkFault: fero: its server is in the project other, not ${PROJECT}); fero carried on`))
 })
 
 test('an ANSWER before the server\'s HELLO closes the link', async () => {
@@ -456,6 +470,7 @@ test('C4 after a link\'s end its value throws ended, on a row, a field and the r
     const [view, live] = [root.value, other.value]
     assert.notEqual(view, live, 'each link on the root has its own view')
     const kept = view[K]
+    assert.equal(inspect(view), inspect({ ...view }), 'console.log says the rows')
     if (by === 'disconnect') root.disconnect()
     else if (by === 'close') await f.close()
     else {

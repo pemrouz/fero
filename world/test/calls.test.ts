@@ -6,7 +6,8 @@
 // that asks a time or a row its run did not, that.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import type { Ctx, Handler } from '../../server/handler/ctx.ts'
+import type { Ctx } from '../../client/src/types.ts'
+import type { Handler } from '../../server/handler/ctx.ts'
 import { readArgs } from '../options.ts'
 import { Runner } from '../runner.ts'
 import { type CallsResult, type Tables, heldOf, replayCalls, worldTables } from '../calls.ts'
@@ -57,7 +58,7 @@ for (const threads of ['group', 'shared2'] as const) test(`a methods seed's ever
     assert.match(boom.red ?? '', named('boom', 'question 2: its end'))
     // One that gives what it read in place of reading again: the look its run asked is an end.
     const add = await replayCalls(r.callFeed(planted('add', () => async (v, ctx) => {
-      const at = ctx.at as At
+      const at = ctx.at as unknown as At
       const was = await at.get() ?? 0
       const now = 2000 + ((was as number) + (v as number)) % 1000
       at.set(now).then(() => {}, () => {})

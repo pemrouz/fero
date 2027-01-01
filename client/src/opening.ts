@@ -3,11 +3,9 @@
 // reader (server/config.ts) and a browser's open, its call alone, read alike.
 import { type FeroError, refused } from './error.ts'
 import { pastCap } from './size.ts'
-import { durationOf, textMs } from './write.ts'
+import { durationOf, textMs } from './duration.ts'
 
-/** A size: a number and a binary unit, 1KB 1,024 bytes (V5-102). */
-export type Size = `${number}${'B' | 'KB' | 'MB' | 'GB' | 'TB'}`
-/** Its units, binary (V5-102; owner's 7.3 item 36, answered as a lean). */
+/** A size's units, binary (V5-102; owner's 7.3 item 36, answered as a lean). */
 const UNITS: Readonly<Record<string, number>> = { B: 1, KB: 2 ** 10, MB: 2 ** 20, GB: 2 ** 30, TB: 2 ** 40 }
 const SIZE = /(KB|MB|GB|TB|B)$/
 
@@ -65,7 +63,7 @@ export const READING = [
 ] as const
 
 /** The options that make an open a server's; on a client's open each is refused `config`. */
-export const SERVER_KEYS: readonly string[] = ['listen', 'dir', 'data', 'copies', 'standbys', 'methods', 'validation', 'schema', 'rules', 'load', 'rows', 'shape']
+export const SERVER_KEYS: readonly string[] = ['listen', 'dir', 'data', 'copies', 'standbys', 'methods', 'check', 'load', 'rows', 'shape']
 
 /** The first of them an open gives, or undefined: one that is undefined is left out. */
 export const serverKey = (o: Readonly<Record<string, unknown>>): string | undefined => SERVER_KEYS.find((k) => o[k] !== undefined)

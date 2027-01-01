@@ -28,7 +28,8 @@
 //!
 //! **The seal** makes one frame for each remote link with something to
 //! send. A subscription's messages go first, each as it is, then its runs
-//! as one `DELTA`. A frame takes messages up to the frame budget, at least
+//! as one `DELTA`; after its last run goes the word, a `DELTA` of nothing,
+//! where its `SUB` asked for it (SHAPES 7.6). A frame takes messages up to the frame budget, at least
 //! one; the rest wait for the next round. The subscriptions take turns: a
 //! link's frame starts with the one after the last that went in its frame
 //! before, so a busy one does not starve the others.
@@ -36,7 +37,8 @@
 use alloc::vec::Vec;
 
 use rule::rule;
-use wire::flow::{put_end, At, Places, BACKPRESSURE};
+use wire::flow::{begin_delta, put_end, At, Places, BACKPRESSURE};
+use wire::frame::end_message;
 use wire::num::len64;
 
 use crate::delta::Plan;
@@ -237,6 +239,7 @@ impl Links {
             feed: None,
             pic: None,
             due: false,
+            word: false,
             read: None,
         };
         self.subs.insert((link, sub), s);
@@ -306,7 +309,10 @@ impl Links {
         // A reader its credit holds is left out until its next `CREDIT`
         // lists it again (spec/LOG.md pick 8).
         for (at, s) in self.subs.iter().filter(|(at, s)| !at.0.local && !s.read.as_ref().is_some_and(|r| r.held())) {
-            let work = !s.queue.is_empty() || s.state == State::Ending || self.has_runs(at.0, at.1);
+            let work = !s.queue.is_empty()
+                || s.state == State::Ending
+                || (s.word && s.state == State::Live)
+                || self.has_runs(at.0, at.1);
             assert!(!work || self.due.contains(at), "flow: {at:?} has something to send and is not listed");
             assert!(!s.due || self.due.contains(at), "flow: {at:?} says it is listed and is not");
             let ends = s.state == State::Picture && s.pic.as_ref().is_some_and(|p| p.walked);
@@ -333,9 +339,18 @@ impl Links {
         true
     }
 
+    /// Counts `n` bytes framed for a link, and `queued` of its queue's gone.
+    /// Gives what it then holds.
+    fn framed(&mut self, link: LinkId, queued: u64, n: u64) -> u64 {
+        let Some(l) = self.links.get_mut(&link) else { return 0 };
+        l.queued = l.queued.saturating_sub(queued);
+        l.sent = l.sent.saturating_add(n);
+        l.held()
+    }
+
     /// One link's frame, from the subscriptions `due` on it, in the order
-    /// of their numbers.
-    pub(crate) fn frame(&mut self, link: LinkId, due: &[(LinkId, u64)], fx: &mut Effects) {
+    /// of their numbers. Gives its bytes.
+    pub(crate) fn frame(&mut self, link: LinkId, due: &[(LinkId, u64)], fx: &mut Effects) -> u64 {
         let budget = self.dials.frame_budget;
         let first_piece = len64(&fx.pieces);
         let mut used = 0u64;
@@ -362,23 +377,21 @@ impl Links {
                     fx.cut(from);
                     used += n;
                     last = Some(sub);
-                    if let Some(l) = self.links.get_mut(&link) {
-                        l.queued = l.queued.saturating_sub(n);
-                        l.sent = l.sent.saturating_add(n);
-                    }
+                    self.framed(link, n, n);
                     continue;
                 }
+                let asked = s.word;
                 if !self.has_runs(link, sub) {
+                    if asked && self.word(link, sub) {
+                        continue;
+                    }
                     left = false;
                     break;
                 }
                 if let Some(n) = self.shared((link, sub), used, fx) {
                     used += n;
                     last = Some(sub);
-                    if let Some(l) = self.links.get_mut(&link) {
-                        l.sent = l.sent.saturating_add(n);
-                        self.counts.peak = self.counts.peak.max(l.held());
-                    }
+                    self.counts.peak = self.counts.peak.max(self.framed(link, 0, n));
                     continue;
                 }
                 let Some(t) = self.take(link, sub, used) else { break };
@@ -394,11 +407,7 @@ impl Links {
                     let n = t.plan.len();
                     used += n;
                     last = Some(sub);
-                    if let Some(l) = self.links.get_mut(&link) {
-                        l.queued = l.queued.saturating_sub(t.cost);
-                        l.sent = l.sent.saturating_add(n);
-                        self.counts.peak = self.counts.peak.max(l.held());
-                    }
+                    self.counts.peak = self.counts.peak.max(self.framed(link, t.cost, n));
                 }
                 match t.stop {
                     Stop::Done => {}
@@ -441,8 +450,7 @@ impl Links {
             // `Sent` will come to make room for the runs held back.
             self.overflow(link);
             let all: Vec<(LinkId, u64)> = self.subs.range((link, 0)..=(link, u64::MAX)).map(|(&at, _)| at).collect();
-            self.frame(link, &all, fx);
-            return;
+            return self.frame(link, &all, fx);
         }
         if self.links.get(&link).is_some_and(|l| l.closing)
             && self.subs.range((link, 0)..=(link, u64::MAX)).all(|(_, s)| s.queue.is_empty())
@@ -454,6 +462,24 @@ impl Links {
             }
             self.unlink(link);
         }
+        used
+    }
+
+    /// The word a live subscription asked for as it resumed, last on its
+    /// queue, once: all it was owed has gone. Gives whether it was put.
+    #[cold]
+    #[inline(never)]
+    fn word(&mut self, link: LinkId, sub: u64) -> bool {
+        let Some(s) = self.subs.get_mut(&(link, sub)).filter(|s| s.state == State::Live) else { return false };
+        s.word = false;
+        let mut msg = Vec::new();
+        let at = begin_delta(&mut msg, sub, s.part().is_none(), &[], 0);
+        let _ = end_message(&mut msg, at, 0);
+        if let Some(l) = self.links.get_mut(&link) {
+            l.queued = l.queued.saturating_add(len64(&msg));
+        }
+        s.queue.push_back(Item::Msg(msg));
+        true
     }
 
     /// Whether a subscription has runs to send: one in its queue, or, live

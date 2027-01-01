@@ -146,6 +146,8 @@ pub mod json {
             Op::Max => "[\"max\"]".into(),
             Op::Min => "[\"min\"]".into(),
             Op::Merge => "[\"merge\"]".into(),
+            Op::Now => "[\"now\"]".into(),
+            Op::Push => "[\"push\"]".into(),
             Op::Touch => "[\"touch\"]".into(),
             Op::Bounded { min, max } => format!("[\"bounded\",{{\"min\":{},\"max\":{}}}]", bound(min), bound(max)),
         }

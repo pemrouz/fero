@@ -8,7 +8,7 @@ use core::fmt::Debug;
 
 use crate::words::{
     AnswerOut, Ask, AskBody, CallId, Change, ChangeKind, EndItem, Ends, Judged, Key, LogEntry, StepAsk, StepReads,
-    StepSaid, Verdict, ABSENT_ROW, BAD_KEY, BAD_SHAPE, GAP, LEFT_OUT, RETRY, SPARSE_HOLE, THREW, UNKNOWN,
+    StepSaid, Verdict, ABSENT_PATH, ABSENT_ROW, BAD_KEY, BAD_SHAPE, GAP, LEFT_OUT, RETRY, SPARSE_HOLE, THREW, UNKNOWN,
 };
 
 use crate::num::{ix, ix64, len64};
@@ -36,6 +36,8 @@ fn refusal(code: u8, first: bool) -> &'static str {
     match (code, first) {
         (ABSENT_ROW, true) => "absent-row, first sent",
         (ABSENT_ROW, false) => "absent-row, sent again and logged",
+        (ABSENT_PATH, true) => "a missing parent, first sent",
+        (ABSENT_PATH, false) => "a missing parent, sent again and logged",
         (BAD_SHAPE, true) => "a bad shape, first sent",
         (BAD_SHAPE, false) => "a bad shape, sent again and logged",
         (BAD_KEY, true) => "a step __proto__, first sent",

@@ -33,7 +33,7 @@
 #![allow(clippy::float_arithmetic)]
 
 use kernel::judge::{ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT, LEFT_OUT, TOO_LARGE};
-use kernel::{CallAsk, EndItem, Input, Reply};
+use kernel::{CallAsk, Input, Reply};
 #[cfg(feature = "switch")]
 use rule::copy::{bites, bites_each};
 use wire::ask::{put_ask_write, AskParts, Guard, Item, Write};
@@ -54,20 +54,6 @@ fn float(x: f64) -> Value {
 }
 
 impl Bench {
-    /// The version's sequence a row holds at the log end.
-    fn end_seq(&self, row: &str) -> u64 {
-        let want = key(P, row);
-        let mut found = 0;
-        self.g.log_end(&self.c, &mut |e| {
-            if let EndItem::Row { key, version, .. } = e {
-                if key == want {
-                    found = version.seq();
-                }
-            }
-        });
-        found
-    }
-
     /// The open batch's records: each change's type, field path's bytes
     /// and value's bytes.
     fn logged(&self) -> Vec<(Type, Vec<u8>, Option<Vec<u8>>)> {
@@ -514,27 +500,29 @@ fn v8_a_plain_field_write_keeps_its_row_within_64_mib() {
     assert_eq!(j.answer(n), done(n, seq + 3));
 }
 
-/// V8, a plain field write 60 steps deep, the most a path takes: each
-/// new step adds its name and 3 bytes more to the row (its name's length,
-/// the object's tag and its count), which the change's bytes do not hold,
-/// so a row and change that together stay below 64 MiB can still pass it.
-/// One byte past is `too-large`; at 64 MiB it is taken.
+/// V8, a plain field write 60 steps deep, the most a path takes: every
+/// parent is there (`shape-rule.1`), so it adds its last name, that name's
+/// length and its value, and not what the judge's first bound allows each
+/// step. One byte past 64 MiB is `too-large`; at 64 MiB it is taken.
 #[test]
-fn v8_a_deep_field_write_is_reckoned_with_each_step() {
+fn v8_a_deep_field_write_is_reckoned_by_what_it_adds() {
     const ROW_CAP: usize = 64 << 20;
     let names = ["a"; 60];
     let deep = || set("big", &names, Value::Int(1));
-    // What the deep set adds to a small row: 4 bytes a step.
+    // 59 objects, one in the other, the innermost empty.
+    let parents = (0..58).fold(obj(&[]), |v, _| obj(&[("a", v)]));
+    let row = obj(&[("a", parents), ("n", Value::Int(1))]);
+    // What the deep set adds to a small row.
     let mut k = Bench::lead(1);
-    k.ask(set("big", &[], obj(&[("n", Value::Int(1))])));
+    k.ask(set("big", &[], row.clone()));
     k.through();
     let before = k.value("big").unwrap().len();
     k.ask(deep());
     k.through();
     let grows = k.value("big").unwrap().len() - before;
-    assert_eq!(grows, 60 * 4, "a 1-byte name, its length, the tag and the count, a step");
+    assert_eq!(grows, 4, "a 1-byte name, its length and the number's 2 bytes");
     let mut j = Bench::lead(1);
-    j.ask(set("big", &[], obj(&[("n", Value::Int(1))])));
+    j.ask(set("big", &[], row));
     j.through();
     let each = 1_000_000;
     for k in 0..67 {
@@ -583,7 +571,7 @@ fn v8_a_plain_field_write_in_a_batch_or_a_step_keeps_its_row_within_64_mib() {
     // A new field `m`: its name, its length, the int's 2 bytes.
     let past = || set("big", &["m"], Value::Int(1));
     let n = j.ask(batch(&[set("o", &[], Value::Int(1)), past()]));
-    assert_eq!(j.answer(n), refused(n, TOO_LARGE), "a batch's item");
+    assert_eq!(j.answer(n), refused(n, TOO_LARGE).item(1), "a batch's item");
     assert_eq!(j.count(), 0, "nothing of the batch is logged");
     let n = j.ask(batch(&[set("o", &[], Value::Int(1)), set("big", &["n"], Value::Int(2))]));
     assert_eq!(j.answer(n).code, 0, "the same size, taken");
@@ -822,7 +810,7 @@ fn v11_writer_judging_8_switched_off_bites() {
         &[
             "v8_a_field_op_keeps_its_row_within_64_mib",
             "v8_a_plain_field_write_keeps_its_row_within_64_mib",
-            "v8_a_deep_field_write_is_reckoned_with_each_step",
+            "v8_a_deep_field_write_is_reckoned_by_what_it_adds",
             "v8_a_plain_field_write_in_a_batch_or_a_step_keeps_its_row_within_64_mib",
             "v8_a_merge_keeps_its_row_within_64_mib",
             "v8_an_op_that_could_never_fit_with_8_bytes_more_is_too_large",

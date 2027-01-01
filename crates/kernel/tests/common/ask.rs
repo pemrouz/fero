@@ -132,6 +132,10 @@ pub enum O {
     Merge,
     /// The row's end moved, its value kept.
     Touch,
+    /// The leader's writer time, plus the operand.
+    Now,
+    /// The operand's items put at an array's end.
+    Push,
     Bounded(Option<Value>, Option<Value>),
 }
 
@@ -338,6 +342,8 @@ impl Ask {
             O::Min => Op::Min,
             O::Merge => Op::Merge,
             O::Touch => Op::Touch,
+            O::Now => Op::Now,
+            O::Push => Op::Push,
             O::Bounded(..) => Op::Bounded { min: min.as_deref(), max: max.as_deref() },
         });
         let operand = if let G::Equals(operand) = &self.guard { enc(operand) } else { Vec::new() };

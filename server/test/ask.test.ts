@@ -29,14 +29,14 @@ const read = (f: string) => parse(f, fs.readFileSync(new URL(f, GOLDEN), 'utf8')
 
 test('each legal golden question: its meaning writes its bytes, and its bytes read back to its meaning', () => {
   const all = files('step-')
-  assert.deepEqual(all.map((f) => f.slice(5, -4)), ['ends-empty', 'ends', 'look-behind', 'look', 'refused', 'wide'])
+  assert.deepEqual(all.map((f) => f.slice(5, -4)), ['ends-empty', 'ends', 'look-behind', 'look-place', 'look', 'refused', 'wide'])
   for (const f of all) {
     const { meaning: m, bytes } = read(f)
     assert.equal(m.form, 'question', f)
     const w = new Writer(64)
     const q = { link: Number(m.link), ask: Number(m.ask), first: m.first as boolean, behind: m.behind as boolean, end: endOf(m.end) }
     const writes = (m.writes as J[]).map(writeOf)
-    const reads = (m.reads as J[] ?? []).map(([what, key]) => ({ room: what === 'partition', key: (key as J[]).map(stepOf) }))
+    const reads = (m.reads as J[] ?? []).map(([what, key, path]) => ({ room: what === 'partition', key: (key as J[]).map(stepOf), path: (path as J[] ?? []).map(stepOf) }))
     putQuestion(w, q, writes.map((write) => encodeAskItem({ kind: 'write', write }).bytes), reads)
     assert.deepEqual(w.copy(), bytes, `${f}: the bytes written`)
     const [back, ...more] = questions(bytes)
@@ -50,7 +50,7 @@ test('each legal golden question: its meaning writes its bytes, and its bytes re
 
 test('the reader refuses every question wire refuses: each bad golden file', () => {
   const bad = files('bad-step-')
-  assert.ok(bad.length >= 9, `${bad.length} bad question files`)
+  assert.ok(bad.length >= 10, `${bad.length} bad question files`)
   for (const f of bad) {
     const { meaning, bytes } = read(f)
     assert.equal(typeof meaning.refused, 'string', f)

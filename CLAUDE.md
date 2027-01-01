@@ -75,4 +75,5 @@ Every change leaves the part it touches simpler than it found it. This is part o
 | perf/ | timed pins, the laptop's sheet | [SHELL](spec/SHELL.md) 5.5, kernel [DESIGN](crates/kernel/DESIGN.md) 5.6 |
 | models/ | TLA+ models, one folder each | each README |
 | probes/ | slice 0's experiments and their verdicts | [README](probes/README.md) |
+| types/ | the lines that TypeScript must take, and must refuse | [TYPES](spec/TYPES.md) |
 | tools/ | the gates | `node tools/gates.mjs --list` |

@@ -414,11 +414,13 @@ impl At<'_, '_> {
             }
             Ask::Hand(body) => (NodeIn::Hand(hand(body)), len64(body)),
         };
-        self.w.node_step(self.server, thread, input, room_for(len), self.out);
+        self.w.step_alone(self.server, thread, input, room_for(len), self.out);
         let o = &self.w.servers[ix(self.server)].threads[ix(thread)].out;
         // None when `line` is the bytes a read needs past its room.
         filled.truncate(if o.line <= len64(&filled) { ix64(o.line) } else { 0 });
-        Got { line: o.line, filled, items: o.items.clone(), cuts: o.cuts.clone() }
+        let got = Got { line: o.line, filled, items: o.items.clone(), cuts: o.cuts.clone() };
+        self.w.made_ahead(self.server, self.out);
+        got
     }
 }
 

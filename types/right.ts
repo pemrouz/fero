@@ -1,0 +1,135 @@
+// What must compile (spec/TYPES.md): each way to give a resource its types, and what each call then
+// gives. Never run. `Eq` fails to compile where a type is wider than it says, `any` among them.
+import { fero, op, type Commit, type Cursor, type Entry, type Link, type Live, type Rows, type Turn, type Version } from '../server/index.ts'
+
+type Eq<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false
+const is = <A, B>(_: Eq<A, B>): void => {}
+type Turned<L> = L extends AsyncIterable<infer T> ? T : never
+
+type Part = { stock: number, title: string, tags?: string[], box: { kg: number, note: string | null } }
+
+// ---- A client typed by its rows ----
+const parts = await fero<Part>('parts')
+const bolt = parts.data.bolt
+const row = await bolt.get(), stock = await bolt.stock.get(), kg = await bolt.box.kg.get(), all = await parts.data.get()
+is<typeof row, Part | undefined>(true)
+is<typeof stock, number | undefined>(true)
+is<typeof kg, number | undefined>(true)
+is<typeof all, Rows<Part>>(true)
+is<typeof all['bolt'], Part | undefined>(true)
+
+const withVersion = await bolt.get({ version: true }), place = await parts.data.get({ version: true })
+is<typeof withVersion, { readonly value: Part | undefined, readonly version: Version } | undefined>(true)
+is<typeof place, Cursor>(true)
+await bolt.stock.get({ when: (n) => n !== undefined && n > 0, timeout: '5s', signal: AbortSignal.timeout(9) })
+
+// Writes: a row, a field, an op, a function, a guard.
+await bolt.set({ stock: 4, title: 'bolt', box: { kg: 1, note: null } }, { ttl: '1h', while: 'session' })
+await bolt.stock.set(5, { if: { equals: 4 } })
+await bolt.tags.set(['new'])
+await bolt.box.note.set(null)
+await bolt.stock.set((n) => (n ?? 0) + 1)
+const ack = await bolt.set((now) => now && { ...now, stock: 0 }, { timeout: 500 })
+is<typeof ack extends undefined ? true : false, false>(true)
+const left = (await bolt.stock.set(op.incr(-1, { min: 0 }))).value
+is<typeof left, number>(true)
+await bolt.stock.set(op.now('15m'))
+await bolt.tags.set(op.push('a', 'b'))
+await bolt.set(op.merge({ stock: 3 }))
+if (withVersion) await bolt.remove({ if: { version: withVersion.version } })
+await bolt.touch({ ttl: '1h' })
+
+// Keys held in variables, and the array forms.
+const k: string = 'nut'
+const held = await parts.at(k, 'stock').get(), whole = await parts.at(k).get(), one = await parts.data[k].title.get()
+is<typeof held, number | undefined>(true)
+is<typeof whole, Part | undefined>(true)
+is<typeof one, string | undefined>(true)
+await parts.set([k, 'stock'], 4)
+await parts.set([k, k], 4)
+await parts.set([k, 'box', 'kg'], 4, { if: { present: true } })
+await parts.set([k, 'box', 'note'], null)
+await parts.set([k, 'tags', 0], 'new')
+await parts.at(k, k).set(1)
+await parts.at(k, 'box', 'kg').set(1)
+await parts.data.at(k).at('stock').set(1)
+await parts.set([k], { stock: 1, title: 'nut', box: { kg: 0, note: null } })
+await parts.batch([{ key: [k, 'stock'], value: op.incr(1) }, { key: [k, 'title'], value: 'Nut', if: { present: true } }, { key: ['k'], remove: true }])
+
+// Links: a function, or a loop; the whole resource, or one row.
+const link = parts.data.connect((rows, c) => {
+  is<typeof rows, Rows<Part>>(true)
+  is<typeof c, Commit<Part>>(true)
+  for (const d of c.diff) console.log(d.key, d.row?.stock, d.prev?.stock)
+})
+is<typeof link, Link<Rows<Part>>>(true)
+const live = bolt.connect({ signal: AbortSignal.timeout(9) })
+is<typeof live, Live<Part | undefined, Part, true>>(true)
+is<Turned<typeof live>, readonly [value: Part | undefined, c: Turn<Part, true>]>(true)
+for await (const [part, c] of live) console.log(part?.title, c.version, c.cursor)
+
+// The log: a row's entries carry the row; a field's, the field.
+for await (const e of bolt.changes({ from: -5 })) is<typeof e, Entry<Part>>(true)
+for await (const e of bolt.stock.changes({ from: 'earliest' })) is<typeof e.value, number | undefined>(true)
+for await (const e of parts.data.changes({ from: place, to: 'latest' })) console.log(e.value?.title)
+parts.data.changes({ from: Promise.resolve(place), to: new Date(1), credit: '64KB' })
+if (withVersion) bolt.changes({ from: withVersion.version, to: withVersion.version })
+
+// ---- A server typed by its rows, its check among them ----
+const served = await fero<Part>('parts', { server: true, check: (next, now) => next === undefined || next.stock >= 0 || `only ${now?.stock} left` })
+await served.set(['bolt', 'stock'], op.incr(1))
+served.data.connect((rows) => { is<typeof rows, Rows<Part>>(true) })
+const same = await fero<typeof served>('parts')
+is<Awaited<ReturnType<typeof same.data.bolt.stock.get>>, number | undefined>(true)
+await same.data.bolt.stock.set(1)
+
+// ---- A server with methods, and the client its handle types ----
+const bank = await fero.of<{ cents: number }>()('bank', {
+  server: true,
+  methods: {
+    pay: { at: 'row', async run(n: number, ctx) {
+      const has = await ctx.at.cents.get()
+      is<typeof has, number | undefined>(true)
+      if ((has ?? 0) < n) return false
+      await ctx.at.cents.set(op.incr(-n))
+      await ctx.data[ctx.id()].set({ cents: ctx.now() })
+      return true
+    } },
+    total: async (_: undefined, ctx) => Object.values(await ctx.data.get()).reduce((sum, r) => sum + (r?.cents ?? 0), 0),
+  },
+})
+export type Bank = typeof bank
+const client = await fero<Bank>('bank')
+const paid = await client.data.ada.pay(5, { retry: true }), total = await client.data.total()
+is<typeof paid, boolean>(true)
+is<typeof total, number>(true)
+is<typeof paid, Awaited<ReturnType<typeof client.data.ada.pay>>>(true)
+await client.data.ada.call('pay', 5)
+await client.data.call('total')
+await client.data.ada.cents.get()
+
+// Rows typed alone say nothing of methods: a call goes by name.
+await parts.data.bolt.call('order', 3)
+
+// ---- Nothing typed: anything goes ----
+const loose = await fero('loose')
+await loose.data.a.b.c.set(1)
+loose.data.a = { b: 1 }
+delete loose.data.a
+await loose.data.a.anything(1, { timeout: '1s' })
+const u = await loose.data.a.get()
+u.b.c
+const app = await fero('app', { server: true, methods: { hello: (name: string) => `hello ${name}` } })
+const hello = await (await fero<typeof app>('app')).data.hello('ada')
+is<typeof hello, string>(true)
+
+// ---- A stream, and a deriver ----
+const visits = await fero<{ page: string }>('visits', { server: true, rows: false })
+const pages = await fero<{ count: number }>('pages', { server: true })
+fero.derive(visits, pages, (visit) => {
+  is<typeof visit.value, { page: string } | undefined>(true)
+  if (visit.value) return pages.set([visit.value.page, 'count'], op.incr(1), { from: visit })
+})
+const log = await fero<typeof visits>('visits')
+await log.data.ada.set({ page: '/' })
+for await (const e of log.data.changes({ from: 'earliest' })) is<typeof e.value, { page: string } | undefined>(true)

@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { FeroError } from '../src/error.ts'
-import { FIELD_MORE, HEAD_MOST, OP_MORE, RECORD_MOST, ROOM_MOST, TIE_MORE, TTL_MORE, changeBytes } from '../src/size.ts'
+import { HEAD_MOST, INDEX_MOST, KEY_MORE, OP_MORE, RECORD_MOST, ROOM_MOST, TIE_MORE, TTL_MORE, changeBytes } from '../src/size.ts'
 import { op, open } from '../src/index.ts'
 import { CAP } from '../src/codec/frame.ts'
 import { RETRY, TOO_LARGE } from '../src/codec/code.ts'
@@ -136,11 +136,13 @@ test('W1: a merge is reckoned as the kernel reckons it, a record a key: at the b
   const s = new Script()
   const f = await opened(s)
   const k = keyIn(0)
-  assert.equal(FIELD_MORE, 2, 'the kernel\'s FIELD_MORE')
-  // For each key, a record's most, the row key's bytes and 2: `merge_most`, with no op's 8.
+  assert.equal(KEY_MORE, 1, 'the kernel\'s KEY_MORE')
+  // For each key, a record's most, the row key's and the empty path's bytes and 1: `parts_most`,
+  // with no op's 8.
   const w = new Writer(32)
   putSteps(w, [k])
-  const each = RECORD_MOST + w.n + FIELD_MORE
+  putSteps(w, [])
+  const each = RECORD_MOST + w.n + KEY_MORE
   const at = [1, 2000].map((keys) => {
     const n = sized((n) => ({ type: 'update', rows: [k], path: [], at: null, value: mergeFields(keys, n) }), ROOM_MOST - RECORD_MOST - keys * each)
     return [keys, n] as const
@@ -153,6 +155,32 @@ test('W1: a merge is reckoned as the kernel reckons it, a record a key: at the b
   assert.equal(s.kind('write').length, 0, 'nothing sent')
   for (const [keys, n] of at) await f.set([k], op.merge(mergeFields(keys, n)))
   assert.equal(s.kind('write').length, 2, 'at the bound each goes')
+})
+
+test('W1: a push is reckoned as the kernel reckons it, a record an item with its path and its index, alone and as a batch\'s item: at the bound it goes, one byte past it is too-large, nothing sent (write-surface.4; spec/SURFACE.md 5.6 picks 15 and 16)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  assert.equal(INDEX_MOST, 10, 'the kernel\'s INDEX_MOST')
+  const w = new Writer(32)
+  putSteps(w, [k])
+  putSteps(w, ['list'])
+  const items = (count: number, n: number): unknown[] => [...Array.from({ length: count - 1 }, (_, i) => i), 'x'.repeat(n)]
+  const most = (count: number): number => ROOM_MOST - RECORD_MOST - count * (RECORD_MOST + w.n + INDEX_MOST)
+  const push = (count: number, n: number) => ({ type: 'update' as const, rows: [k], path: ['list'], at: null, value: items(count, n) })
+  const small = { type: 'update' as const, rows: [k], path: ['a'], at: null, value: 1 }
+  for (const count of [1, 2000]) {
+    const sentTill = s.kind('write').length
+    const n = sized((n) => push(count, n), most(count))
+    assert.equal((await fails(f.set([k, 'list'], op.push(...items(count, n + 1))))).code, 'too-large', `${count} items one byte past`)
+    const m = sized((n) => push(count, n), most(count) - RECORD_MOST - changeBytes(small))
+    const batch = (n: number) => f.batch([{ key: [k, 'a'], value: 1 }, { key: [k, 'list'], value: op.push(...items(count, n)) }])
+    assert.equal((await fails(batch(m + 1))).code, 'too-large', `${count} items in a batch one byte past`)
+    assert.equal(s.kind('write').length, sentTill, 'nothing sent')
+    await f.set([k, 'list'], op.push(...items(count, n)))
+    await batch(m)
+    assert.equal(s.kind('write').length, sentTill + 2, 'at the bound each goes')
+  }
 })
 
 test('W1: a batch is reckoned with its items summed: past the bound it is too-large, nothing sent (write-surface.4)', async () => {

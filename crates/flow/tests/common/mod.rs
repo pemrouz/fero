@@ -21,6 +21,7 @@ pub mod partition;
 pub mod pause;
 pub mod place;
 pub mod rows;
+pub mod word;
 
 use core::cell::RefCell;
 
@@ -31,7 +32,7 @@ pub use rule::plants::{hold, same, Table};
 use wire::batch::Head;
 use wire::change::{put_steps, Step};
 use wire::cursor::Place;
-use wire::flow::{put_sub, put_whole, LOG, ONE_READ, PARTITION, STATE, WHOLE};
+use wire::flow::{put_sub, put_whole, LOG, ONE_READ, PARTITION, STATE, SUB_WORD, WHOLE};
 use wire::frame::{DELTA, END, SNAP};
 use wire::num::{put_int, put_u64, put_varint};
 use wire::record::{put_mark_record, put_outcome_record, Numbers, Outcome};
@@ -251,12 +252,15 @@ pub struct SubArgs<'a> {
     pub at: Option<u64>,
     pub epoch: u32,
     pub key: Option<&'a str>,
+    /// Whether it asks for the word.
+    pub word: bool,
 }
 
 impl Default for SubArgs<'_> {
     fn default() -> Self {
         let (group, resource, cursor) = (G, RES, &[][..]);
-        SubArgs { group, sub: 1, resource, selector: WHOLE, mode: STATE, cursor, at: None, epoch: 0, key: None }
+        let (at, key, word) = (None, None, false);
+        SubArgs { group, sub: 1, resource, selector: WHOLE, mode: STATE, cursor, at, epoch: 0, key, word }
     }
 }
 
@@ -271,6 +275,9 @@ pub fn sub_with(l: &mut Links, link: LinkId, a: SubArgs<'_>) -> Effects {
     } else {
         let key = key.as_ref().map(|k| &k[..]);
         put_sub(&mut msg, a.sub, &a.resource, a.selector, a.mode, no, &cursor, key).unwrap();
+    }
+    if a.word {
+        msg[1] |= SUB_WORD;
     }
     let s = wire::flow::sub(msg[1], body(&msg)).unwrap();
     let mut fx = Effects::new();

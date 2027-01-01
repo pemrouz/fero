@@ -280,8 +280,8 @@ test('a shape check\'s bad-shape is a refusal on the row: it rejects, prints if 
   assert.equal(quiet.settled, true)
 })
 
-test('shape-rule.2\'s bad-key and sparse-hole are refusals on the row: each rejects, and the life goes on (srchi-marks.6)', async () => {
-  for (const [code, name] of [[3, 'bad-key'], [17, 'sparse-hole']] as const) {
+test('the shape rules\' bad-key, absent-path and sparse-hole are refusals on the row: each rejects, and the life goes on (srchi-marks.6)', async () => {
+  for (const [code, name] of [[3, 'bad-key'], [16, 'absent-path'], [17, 'sparse-hole']] as const) {
     const l = await life({ manual: true })
     const heard = l.t.set([K0, 'n', 'x'], 1, { from: hookOf(l, 1, 1) })
     let caught: unknown = null

@@ -79,7 +79,7 @@ use wire::answer::{answer, DONE};
 use wire::ask::AskKind;
 use wire::code::{CONFLICT, DISK_FULL, LAPSED, MOVED};
 use wire::frame::{self, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
-use wire::line::{NOTES_VERB, ROOT_END_VERB};
+use wire::line::{NOTES_VERB, ROOT_END_VERB, WORD_VERB};
 use wire::link::{hello, ping};
 use wire::{Keys, Refused};
 
@@ -832,7 +832,7 @@ impl Monitor {
                     let flags = r.u8().expect("a hand-in Node took reads");
                     let len = r.u32().expect("a hand-in Node took reads");
                     let body = r.take(u64::from(len)).expect("a hand-in Node took reads");
-                    if matches!(verb, NOTES_VERB | ROOT_END_VERB) {
+                    if matches!(verb, NOTES_VERB | WORD_VERB | ROOT_END_VERB) {
                         continue;
                     }
                     let a = wire::ask::ask(flags, body, &mut self.keys).expect("an own ask Node took reads");

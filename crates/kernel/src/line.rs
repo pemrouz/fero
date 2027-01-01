@@ -39,12 +39,12 @@ use alloc::vec::Vec;
 use wire::answer::{Answer as Said, DONE};
 use wire::ask::ask as read_ask;
 use wire::frame::{flags_named, ASK};
-use wire::line::{health, item, NOTES_VERB, ROOT_END_VERB};
+use wire::line::{health, item, NOTES_VERB, ROOT_END_VERB, WORD_VERB};
 use wire::num::{ix, ix64, len64, put_u16, put_u32, put_u64, put_varint, varint_len};
 use wire::slot::{slot_group, SLOT_MASK};
 use wire::tape::{Event, Hand};
 use wire::text::put_text;
-use wire::value::{part, Part, FALSE, OBJECT};
+use wire::value::{part, Part, FALSE, OBJECT, TRUE};
 use wire::version::put_position;
 use wire::{Reader, Version};
 
@@ -268,8 +268,8 @@ impl Node {
 
     /// Call 1: own asks and root calls' ends, in order. Each own ask is read
     /// strictly and routed as a client's ask from local link 0 (server/
-    /// DESIGN.md 2.10); each end is answered after the own asks routed
-    /// before it are judged (2.9). Then each group with asks judges them.
+    /// DESIGN.md 2.10); each end is answered, and each check's word taken,
+    /// after the own asks routed before it are judged (2.9). Then each group with asks judges them.
     /// The notes' entry is for the tape, which has it by now: it is
     /// counted, and not read. The count of entries taken. Node does not
     /// encode an ask again: the line's codec writes the legal form, and the
@@ -302,6 +302,11 @@ impl Node {
                     self.judge(&judge, out);
                     judge.clear();
                     self.root_end(body, out);
+                }
+                WORD_VERB if flags == 0 => {
+                    self.judge(&judge, out);
+                    judge.clear();
+                    self.word(body, out);
                 }
                 NOTES_VERB if flags == 0 => {}
                 _ => panic!("{bad}: verb {verb:#x}, flags {flags:#x}"),
@@ -394,8 +399,8 @@ impl Node {
     /// Call 8, an open: the resource's number, made the first time its
     /// name is opened. It opens with its id, its two groups over one
     /// `Chunks`, at once when the dir held the id, else once its opener
-    /// holds one (spec/HEAL.md 2.3). Node reads `rows` ([`copy_of`]) and
-    /// `methods` in the options and nothing else; a second open of the
+    /// holds one (spec/HEAL.md 2.3). Node reads `rows` ([`copy_of`]),
+    /// `methods` and `check` in the options and nothing else; a second open of the
     /// name keeps the first's.
     fn open(&mut self, name: &str, options: &[u8], out: &mut NodeOut) -> u64 {
         assert!(
@@ -444,6 +449,7 @@ impl Node {
             homes: None,
             methods,
             lost: None,
+            checked: option(options, b"check") == Some(&[TRUE]),
         };
         self.resources.insert(number, r);
         self.touch(number);
@@ -495,6 +501,7 @@ impl Node {
         self.ups.retain(|_, (n, _)| *n != number);
         self.roots.retain(|_, (n, _)| *n != number);
         self.going.retain(|g| g.0 != number);
+        self.checks.closed(number);
         self.fresh_closed(number, out);
         self.flow_close(number);
         self.lapse_closed(number);
@@ -876,6 +883,7 @@ impl Node {
             false
         });
         self.going = going;
+        self.gather_looks(&mut items);
         if two {
             self.closed.clone_from(&owing);
         }
@@ -935,13 +943,13 @@ fn option<'a>(options: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
     fields.find(name).ok().flatten()
 }
 
-/// The settings a founding logs: call 8's `options` but for `methods`,
-/// which are this server's alone (spec/METHODS.md pick 15).
+/// The settings a founding logs: call 8's `options` but for `methods` and
+/// `check`, which are this server's alone (spec/METHODS.md pick 15).
 pub(crate) fn settings_of(options: &[u8]) -> Vec<u8> {
     let Ok(Part::Object(fields)) = part(options) else { return options.to_vec() };
-    let kept = fields.flatten().filter(|f| f.0 != "methods");
+    let kept: Vec<_> = fields.flatten().filter(|f| !matches!(f.0, "methods" | "check")).collect();
     let mut out = alloc::vec![OBJECT];
-    put_varint(&mut out, fields.left() - u64::from(option(options, b"methods").is_some()));
+    put_varint(&mut out, len64(&kept));
     for (name, value) in kept {
         put_text(&mut out, name);
         out.extend_from_slice(value);

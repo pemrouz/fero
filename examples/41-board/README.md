@@ -68,7 +68,8 @@ All of it is in `person.ts`:
 - A card's place is a number between its neighbours' numbers, so a move writes no other card. After
   some 40 moves into the very same gap no number is left between, and two cards can share a place.
   They go by id, so everyone still sees one order.
-- Each comment is a field with a name of its own. Two at once need no care at all.
+- Each comment is a field with a name of its own, in the `comments` that `add` makes the card with.
+  Two at once need no care at all.
 - `tag` works out the new tags from the old ones with `set(fn)`. If someone else tags in between,
   fero reads again and runs the function again. After 8 tries it gives up with `conflict`.
 - Two people who rename one card at the same moment write the same field: the later one stays.

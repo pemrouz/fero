@@ -11,9 +11,11 @@ use draw::Rng;
 use wire::ask::{put_ask_more_write, put_ask_room_write, put_ask_touch, put_ask_write, Guard};
 use wire::change::{put_steps, Step, Type};
 use wire::code::{is_named, DONE};
+use wire::edit::reach;
 use wire::num::put_varint;
 use wire::op::Op;
-use wire::step::{flag, put_look, put_question, End, Question};
+use wire::step::{flag, put_look, put_look_at, put_question, End, Question};
+use wire::value::{put_value, Value, DEPTH_MAX};
 use wire::{Keys, Reader, Refused, Version};
 
 /// A question's parts, its writes and its row keys in bytes.
@@ -23,7 +25,8 @@ struct Parts {
     flags: u8,
     end: Option<(u8, Vec<u8>)>,
     writes: Vec<Vec<u8>>,
-    reads: Vec<(bool, Vec<u8>)>,
+    /// Each a partition or not, its key's bytes, and a place's path's.
+    reads: Vec<(bool, Vec<u8>, Option<Vec<u8>>)>,
 }
 
 impl Parts {
@@ -33,8 +36,11 @@ impl Parts {
         out.extend(self.writes.iter().flatten());
         if self.end.is_none() {
             put_varint(out, self.reads.len() as u64);
-            for (partition, key) in &self.reads {
-                put_look(out, *partition, key);
+            for (partition, key, path) in &self.reads {
+                match path {
+                    Some(path) => put_look_at(out, key, path),
+                    None => put_look(out, *partition, key),
+                }
             }
         }
     }
@@ -52,7 +58,9 @@ impl Parts {
                 writes.write().map(|_| left(all, writes.bytes()))
             })
             .collect(),
-            reads: core::iter::from_fn(|| reads.look()).map(|l| (l.partition, l.key.bytes().to_vec())).collect(),
+            reads: core::iter::from_fn(|| reads.look())
+                .map(|l| (l.partition, l.key.bytes().to_vec(), (l.path.left() > 0).then(|| l.path.bytes().to_vec())))
+                .collect(),
         }
     }
 }
@@ -93,9 +101,13 @@ fn question(rng: &mut Rng) -> Parts {
         writes: (0..writes).map(|_| write(rng)).collect(),
         reads: (0..reads)
             .map(|_| {
-                let mut key = Vec::new();
+                let (mut key, mut path) = (Vec::new(), Vec::new());
                 put_steps(&mut key, &[step(rng)]);
-                (rng.below(2) == 0, key)
+                put_steps(&mut path, &[step(rng), step(rng)][..1 + rng.index(2)]);
+                match rng.below(3) {
+                    0 => (false, key, Some(path)),
+                    form => (form == 1, key, None),
+                }
             })
             .collect(),
     }
@@ -162,4 +174,69 @@ fn an_end_reads_with_a_code_shapes_11_7_names_and_with_writes_beside_a_return_va
             assert_eq!(read(&bytes), if reads { Ok(vec![all]) } else { Err(Refused::BadHand) }, "{code}, {writes}");
         }
     }
+}
+
+/// How far a look at a place gets (SHAPES 10.2): through objects and arrays
+/// alone, `undefined` for what they have not got, and stopped before a step
+/// into anything else or into an array by a name.
+#[test]
+fn a_place_is_reached_through_objects_and_arrays_alone() {
+    let mut row = Vec::new();
+    let of = |pairs: &[(&str, Value)]| Value::Object(pairs.iter().map(|(k, v)| ((*k).into(), v.clone())).collect());
+    let list = Value::Array(vec![of(&[("n", Value::Int(1))]), Value::Int(5)]);
+    let word = Value::Text("abc".into());
+    let nested = of(&[("deep", word.clone())]);
+    let bytes = Value::Bytes(vec![7, 8]);
+    let whole = of(&[
+        ("bytes", bytes.clone()),
+        ("list", list.clone()),
+        ("none", Value::Null),
+        ("o", nested.clone()),
+        ("word", word.clone()),
+    ]);
+    put_value(&mut row, &whole);
+    let (t, n) = (Step::Text, Step::Number);
+    let gone = Value::Undefined;
+    let cases: [(&[Step<'_>], u64, &Value); 17] = [
+        (&[], 0, &whole),
+        (&[t("o")], 0, &nested),
+        (&[t("o"), t("deep")], 0, &word),
+        (&[t("list"), n(1)], 0, &Value::Int(5)),
+        (&[t("list"), t("0"), t("n")], 0, &Value::Int(1)),
+        (&[t("list"), n(2)], 0, &gone),
+        (&[t("list"), n(4_294_967_294)], 0, &gone),
+        // Past JavaScript's last index, and names.
+        (&[t("list"), n(4_294_967_295)], 1, &list),
+        (&[t("list"), t("01"), t("n")], 2, &list),
+        (&[t("list"), t("length")], 1, &list),
+        (&[t("gone"), t("n")], 0, &gone),
+        (&[t("o"), t("toString")], 0, &gone),
+        (&[t("none"), t("n")], 1, &Value::Null),
+        (&[t("word"), n(0)], 1, &word),
+        (&[t("o"), t("deep"), t("length"), t("x")], 2, &word),
+        (&[t("bytes"), n(1)], 1, &bytes),
+        (&[t("__proto__")], 0, &gone),
+    ];
+    for (path, left, value) in cases {
+        let mut want = Vec::new();
+        put_value(&mut want, value);
+        assert_eq!(reach(&row, path), Ok((left, &want[..])), "{path:?}");
+    }
+}
+
+/// A field past a value nested as deep as a value may be is reached; one a
+/// level deeper, which no record holds, is refused by its name and not
+/// walked to its end.
+#[test]
+fn a_field_past_a_value_nested_too_deep_is_refused() {
+    let row = |deep: u32| {
+        let nested = (0..deep).fold(Value::Null, |inner, _| Value::Array(vec![inner]));
+        let mut row = Vec::new();
+        put_value(&mut row, &Value::Object(vec![("a".into(), nested), ("z".into(), Value::Int(1))]));
+        row
+    };
+    let (z, mut one) = ([Step::Text("z")], Vec::new());
+    put_value(&mut one, &Value::Int(1));
+    assert_eq!(reach(&row(DEPTH_MAX), &z[..]), Ok((0, &one[..])));
+    assert_eq!(reach(&row(DEPTH_MAX + 1), &z[..]), Err(Refused::TooDeep));
 }

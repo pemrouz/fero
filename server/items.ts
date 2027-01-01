@@ -20,6 +20,9 @@
 //   13 more: no body, and only as the last item of a take that holds another, which
 //      left items behind; the turn takes again (10.7). Alone, it is refused: a turn that took
 //      until a take ends without it would take for ever
+//   15 an open that waits for a holder: the resource number, then the wall time of its open
+//   16 writes to check: the resource number, the slot, the look's own number, a u8 1 when
+//      another part of the look follows, then the part's bytes, read by server/check.ts
 //
 // Any other kind is refused as one Node never gives. A take that does not read throws: it is Node's
 // fault or the line's, never the app's, so the caller lets it go up.
@@ -30,8 +33,9 @@ import { type End, readEnd } from '../client/src/codec/flow.ts'
 import { type Answer, readAnswer } from '../client/src/codec/answer.ts'
 import { type Ask, readAsk } from '../client/src/codec/ask.ts'
 import { ANSWER, ASK, MESSAGE_HEAD } from '../client/src/codec/frame.ts'
+import type { Look } from './check.ts'
 
-export const BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, AGAIN = 8, ANSWERS = 9, OPENED = 10, ENDED = 11, FRESH = 12, MORE = 13, WAITS = 15
+export const BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, AGAIN = 8, ANSWERS = 9, OPENED = 10, ENDED = 11, FRESH = 12, MORE = 13, WAITS = 15, CHECK = 16
 
 /** A group as an item names it: the resource id and the group's number. */
 export interface Group { readonly id: Uint8Array, readonly group: number }
@@ -51,6 +55,7 @@ export type Item =
   | { kind: typeof ENDED, sub: number, end: End }
   | { kind: typeof FRESH, point: number, reached: boolean }
   | { kind: typeof WAITS, number: number, since: number }
+  | { kind: typeof CHECK } & Look
   | { kind: typeof MORE }
 
 /** One whole message of `verb` from `r` to the item's end: its flags and body. */
@@ -156,6 +161,11 @@ const body = (kind: number, b: Uint8Array, at: number): Item => {
       const since = r.varint()
       if (!r.done()) fail(at, kind, 'bytes after the time')
       return { kind, number, since }
+    }
+    case CHECK: {
+      const number = r.varint(), slot = r.u16(), look = r.varint(), more = r.u8()
+      if (number === 0 || look === 0 || slot >= SLOTS || more > 1) fail(at, kind, `look ${look} of slot ${slot} of resource ${number}`)
+      return { kind, number, slot, look, more: more === 1, part: b.subarray(r.at) }
     }
     case MORE:
       if (!r.done()) fail(at, kind, 'a body')

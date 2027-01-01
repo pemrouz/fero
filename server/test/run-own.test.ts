@@ -6,7 +6,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { ANSWERS, LEADERSHIP, WAITS } from '../items.ts'
-import type { Ctx } from '../handler/ctx.ts'
+import type { Ctx } from '../../client/src/types.ts'
 import type { Own, RootEnd } from './entries.ts'
 import { answer, answerItem, leadership, outcome, settle, take, waits } from './stub.ts'
 import { CONFLICT, DONE, THREW, UNKNOWN } from '../../client/src/codec/code.ts'
@@ -15,7 +15,7 @@ import { slotOfStep } from '../../client/src/codec/slot.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 import { type Ack } from '../../client/src/handle.ts'
 import { DEEP } from '../../client/src/key.ts'
-import { type Answer, hasReason } from '../../client/src/codec/answer.ts'
+import { type Answer } from '../../client/src/codec/answer.ts'
 import { P0, P1, answerOwn, brief, call, code, open, rowOfOwn, step, withMain } from './runs.ts'
 
 /** The lens at `steps` from the root, each of its names a call. */
@@ -193,7 +193,7 @@ test('P3 a run\'s end names where its own asks wrote, each slot once at its last
         await answerOwn(line, m, hints)
         line.takes.push(take(...own.filter((o) => o.ask.kind !== 'hint').map((o): [number, Uint8Array] => {
           const { code: c = DONE, ...more } = said.shift() ?? {}
-          return [ANSWERS, answerItem(0, answer(o.ask.ask, c, { ...hasReason(c) ? { reason: 'r' } : {}, ...more }))]
+          return [ANSWERS, answerItem(0, answer(o.ask.ask, c, { ...c === DONE ? {} : { reason: 'r' }, ...more }))]
         })))
         m.turn()
         await settle()
@@ -320,13 +320,12 @@ test('a root call\'s run ends when its table is another server\'s (kind 15): Nod
 
 /**
  * Node's answer to the caller of a run that ended as `h` did (2.9, "In Node", item 7, kept by
- * V5-61): the end's value, or its code with its reason as field 9 only where the code has that
- * field (`rule`, `invalid`, `schema`, `threw`), a text else an empty text.
+ * V5-61): the end's value, or its code with its reason as field 9, a text that is not empty.
  */
 const answerOf = (ask: number, h: RootEnd): Answer => {
   const o = h.outcome
   if (o.kind === 'ended') return answer(ask, DONE, { result: { value: o.value } })
-  return answer(ask, o.code, hasReason(o.code) ? { reason: typeof o.reason === 'string' ? o.reason : '' } : {})
+  return answer(ask, o.code, typeof o.reason === 'string' && o.reason !== '' ? { reason: o.reason } : {})
 }
 
 /**
@@ -379,7 +378,7 @@ const nested = async (stamp: (v: unknown, ctx: Ctx) => unknown, stampAnswer: ((a
 /** A run's end, short: its outcome's code and reason. */
 const endOf = (h: RootEnd | null): unknown => (h === null ? null : h.outcome.kind === 'refused' ? [h.outcome.code, h.outcome.reason] : h.outcome)
 
-test('a handler that lets a nested call\'s refusal through ends with the callee\'s reason, two levels up; a code with no reason on the wire carries none (methods.10)', async () => {
+test('a handler that lets a nested call\'s refusal through ends with the callee\'s reason, two levels up, whatever its code (methods.10)', async () => {
   // `stamp` throws `odd`: `threw` carries its reason on the wire, so `relay` and `chain` end with it.
   assert.deepEqual((await nested(() => { throw new Error('odd') }, null)).map(endOf), [[56, 'odd'], [56, 'odd'], [56, 'odd']])
   // `relay`'s `stamp` answered `unknown`, which carries no reason: `relay` ends `threw` with that
@@ -388,11 +387,10 @@ test('a handler that lets a nested call\'s refusal through ends with the callee\
   assert.equal(lost[0], null)
   assert.match(String((lost[1] as unknown[])[1]), /^fero: unknown \(unknown\)/)
   assert.deepEqual(lost[2], lost[1], 'chain ends with relay\'s reason')
-  // `stamp` lets its write's `bad-arg` through: the code reaches each caller as itself, but its
-  // reason has no field on the wire, so no caller learns it (an open point: server/DESIGN.md 7.2).
+  // `stamp` lets its write's `bad-arg` through: the code reaches each caller as itself, with its words.
   const bad = (await nested(async (_v: unknown, ctx: Ctx) => await at(ctx, P0).set!(1, { from: {} }), null)).map(endOf)
-  assert.deepEqual(bad[0], [7, 'fero: bad-arg (refused): a from in a handler'])
-  assert.deepEqual(bad.slice(1), [[7, 'fero: bad-arg (refused)'], [7, 'fero: bad-arg (refused)']], 'the code as itself; its words lost at the wire')
+  const words = [7, 'fero: bad-arg (refused): a from in a handler']
+  assert.deepEqual(bad, [words, words, words])
 })
 
 test('a handler that lets a nested call\'s rule, invalid or schema refusal through ends with that code and its reason (methods.10)', async () => {

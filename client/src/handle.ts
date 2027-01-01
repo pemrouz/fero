@@ -9,8 +9,7 @@ import { PLAIN } from './codec/value.ts'
  * The committed answer to a write (API 6's Ack). Its version is the version's text, `38S9`
  * (SHAPES 3.2), as `if: { version }` takes it back. Its attempt is shown as its text (SHAPES 2).
  * `value` is the number an op made (the answer's field 10; spec/SURFACE.md 5.6 pick 8), on an
- * op's answer only. A repeat's answer, from the leader's kept answer, has none (5.6 pick 8, 7.3
- * item 12).
+ * op's answer only. A write sent again is told both too (5.8 pick 16).
  */
 export class Ack {
   readonly key: readonly string[]

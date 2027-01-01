@@ -9,8 +9,8 @@
 //   2  link, ask  a u32, then a varint: the call it is of
 //   3  end        only with bit 0: a code u8, 0 for a return value; then the value, or the reason
 //   4  writes     a varint count, then each write: all the step made so far, in order; none beside a code
-//   5  reads      only without bit 0: a varint count, then each a u8, 0 for a row and 1 for a
-//                 partition's room, and its row key
+//   5  reads      only without bit 0: a varint count, then each a u8, 0 for a row, 1 for a partition's
+//                 room and 2 for a place in a row, its row key, and with 2 its path, of a step or more
 //
 // It writes what it is given, legal or not: the kernel's strict read is the check.
 import type { Writer } from '../../client/src/codec/num.ts'
@@ -33,8 +33,8 @@ export const putRootEnd = (w: Writer, { link, ask }: Of, { code, value }: Ended,
 
 const END = 1, FIRST = 2, BEHIND = 4
 
-/** One read of a look: a row, or every row of a partition's room. */
-export interface Look { readonly room: boolean, readonly key: readonly Step[] }
+/** One read of a look: a row, a place in it where `path` has a step, or every row of a partition's room. */
+export interface Look { readonly room: boolean, readonly key: readonly Step[], readonly path: readonly Step[] }
 
 /** One question: its call, whether it is its try's first and goes behind the one before it, and its end or, for a look, null. */
 export interface Question extends Of { readonly first: boolean, readonly behind: boolean, readonly end: Ended | null }
@@ -52,16 +52,17 @@ export const putQuestion = (w: Writer, q: Question, writes: readonly Uint8Array[
   for (const b of writes) w.raw(b)
   if (q.end !== null) return
   w.varint(reads.length)
-  for (const { room, key } of reads) {
-    w.u8(room ? 1 : 0)
+  for (const { room, key, path } of reads) {
+    w.u8(room ? 1 : path.length > 0 ? 2 : 0)
     putSteps(w, key)
+    if (path.length > 0) putSteps(w, path)
   }
 }
 
 /** What the kernel says to a question. */
 export const SAID = { stands: 0, refused: 1, clash: 2, skipped: 3, late: 4, short: 5 } as const
 
-/** A row a look read: none there; its version and its value; or its value alone, the step's own write. */
+/** A row a look read: none there; its version and its value; or its value alone, the step's own write. A place's value has how many steps of its path are left before it. */
 export const READ = { gone: 0, row: 1, wrote: 2 } as const
 
 /** The bytes what is said to an end always fits in: these a question, and these more for each of its writes. */

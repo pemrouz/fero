@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { NOT_NOW_MS } from '../src/route.ts'
 import { AGAIN_MS } from '../src/net.ts'
 import { CALL_MS } from '../src/call.ts'
-import { FeroError, streamHex } from '../src/error.ts'
+import { FeroError, refused, streamHex } from '../src/error.ts'
 import { type Handle } from '../src/handle.ts'
 import { answer, codeOf, keyIn, manual, notNow, opened, rejection, Script, sent, settle, settled, type Any, type Got, type Reply } from './script.ts'
 
@@ -65,14 +65,38 @@ test('a wrong method name is sent, and comes back no-such-method', async () => {
   assert.deepEqual(await codeOf(c), ['no-such-method', 'refused'])
 })
 
-test('a call its server refuses bad-path says how a method names its place (call-path.1)', async () => {
+test('a call its server refuses bad-path says where the method is called, and a handler\'s own says its own words (call-path.1)', async () => {
   const { s, f } = await manual()
-  const c = (f.data as Any).sell(1) as Handle<unknown>
-  await settle()
-  await answer(s, s.last(), { code: 4 })
-  const e = await rejection(c) as FeroError
-  assert.deepEqual([e.code, e.outcome], ['bad-path', 'refused'])
-  assert.match(e.hint, /^Call it where it is declared: a function on the root, \{ at: 'row', run \} on a row\.$/)
+  const own = 'fero: bad-path (refused): a method that is called on a row'
+  for (const [reason, message, hint] of [
+    ['row', /a method that is called on a row/, 'Call it there: data[key].name(arg).'],
+    ['root', /a method that is called on the whole resource/, 'Call it there: data.name(arg).'],
+    ['partition', /a method that is called on a partition/, 'Call it there: data[partition].name(arg).'],
+    [own, /^fero: bad-path \(refused\)$/, refused('bad-path', 'orders').hint],
+  ] as const) {
+    const c = (f.data as Any).sell(1) as Handle<unknown>
+    await settle()
+    await answer(s, s.last(), { code: 4, reason })
+    const e = await rejection(c) as FeroError
+    assert.deepEqual([e.code, e.outcome, e.reason, e.hint], ['bad-path', 'refused', reason, hint])
+    assert.match(e.message, message)
+  }
+})
+
+test('a refused call brings its server\'s reason whatever the code, and says whether what it wrote stays (method-steps.3)', async () => {
+  const { s, f } = await manual()
+  const kept = /so nothing it wrote was kept\.$/
+  for (const [on, code, current, hint] of [
+    ['row', 56, null, kept], ['row', 50, { epoch: 0, seq: 3 }, kept], ['row', 54, null, /in a method called on the root\.$/],
+    ['root', 50, { epoch: 0, seq: 3 }, /What it wrote before that stays\.$/], ['root', 54, null, /./],
+  ] as const) {
+    const c = (on === 'row' ? (f.data as Any)['u1'] : f.data as Any).sell(1) as Handle<unknown>
+    await settle()
+    await answer(s, s.last(), { code, current, reason: 'its own words' })
+    const e = await rejection(c) as FeroError
+    assert.deepEqual([e.outcome, e.reason], ['refused', 'its own words'], `${code} on the ${on}`)
+    assert.match(e.hint, hint, `${code} on the ${on}`)
+  }
 })
 
 test('off the line, a root call refused no-leader with a retry after of 0 waits 50 ms (2.4)', async () => {

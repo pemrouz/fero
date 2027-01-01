@@ -47,6 +47,7 @@ use alloc::collections::BTreeMap;
 use alloc::format;
 
 pub mod alone;
+mod checked;
 pub mod codes;
 mod copy;
 mod draws;

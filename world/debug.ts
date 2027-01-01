@@ -32,7 +32,7 @@ import { readEntry } from './log.ts'
 import { type Arrival, type At, type Write, LOCAL, Trace, ZERO, idOf, joins, pos, readReal, realLives, whereOf, worldSource } from './trace.ts'
 import { sealLost } from './view.ts'
 import { type SeedTrace, events, isInput, layout, readTrace, replayed } from './tape.ts'
-import { ROOT, Sim, loadModule, modulePath } from './wasm.ts'
+import { ROOT, Sim, loadModule, modulePath, runsMethods } from './wasm.ts'
 import { type CallOne, heldText, replayAlone } from './calls.ts'
 
 /** A record's epoch: 0 in slice 1 (`row-version.1`), as the viewer sets it. */
@@ -480,7 +480,7 @@ export const replayRun = (o: Opened): { lines: string[], lives: number, same: nu
 export const noCalls = (o: Opened): string | null => {
   if (o.world === null) return 'a real run\'s calls are not replayed yet: its main thread steps in turns no tape shows; it comes with slice 4\'s API (debug/DESIGN.md 2.4)'
   const config = o.world.trace.run?.config
-  return config === 'methods' ? null : `calls are replayed on a world's methods traces alone (spec/RECORDER.md 2.8); this one is ${config}`
+  return config !== undefined && runsMethods(config) ? null : `calls are replayed on a world's methods and checked traces alone (spec/RECORDER.md 2.8); this one is ${config}`
 }
 
 /** Every call of a world's `methods` trace replayed alone, each with its own result (RECORDER 2.8). */

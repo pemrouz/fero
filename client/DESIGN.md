@@ -35,14 +35,15 @@ client/src/   index.ts (the open)  opening.ts (what a server's open checks too) 
               unread.ts (failures nobody read)
               data.ts (the one seam onto data 5)
               net link opens route stream attempt attempts queue behind lease (each keeps its part's state)
-              lens key size write op batch room setfn call handle error (the verbs)
+              types.ts (what app code's TypeScript sees: spec/TYPES.md)
+              lens key size write op change batch room setfn call handle error (the verbs)
               select reads subs picture fold connect get positions (the reads)
               codec/ num text crc version slot value change record batch frame cursor link ask answer code flow
 client/test/  node --test; golden.test.ts reads crates/wire/golden; server-half.ts, the messages the kernel writes
 crates/flow/  lib.rs (the door)  effect.rs  ring.rs  delta.rs  part.rs  log.rs  snap.rs  queue.rs
 ```
 
-`client.ts` joins the parts: `opens.ts` keeps the resources and their hints, `stream.ts` the session and the other streams, `attempts.ts` the writes and calls not ended (one of them is `attempt.ts`'s `Attempt`), `queue.ts` the queue of 2.3, `behind.ts` what waits for a selection. `select.ts` keeps one read side a resource (`reads.ts`: its store, its selections, what each frame does; `kept.ts`: the rows closed selections leave under a size); `subs.ts` puts the subscriptions on their links, and `picture.ts` joins a picture's parts. `net.ts` is what `client.ts` gives them all: the time, the links, the ways out. `codec/link.ts` is the twin of `wire`'s link.rs (`HELLO`, `PING`); `link.ts` is the link itself. The server imports the client's marker, `world.ts`, `fault.ts`, errors, handles, stream code, step object and codec. The client imports nothing of the server's.
+`client.ts` joins the parts: `opens.ts` keeps the resources and their hints, `stream.ts` the session and the other streams, `attempts.ts` the writes and calls not ended (one of them is `attempt.ts`'s `Attempt`), `queue.ts` the queue of 2.3, `behind.ts` what waits for a selection. `select.ts` keeps one read side a resource (`reads.ts`: its store, its selections, what each frame does; `kept.ts`: the rows closed selections leave under a size; `view.ts`: the rows as a link's function gets them, a server's too); `subs.ts` puts the subscriptions on their links, and `picture.ts` joins a picture's parts. `net.ts` is what `client.ts` gives them all: the time, the links, the ways out. `codec/link.ts` is the twin of `wire`'s link.rs (`HELLO`, `PING`); `link.ts` is the link itself. The server imports the client's marker, `world.ts`, `fault.ts`, errors, handles, stream code, step object and codec. The client imports nothing of the server's.
 
 **Walls**, held by `tools/walls.mjs`, and `flow`'s by its `tests/rules.rs`:
 
@@ -57,20 +58,20 @@ crates/flow/  lib.rs (the door)  effect.rs  ring.rs  delta.rs  part.rs  log.rs  
 
 ### 2.1 The step object
 
-`Client` reads no clock, sets no timer and opens no socket, so a seed can step it and a replay gives the same frames.
+`Client` reads no clock of its own, sets no timer and opens no socket, so a seed can step it and a replay gives the same frames.
 
 | Call | What it does |
 |---|---|
 | `up(link)`, `down(link)` | a link is up, or gone |
 | `deliver(link, bytes)` | one frame that came |
-| `tick(now)` | the monotonic clock, in ms; between ticks the client's time is its last tick's |
+| `tick(now)` | the monotonic clock, in ms. Between ticks a deadline starts at the `clock` its driver gave, since a server's ticks can be seconds apart; with none given, as in a test, at the last tick |
 | `drain()` | gives the links to dial, each link's frames and the links to close |
 
 A write asks for one drain through `wake`: a microtask on a live client, the step's end in the world. Every copy is put on its link inside `drain()`, and only on a link that is up. A link's messages go in this order: `END`s and `SUB`s, its window just before its first `SUB`, hints, attempts in the order they were made, then the `CREDIT` of what it freed (2.8). They share one frame a link a turn, more only past the frame cap (`write-surface.13`).
 
 A process has one client and one session, shared by every resource. `useClient` names it, and `open`'s third argument names another; with neither, `open` rejects with a fault.
 
-`live.ts` drives one client on Node's sockets (`startClient`, `stopClient`; [SHELL](../spec/SHELL.md) 2.12). It ticks every 10 ms (`TICK_MS`) and keeps the process alive while `waits()` says so: an open, a write or a call, a failure of one that no one has read yet, a held answer, a `get()`, a `set(fn)` or an open `connect()` link. The lease's own writes do not hold the process. A shell that ticks only when something is due asks `due()`: the lease's next renew, the earliest wait of 2.4, a failure's second, or the next lookup of find.ts. The client counts its frames, encodes, `lane()` calls and commit objects in a tally that the counted pins read (5.5).
+`live.ts` drives one client on Node's sockets (`startClient`, `stopClient`; [SHELL](../spec/SHELL.md) 2.12). It ticks every 10 ms (`TICK_MS`) and keeps the process alive while `waits()` says so: an open, a write or a call, a failure of one that no one has read yet, a held answer, a `get()`, a `set(fn)` or an open `connect()` link. The lease's own writes do not hold the process. A shell that ticks only when something is due asks `due()`: the lease's next renew, the earliest wait or deadline of 2.4, a failure's second, or the next lookup of find.ts. The client counts its frames, encodes, `lane()` calls and commit objects in a tally that the counted pins read (5.5).
 
 Two printers are options: `fault` for a link's faults (link -1 is a fault of no link), and `print` for what app callbacks throw. The second is the fault printer (`fault.ts`): one line for each place and kind of throw, never the message or a row. It reads the stack of the first 64 throws of a place and kind, then of one in 64, picked by a hash of the count, so a second bug in the same place still shows.
 
@@ -106,7 +107,7 @@ The steps (`open.2`):
 
 A failed open is forgotten, so the next open of the name starts again.
 
-**No server within `connect.wait`** (`open.4`; spec/READS.md pick 19). The wait runs on the client's ticks from the first open of the name that waits, until both hints are answered. When it passes, the client prints one line naming who is missing: each address its hints go to, or the directory that gave none. Every open that waits resolves, with no layout, and a later open of the name resolves at once. What is asked then waits for the layout: a write is held, and still ends `timeout` after `WRITE_MS` if no copy left (2.4); a `get()`, a `get({ when })`, a link and a `changes()` send nothing, and a handle's `value` throws `not-ready`. Once a server answers, each goes on as if asked then. A root `get()` with no whole held stays `not-held`. The hints go round as before; a refusal that would have ended the open ends with its code what waits and what is asked of the handle after it, and the resource is forgotten.
+**No server within `connect.wait`** (`open.4`; spec/READS.md pick 19). The wait runs on the client's ticks from the first open of the name that waits, until both hints are answered. When it passes, the client prints one line naming the project and who is missing: each address its hints go to, or the directory that gave none. A server of another project is named sooner: its `HELLO` closes the link, with one line an address, however often it is dialed. Every open that waits resolves, with no layout, and a later open of the name resolves at once. What is asked then waits for the layout: a write is held, and still ends `timeout` after `WRITE_MS` if no copy left (2.4); a `get()`, a `get({ when })`, a link and a `changes()` send nothing, and a handle's `value` throws `not-ready`. Once a server answers, each goes on as if asked then. A root `get()` with no whole held stays `not-held`. The hints go round as before; a refusal that would have ended the open ends with its code what waits and what is asked of the handle after it, and the resource is forgotten.
 
 **`hold: 'all'`** (`open.3`). The open asks for a whole selection on the resource (2.8) at the call, holds it until its handle's `close()`, and resolves once the first picture of every group is folded, however long that takes once a server has answered. With no server within `connect.wait` it resolves as any open does, and the pictures come when they come. `f.data.connect()` and every link share that whole with no `SUB` of their own, and `get()` answers from the store. It is a link with no callback, so it costs the others nothing, holds the process as a link does ([SHELL](../spec/SHELL.md) 2.12), and at its `close()` the whole lingers if another handle of the resource stays open. A stop ends it as it ends any link: before the pictures the open rejects with the code, with no line; after, one fault line says so, and every row is held no more (2.9, "On the root"). `hold` as a size, such as `'200MB'`, keeps closed selections' rows (2.8); the open resolves as any.
 
@@ -143,7 +144,7 @@ A write is checked in full before it takes a number (`write-surface.3`). One tha
 
 **Bounds** (`write-surface.4`), both `too-large`:
 
-- One write's records stay under the kernel's batch cut of 1 MiB, reckoned as the kernel reckons it: the change's bytes, `RECORD_MOST` 52, `OP_MORE` 8 for an op, `TTL_MORE` 19 for a ttl or a touch, `TIE_MORE` 1 for a tie. A batch sums its items. A merge counts, a key, `RECORD_MOST`, the row key's bytes and `FIELD_MORE` 2.
+- One write's records stay under the kernel's batch cut of 1 MiB, reckoned as the kernel reckons it: the change's bytes, `RECORD_MOST` 52, `OP_MORE` 8 for an op, `TTL_MORE` 19 for a ttl or a touch, `TIE_MORE` 1 for a tie. A batch sums its items. A merge counts, a key, `RECORD_MOST`, the row key's and the path's bytes and `KEY_MORE` 1; a push, an item, the same with `INDEX_MOST` 10.
 - One ask stays under the frame cap of 4 MiB.
 
 A row's own bound of 64 MiB is not checked here: the client does not see the row. The kernel answers `too-large` to an op or a plain field write that would pass it ([SURFACE.md](../spec/SURFACE.md) 5.16 pick 5).
@@ -294,7 +295,7 @@ On the line there is no lease unless its maker asks (`lease: true`), as a server
 
 Every `connect` on the same whole resource, or on the same partition, shares one selection, by a count of links (`hold.1`). The last `disconnect` ends it with an `END` (`subscribe.27`) `linger.ms` later, by the client's ticks, so `due()` names it, and the rows no other selection holds go then (`share.2`; spec/READS.md pick 16). A link made in that time takes the selection back with no trip, its picture the rows kept, and the selection lingers again after its next last link. Where the selection is behind the floor ("Never behind", below), it waits as a new one does, so no link shows a row older than one seen here: a whole, and a partition that reads its rows, until their `DELTA`s get there; a partition with its own `SUB`, which carries its row's records alone, for a fresh picture. One that was going again, after a lost link or an `END`, still goes to another server with its cursor first (`subscribe.18`, `.20`), and takes the fresh picture there, both `SUB`s in one drain. A lingering selection is not held on purpose: `get()` never answers from it, a root `get()` is `not-held`, and no link watches. `close()` ends it at once, and so does a stop. With `linger.ms` 0 the `END` goes at once. A `connect` after the `END` takes a fresh picture, but under a hold as a size:
 
-**A hold as a size** (`share.3`; spec/READS.md pick 17; `kept.ts`). While a handle whose open gave `hold: '200MB'` is open, a selection's rows leave the store with its `END` as ever, and are kept beside it with the place they were good at. No read is served from them: a `get()` makes its trip, a `get({ when })` takes a fresh picture, a root `get()` is `not-held`. The next link on the selection takes them back into the store, and its `SUB`'s cursor is their place, so the server sends what came since, or a picture where it cannot, folded as one change. The server sends nothing where nothing came since, so the link waits for no word of it: it is ready at once with the kept rows as its picture, and they are held from then on as any link's are. Never behind the floor: there a whole waits for its `DELTA`s as one taken back inside its linger does, and a partition's kept row is dropped for a fresh picture; so is one that a live whole covers. Beside a whole taken back, a partition ahead of it leaves its own row, as at a whole's picture ("The handover").
+**A hold as a size** (`share.3`; spec/READS.md pick 17; `kept.ts`). While a handle whose open gave `hold: '200MB'` is open, a selection's rows leave the store with its `END` as ever, and are kept beside it with the place they were good at. No read is served from them: a `get()` makes its trip, and a root `get()` is `not-held`. The next link on the selection takes them back into the store, and its `SUB`'s cursor is their place, so the server sends what came since, or a picture where it cannot, folded as one change. It is ready at once with the kept rows as its picture, however old they are. A `get()` is not answered from them yet: the `SUB` asks for the server's word (SHAPES 7.6 field 3 bit 2), an empty `DELTA` once it has sent all it holds past the place, and until it, or a picture, is in, a row's `get()` makes its trip and a root `get()` waits, for every group's; so does the value a `get({ when })` tests. From then on they are held as any link's rows are. A `SUB` that goes again before its word asks for it again. Never behind the floor: there a whole waits for its `DELTA`s as one taken back inside its linger does, and a partition's kept row is dropped for a fresh picture; so is one that a live whole covers. Beside a whole taken back, a partition ahead of it leaves its own row, as at a whole's picture ("The handover").
 
 The size counts `data`'s bytes a row (`bytesPerRow`, `data-store.9`) times the rows, counted once, as the selection ends: a whole's over its store, a partition's over its own row. The sum is kept, not walked. Past the size the selection whose last link ended first goes first; one past the size alone is not kept and pushes none out. One with no row, not ready yet or stopped is not kept. With several opens of one resource, the largest size of the handles still open counts, and the resource's last `close()` lets all of them go.
 
@@ -450,7 +451,7 @@ Not built yet: the live server reads no log for `flow`, so there a local reader 
 
 #### The queue and the seal
 
-`seal` makes one frame a remote link a round. A subscription's own messages go before its runs, and subscriptions take turns, so a busy one does not starve the rest. Runs are framed while the frame budget and the link's cap have room.
+`seal` makes one frame a remote link a round. A subscription's own messages go before its runs, and subscriptions take turns, so a busy one does not starve the rest. Runs are framed while the frame budget and the link's cap have room. After its last run a live link that resumed and asked for the word gets it, once: a `DELTA` of nothing (SHAPES 7.6; V5-116). A picture in its place says as much, so none follows one.
 
 **One `DELTA` for a place.** In a seal, subscriptions that would get the same `DELTA` but for its sub number share it: the same group, the same part (the whole, or one partition), the same place in the ring, the same last writer time sent, and nothing in their queues. The first of them plans its `DELTA` as above. When its runs reach the ring's end, all that follows its sub number (the slots, the count of runs, and each run's step, count and records) is kept for the seal as one shared part, its checksum combined from the records' own, so a batch's records are still checksummed once (CL4). Each of the others takes that part whole when its frame's budget and its link's cap would let in all of it, and writes only the message's head and its sub number; else it plans its own. Its bytes are the same either way. Off (`subscribe.32`), each plans its own.
 
@@ -524,7 +525,7 @@ An option or a form that is not built is refused at issue by name, never dropped
 | Code | For |
 |---|---|
 | `config` | an open's keys but `hosts`, `rendezvous`, `server: false`, `linger`, `connect` and `hold` |
-| `bad-arg` | an `if` that is not one of 2.23's; a write's `while`, `once`; a `timeout` that is no Duration from 1 ms to 24 h, and one in a handler; `lease` on a touch; a call's `once`; `received`, `replicated`; `op.push`, `op.now`, `op.max` or `op.min` of text; a merge in a batch; a ttl on `set(fn)`; a `from` that is not a running deriver's; any other argument of `connect` (`connect.6`) |
+| `bad-arg` | an `if` that is not one of 2.23's; a write's `while`, `once`; a `timeout` that is no Duration from 1 ms to 24 h, and one in a handler; `lease` on a touch; a call's `once`; `received`, `replicated`; `op.max` or `op.min` of text; `op.push` of no item; `op.now` of no Duration; a ttl on `set(fn)`; a `from` that is not a running deriver's; any other argument of `connect` (`connect.6`) |
 | `field-ttl` | a ttl or a `while` on a field; a ttl on a merge |
 | `bad-path` | a second loop over a link, or a loop over a link made with a callback; a write on the root; a call of the root lens itself; a key of one step where rows have two |
 | `no-such-method` | with no trip: `past`, `scan`; `batch` on a lens (the hint names `f.batch`); on the root lens where every row is held, a server's handler's, an operator of plain data (`filter`, `map`, `group`, `sum` and the rest) |
@@ -565,7 +566,7 @@ A deriver ([its page](../server/derive/DESIGN.md)) uses three things that no app
 
 It reads the row on a row's lens (`judged-writes.1`) and the field on a field's (`field-guards.1`); `version` and `expired` always read the row, and `lock` reads no row. An `equals` value is encoded once with the write, and one with no form is `unencodable`. A guard that fails is `conflict`, with the row's version as `current`. A lock's `name` is a string and its `token` one version's text, as `version`'s (`bad-position` else); a write under it is refused `fenced` below the fence, with the fence as `current`, which is no position of the write's slot (`positions.2`), since a token is another row's version. A lock's bytes count in a record's bound. Any other key, or two, or another lock form, is `bad-arg`.
 
-**An op** stands for a value that the leader works out at the log's end: `op.incr(n, { min, max })`, `op.max(x)`, `op.min(x)`, numbers only. It is a frozen value that never throws; it is checked where it is issued, and only as a set's whole value (inside a value it is `bad-arg`). The result comes back as `ack.value`. A repeat's answer has none, since the server keeps no result (SURFACE 7.3 item 12).
+**An op** stands for a value that the leader works out at the log's end: `op.incr(n, { min, max })`, `op.max(x)`, `op.min(x)`, numbers only; `op.now(plus)`, the leader's time and maybe a Duration more; `op.push(...items)`, items put at an array's end, whose result is the new length. It is a frozen value that never throws; it is checked where it is issued, and only as a set's whole value (inside a value it is `bad-arg`). The result comes back as `ack.value`. A repeat's answer has none, since the server keeps no result (SURFACE 7.3 item 12).
 
 ### 2.25 `f.batch`
 
@@ -574,14 +575,14 @@ It reads the row on a row's lens (`judged-writes.1`) and the field on a field's 
 - `bad-arg`: an item with both or neither of `value` and `remove`, a function as a value, a merge. A key that is not an array is `bad-path`. An op is taken.
 - Items of two partitions are `cross-partition` (`write-surface.6`).
 - An empty list resolves `[]` with nothing sent, and a list of one is that one write, answered `[ack]`. Two or more are encoded once and go as one attempt with one number.
-- It resolves to one `Ack` an item, in order. An answer whose list does not match is a link fault, and the batch goes again. A repeat's answer gives `Ack`s with no version (SURFACE 7.3 item 16).
-- A refusal is one `FeroError` with no `key` (SURFACE 7.3 item 15).
+- It resolves to one `Ack` an item, in order. An answer whose list does not match is a link fault, and the batch goes again. A repeat's list may have an item with no version, and a repeat may have no list, once the log is gone (SURFACE 5.8 pick 16): those `Ack`s have none.
+- A refusal is one `FeroError`, its `key` the item's that was refused (SURFACE 5.8 pick 12), and none when the batch was refused whole.
 
 ### 2.26 Merges and room writes
 
 The rules on the bytes and the kernel's expansion are [SURFACE](../spec/SURFACE.md) 5.6 to 5.9's.
 
-**A merge**, `op.merge(fields)`, sets the named fields of a row and leaves the rest: a row's lens only, one field at least, no key empty or inherited (`invalid-key`). It is judged as one, and its `Ack` has no `value`.
+**A merge**, `op.merge(fields)`, sets the named fields of a row and leaves the rest: a row's lens only, one field at least, no key empty or inherited (`invalid-key`). It is judged as one, and its `Ack` has no `value`. A merge and a push are taken as a batch's items too, and neither takes a `ttl` (`field-ttl`) or a `while`: they write fields.
 
 **A room write** replaces or empties a room, the rows under one first step of a two-step key: `room.set(rows)` and `room.remove()`, one ask and one `Ack` with the key `[room]`. It takes no `if`, `ttl`, `while` or `from`. Past one frame it is `room-too-large`. Every other write on a whole room is `bad-path`, and its hint names these two (`write-surface.5`). Only tests reach it: no user resource has two-step keys yet.
 

@@ -1,0 +1,8 @@
+= {"form":"word","refused":"EmptyKey"}
+01           # SHAPES 10.2 field 1 the resource's number: 1
+00 00        # SHAPES 10.2 field 1 the slot: u16, 0
+01           # SHAPES 10.2 field 1 the look's own number: 1
+00           # SHAPES 10.2 field 2 taken: none
+34           # SHAPES 10.2 field 3 code 52: rule
+00           # SHAPES 10.2 field 3 the row refused: a key of no step
+00           # SHAPES 10.2 field 3 the reason: empty

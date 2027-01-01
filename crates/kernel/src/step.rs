@@ -28,7 +28,9 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::ask::{AskParts, Item, Write};
+use wire::change::Steps;
 use wire::code::DONE;
+use wire::edit::reach;
 use wire::num::{ix, len64, put_varint};
 use wire::step::{said, Question};
 use wire::value::UNDEFINED;
@@ -129,14 +131,14 @@ impl Group {
         let undo = self.undo_mark(slot);
         fx.said.push(said::STANDS);
         self.whole.begin();
-        self.whole.step = true;
+        self.whole.within = true;
         // One test of the group's flag a question, none a write.
         let refused = if self.keeps_rows {
             self.tried::<false>(c, i, q, held, fx)
         } else {
             self.tried::<true>(c, i, q, held, fx)
         };
-        self.whole.step = false;
+        self.whole.within = false;
         self.whole.on = false;
         if let Some((at, w)) = refused {
             self.undo_batch(c, undo);
@@ -264,7 +266,7 @@ impl Group {
             );
             let key = l.key.bytes();
             if !l.partition {
-                self.put_row(c, key, before, held, &mut fx.said);
+                self.put_row(c, key, l.path, before, held, &mut fx.said);
                 continue;
             }
             let (mut keys, mut room) = core::mem::take(&mut self.whole.walked);
@@ -272,17 +274,23 @@ impl Group {
             put_varint(&mut fx.said, crate::whole::keys(&keys).map(|_| 1).sum());
             for key in crate::whole::keys(&keys) {
                 fx.said.extend_from_slice(key);
-                self.put_row(c, key, before, held, &mut fx.said);
+                self.put_row(c, key, Steps::NONE, before, held, &mut fx.said);
             }
             self.whole.walked = (keys, room);
         }
     }
 
+    /// Appends the row of `key` whole, with no version, as a check reads it.
+    pub(crate) fn put_whole(&mut self, c: &Chunks, key: &[u8], held: &dyn Held, out: &mut Vec<u8>) {
+        self.put_row(c, key, Steps::NONE, 0, held, out);
+    }
+
     /// Appends the row of `key`, a row key's bytes, at the log end, as a
     /// step reads it (SHAPES 10.2): not there; or its version and value; or
     /// its value alone when its newest record is past `before`, the slot's
-    /// last sequence before the step's own writes.
-    fn put_row(&mut self, c: &Chunks, key: &[u8], before: u64, held: &dyn Held, out: &mut Vec<u8>) {
+    /// last sequence before the step's own writes. With a `path`, how much
+    /// of it is left and the value it reaches, in place of the row's.
+    fn put_row(&mut self, c: &Chunks, key: &[u8], path: Steps<'_>, before: u64, held: &dyn Held, out: &mut Vec<u8>) {
         let h = self.index.hash(key);
         let store = Store { chunks: c, big: &self.big, index: &self.index, overlay: &self.overlay };
         let end = end_of(store, h, &KeyWords::pack(key), self.index.first(h), false);
@@ -296,6 +304,11 @@ impl Group {
             out.push(said::ROW);
             put_position(out, end.version);
         }
+        if path.left() == 0 {
+            return out.extend_from_slice(value);
+        }
+        let (left, value) = reach(value, path).expect("a row's bytes parse (strict decode)");
+        put_varint(out, left);
         out.extend_from_slice(value);
     }
 }

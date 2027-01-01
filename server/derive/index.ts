@@ -10,7 +10,8 @@
 import { currentMain } from '../main.ts'
 import { serverName } from '../open.ts'
 import { FeroError, refused } from '../../client/src/error.ts'
-import { type Entry, type Runner, options, start } from './derive.ts'
+import { type Given, options, start } from './derive.ts'
+import type { Runner } from '../types.ts'
 import { localOf } from './local.ts'
 import { type Main } from '../main.ts'
 
@@ -57,7 +58,7 @@ export const derive = (source: unknown, target: unknown, fn: unknown, opts?: unk
     local: localOf(m, into),
     source: { name: from, id, groups: RESOURCE_GROUPS },
     feed: { nextSub: () => m.nextSub(), sub: (message, fed) => { m.sub(message, fed) }, close: (sub) => { m.unsub(sub) } },
-    fn: fn as (e: Entry) => unknown,
+    fn: fn as (e: Given) => unknown,
     name: picked.name,
     print: m.print,
     say: m.say,

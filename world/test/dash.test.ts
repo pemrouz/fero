@@ -92,6 +92,7 @@ test('the chaos in words, for base and solo', () => {
   assert.equal(chaos('crash')[1], 'In 6 % of ticks a server, drawn at random, crashes and stays down 3 to 12 ticks.')
   assert.deepEqual(chaos('lapse'), chaos('base'), 'lapse runs base\'s world')
   assert.deepEqual(chaos('reads'), chaos('disk'), 'reads runs disk\'s world')
+  assert.deepEqual(chaos('checked'), chaos('methods'), 'checked runs methods\'s world')
   for (const c of ['methods', 'shared-root'] as const) assert.match(chaos(c)[0] ?? '', new RegExp(`at most ${HEAL.methods},`), `${c} heals as long as its own heal allows`)
 })
 

@@ -1,0 +1,6 @@
+= {"form":"word","refused":"BadHand"}
+01           # SHAPES 10.2 field 1 the resource's number: 1
+00 10        # SHAPES 10.2 field 1 the slot: u16, 4096, past the 4,096 slots
+01           # SHAPES 10.2 field 1 the look's own number: 1
+01           # SHAPES 10.2 field 2 taken: 1
+00           # SHAPES 10.2 field 3 no refusal

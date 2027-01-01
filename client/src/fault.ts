@@ -117,8 +117,8 @@ export const placeOf = (e: unknown, own: readonly string[]): string => {
   return place === '' ? '' : `, at ${clean(place)}`
 }
 
-/** fero's client files, as their URL's prefix. */
-export const CLIENT_ROOT: string = new URL('./', import.meta.url).href
+/** fero's client files, as their URL's prefix. Not by `new URL`, which a page's bundler takes for a file to copy beside its bundle. */
+export const CLIENT_ROOT: string = import.meta.url.slice(0, import.meta.url.lastIndexOf('/') + 1)
 
 /**
  * A fault printer. `write` gets each line (stderr through `console.error` by default); `own`

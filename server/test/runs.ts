@@ -26,7 +26,7 @@ export const withMain = (fn: (line: Script, m: Main) => Promise<void>): Promise<
   aroundMain({ client: (o) => new Client({ ...o, project: 'shop', lease: false }) }, fn)
 
 /** `handlers` as a table's methods, each called anywhere. */
-export const anywhere = (handlers: object): Record<string, unknown> =>
+export const anywhere = (handlers: object): Record<string, { at: 'any', run: (arg: any, ctx: any) => unknown }> =>
   Object.fromEntries(Object.entries(handlers).map(([k, run]) => [k, { at: 'any', run }]))
 
 /** `orders` opened with `handlers`, held, and its group `g` led in term 1. */
@@ -55,7 +55,7 @@ export const on = async (line: Script, m: Main, ask: number, method: string, arg
 
 /** A question, short: a look with its reads, or how it ends; then its writes, each its path and its value. */
 export const asked = (q: Asked): unknown[] => [
-  ...(q.end === null ? ['look', q.reads.map((r) => (r.room ? 'room' : 'row'))] : q.end.code === 0 ? ['ended', q.end.value] : [q.end.code, q.end.value]),
+  ...(q.end === null ? ['look', q.reads.map((r) => (r.room ? 'room' : ['row', ...r.path].join('.')))] : q.end.code === 0 ? ['ended', q.end.value] : [q.end.code, q.end.value]),
   ...q.writes.map((w) => [w.change.path.join('.'), w.change.value]),
 ]
 

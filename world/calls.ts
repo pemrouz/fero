@@ -33,6 +33,7 @@ import type { Handler } from '../server/handler/ctx.ts'
 import { Run, type Own, type Place } from '../server/handler/run.ts'
 import { Step } from '../server/handler/step.ts'
 import { ANSWERS, CALL, LEADERSHIP, MORE, OPENED, type Group, type Item, readItems } from '../server/items.ts'
+import type { Check } from '../server/check.ts'
 import type { Client } from '../client/src/client.ts'
 import type { Resource } from '../client/src/opens.ts'
 import type { MakeClient } from '../server/main.ts'
@@ -51,9 +52,10 @@ import { readCall } from './bytes.ts'
 import { CALL_KINDS, type LineRecord, type SeedTrace, type ServerTrace, TAPE, calledOf, entriesOf, events, isInput, layout, lineView } from './tape.ts'
 import { type RunInfo, type Sim, type Threads, PROJECT } from './wasm.ts'
 import { type At, OWN, methodTable, sendWrite } from './server-app.ts'
+import { worldCheck } from './checked.ts'
 import { LifeGiven, RunGiven } from './given.ts'
 import { NOTES } from '../server/test/notes.ts'
-import { readRootEnd } from '../server/test/entries.ts'
+import { WORD, readRootEnd } from '../server/test/entries.ts'
 import { type Asked, questions, saidTo } from '../server/test/asks.ts'
 
 /** Call 1's verb for a root call's end. */
@@ -92,6 +94,8 @@ export interface Feed {
   readonly makeClient: MakeClient
   readonly draws: Draws
   readonly tables: Tables
+  /** The check each resource was opened with, or null (`checked`). */
+  readonly check: Check | null
 }
 
 /** What calls were held to: the recorded ends of root calls, own asks, and questions. */
@@ -103,6 +107,13 @@ export interface CallOne { readonly server: number, readonly life: number, reado
 
 /** What a seed's calls came to: the first difference the walk met, named, or null when every call replays the same; and each call, life by life. */
 export interface CallsResult { readonly red: string | null, readonly calls: readonly CallOne[] }
+
+/** `parts`, one after another. */
+const joined = (parts: readonly Uint8Array[]): Uint8Array => {
+  const w = new Writer(64)
+  for (const p of parts) w.raw(p)
+  return w.copy()
+}
 
 /** One macrotask: every microtask queued before it runs first, as the runner waits before `finish()`. */
 const macrotask = (): Promise<void> => new Promise((ok) => { setImmediate(ok) })
@@ -263,9 +274,8 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
   const learned = new Map<string, Answer>()
   const calls: Replayed[] = []
   const byCall = new Map<string, Replayed>()
-  let clientMade = false
   let red: string | null = null
-  let lastTick = 0, now = 0, before = 0
+  let lastTick = 0, now = 0
   /** The step the walk is in, an object so the steps' helpers and the walk see one value. */
   const st: { phase: Phase } = { phase: 'idle' }
   let at = { input: 0, event: 0 }
@@ -310,10 +320,8 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
   const unread = new Unread(mono, () => {})
   const own = (c: Replayed): Own | null => {
     if (c.client === null) {
-      // Made as the life's client stood: its clock the life's step before, or this step's when the
-      // life made its client in this step; its span the life's.
-      const at0 = clientMade ? before : now
-      c.client = feed.draws(fill(), () => feed.makeClient({ line: true, wake: () => { c.drain = true }, fault: (_l, e) => { throw e }, now: at0, print: () => {} }))
+      // Made as the life's client stood: on the step's clock, and its span the life's.
+      c.client = feed.draws(fill(), () => feed.makeClient({ line: true, wake: () => { c.drain = true }, fault: (_l, e) => { throw e }, clock: () => now, print: () => {} }))
       c.resource = c.client.resource(c.name, ['line'])
       drained(c)
       c.drain = false
@@ -369,7 +377,7 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
           const lead = leads.get(groupKey(c.group))
           if (lead === undefined || !lead.leads) throw new Error(`call ${ask.ask} on link ${it.link} to group ${group}, which the life does not lead`)
           // Its handler is called at its first question: its line's turn shows nowhere before that.
-          c.step = new Step({ ...at, number: number as number, group, term: lead.term }, handler, call.arg, path, () => {})
+          c.step = new Step({ ...at, number: number as number, group, term: lead.term, check: feed.check }, handler, call.arg, path, () => {})
           if (handler === undefined) c.step.deny(NO_SUCH_METHOD, call.method)
           return
         }
@@ -418,7 +426,10 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
     // Each handler goes as far as it can.
     await macrotask()
     const saids = saidTo(said, all.map(({ q }) => q))
-    for (const [k, { q, c, step }] of all.entries()) {
+    for (let k = 0; k < all.length;) {
+      const { q, c, step } = all[k] as typeof all[number], from = k++
+      // The two that read a step's rows for its resource's check, one behind the other (server/handler/step.ts).
+      while (all[k]?.c === c) k++
       if (c.differs !== null) continue
       const n = ++c.held.questions
       // What waits for something outside is ended by the main thread, which shows only so.
@@ -429,8 +440,10 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
       }
       const w = new Writer(64)
       step.put(w, q.behind)
-      if (same(w.bytes(), q.bytes)) step.said(new Reader(saids[k] as Uint8Array))
-      else differ(c, `question ${n}: ${questionDiffers(questions(w.bytes())[0] as Asked, q)}`)
+      const mine = questions(w.bytes()), theirs = all.slice(from, k).map((x) => x.q)
+      const at = theirs.findIndex((x, i) => mine[i] === undefined || !same(x.bytes, (mine[i] as Asked).bytes))
+      if (at >= 0 || mine.length !== theirs.length) differ(c, `question ${n}: ${at < 0 || mine[at] === undefined ? `${mine.length} together where the run asked ${theirs.length}` : questionDiffers(mine[at], theirs[at] as Asked)}`)
+      else step.said(new Reader(joined(saids.slice(from, k))))
     }
   }
 
@@ -447,7 +460,7 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
         recAsks.push(l)
         continue
       }
-      if (x.verb === NOTES) continue
+      if (x.verb === NOTES || x.verb === WORD) continue
       if (x.verb !== END) throw new Error(`call 1: an entry of verb ${x.verb}`)
       const k = readRootEnd(x.body)
       runs.push({ link: k.link, ask: k.ask, body: x.body })
@@ -485,13 +498,11 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
         if (c.differs !== null) break
       }
     }
-    if (recAsks.length > 0) clientMade = true
   }
 
   const begin = async (p: Phase): Promise<void> => {
     // What the last step's finish settled runs before the next step, as between the runner's steps.
     await macrotask()
-    before = now
     now = lastTick
     st.phase = p
   }
@@ -656,7 +667,7 @@ export const replayAlone = async (sim: Sim, trace: SeedTrace): Promise<CallsResu
   }
   try {
     const { Client } = await import('../client/src/client.ts')
-    return await replayCalls({ sim, draws, tables: worldTables, makeClient: (o) => new Client({ ...o, project: PROJECT }) }, trace)
+    return await replayCalls({ sim, draws, tables: worldTables, check: trace.run?.config === 'checked' ? worldCheck : null, makeClient: (o) => new Client({ ...o, project: PROJECT }) }, trace)
   } finally {
     uninstall()
   }

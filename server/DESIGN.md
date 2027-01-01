@@ -415,6 +415,10 @@ The source is disposed before call 8's close, so its last call 7 goes while the 
 
 Every output over a backing comes in text key order. `data` refuses a DOM list over a backed view with no order. A server app's `connect()` on `data` listens in this process, and makes no `SUB` (`hold.1`'s server half).
 
+**What a link's function gets** on the whole resource, or on a view of it such as `data.filter(…)`, is an object of the rows, as a client's link gives (V5-116; `client/src/view.ts`): `rows.tea`, `Object.entries(rows)`, `console.log(rows)`. It is one object for the link's life, live, and `h.value` and a loop give it too. It keeps no row, so a function that reads none pays for none. A row read alone is one trip to the kernel's thread and back; a listing of the keys reads every row in one pass, and a loop over them finds each row there until the next commit or the end of the turn. `data` calls `linked(lens)` once a link for it (its `Runtime`'s option), and the types say `Rows`.
+
+*Read on a busy cloud box, 1,000 rows:* `Object.entries(rows)` 0.6 ms, and 84 ms with a trip a row. A link's first call 3 to 6 ms, from 112 to 154: `data` now finds the rows' versions in one pass, and a commit's come from its take, with no trip.
+
 **Not built yet:** a bound on notices not yet taken (`row-store.8`, slice 2; SHELL 2.8, "A main thread that falls behind").
 
 #### The world's `text-key` and `outputs`
@@ -457,7 +461,7 @@ Their names never change while the server runs ([METHODS](../spec/METHODS.md) pi
 
 #### A handler as it runs
 
-- A run starts in the turn that took its call; a step once it is first in its partition's line, and it is bound to its group's term. A name that is no method ends the call `no-such-method`, its reason the names there are ([METHODS](../spec/METHODS.md) pick 14), and one called on a path its `at` does not take ends it `bad-path` (`call-path.1`); no code of the app's ran. A call for a group this copy does not lead is Node's fault.
+- A run starts in the turn that took its call; a step once it is first in its partition's line, and it is bound to its group's term. A name that is no method ends the call `no-such-method`, its reason the names there are ([METHODS](../spec/METHODS.md) pick 14), and one called on a path its `at` does not take ends it `bad-path`, its reason the place its `at` names (`call-path.1`); no code of the app's ran. A call for a group this copy does not lead is Node's fault.
 - The handler gets `(arg, ctx)`. `ctx` is frozen: `at`, a lens on the call's path (`methods.2`), `data`, the root lens, `batch`, `signal`, `now` and `id`. In a root call `at` is the root too.
 - A run's writes and calls are own asks (2.10). One made after an `await` that left the main thread's step, or an end, asks the live shell for a step ([SHELL 2.8](../spec/SHELL.md), "The live main thread"). Its end goes down only once every own ask and every `set(fn)` of it has ended (`writer-judging.10`). Its value is encoded then.
 - A step's questions go down in the turn and its microtasks, by call 10, its end the last of them.
@@ -500,7 +504,7 @@ Each write is checked and encoded where it is issued, as a client's is, with the
 
 A throw undoes no write of a run, and keeps none of a step.
 
-A `threw` carries a reason: the thrown `FeroError`'s own reason if it has one, else the error's message, else its text. So a method that calls a method that throws passes the first reason up, at each level. On the wire only `rule`, `invalid`, `schema` and `threw` have a reason (SHAPES 7.5). Node sends it as text, empty when it was not text (V5-61). A callee's reason under any other code is lost (an owner's point, 7.3).
+A `threw` carries a reason: the thrown `FeroError`'s own reason if it has one, else the error's message, else its text. So a method that calls a method that throws passes the first reason up, at each level. Any refusal carries its reason to the caller (SHAPES 7.5 field 9). Node sends it as text, and none when it was not text (V5-61).
 
 #### A loss, a close, and late writes
 
@@ -512,6 +516,14 @@ A `threw` carries a reason: the thrown `FeroError`'s own reason if it has one, e
 #### `methods-only`
 
 The server that receives a client's plain write or bare mark for a resource with `methods` refuses it `methods-only`, with the names of the methods (`write-surface.14`, `.15`): in Node, before the write could be forwarded ([METHODS](../spec/METHODS.md) pick 19). A run's own writes pass.
+
+#### The app's check of a write
+
+`check` in the open's options is a function each write to the resource passes: [RULES](../spec/RULES.md) is its page, [check.ts](check.ts) its code (`leader-code.1`, `.2`).
+
+- Node holds a write for its check, and sends it up as an item of kind 16: for each write, each row it changes, before and after. The turn that takes it runs the check and hands down one word, how many it took and the refusal of the one it did not. The rows are made for that call and frozen, and nothing of a look is kept past its last part.
+- A step's writes are checked as it ends. Its last question waits: first two others go down in one call 10, for the rows it changed as they were and with its writes on them. A row that comes back the same is not checked. Then its end goes down, or the refusal's code and reason.
+- A check that throws, or gives what is neither `true`, `false` nor a text, is one line of the fault printer beside the writer's `rule-threw`.
 
 #### The world's `methods`
 
@@ -539,9 +551,9 @@ An open passes these in order:
 4. The role (`open.1`): `server: true`, or any key only a server has (`SERVER_KEYS`), makes it a server's open, and `server: false` a client's.
 5. A process key unlike what this process runs with is `config` (`config-cascade.3`).
 6. An empty name, or one that starts with `#`, is `bad-name`.
-7. The options must be ones this build takes: `server`, `listen`, `copies`, `standbys`, `methods`, `rows`, and the process's keys ([CONFIG.md](../spec/CONFIG.md)). `copies` must equal the founding's count of voters, `standbys` must be 0, and `listen: false` needs a founding of one voter. `rows` is `false`, a stream (SURFACE 5.18), or `true`, as if left out, and `rows: false` takes no `methods`. Anything else is `config`.
+7. The options must be ones this build takes: `server`, `listen`, `copies`, `standbys`, `methods`, `check`, `rows`, and the process's keys ([CONFIG.md](../spec/CONFIG.md)). `copies` must equal the founding's count of voters, `standbys` must be 0, and `listen: false` needs a founding of one voter. `rows` is `false`, a stream (SURFACE 5.18), or `true`, as if left out, and `rows: false` takes no `methods`. Anything else is `config`.
 8. With no server in this process yet, one starts, with the founding the checks above took from its settings.
-9. Call 8, once a name, its options `{ rows: false }` for a stream, `{ methods }` for a resource with methods, each name with its place's number, else `{}`: at most 64 KiB, or `config`. A second open of the name joins the first; one in the same life with another `rows`, after a close too, is `config`, naming both, and so is one that would change its methods. A stream's handle throws `no-rows` on `data` (`stream-rows.2`).
+9. Call 8, once a name, its options `{ rows: false }` for a stream, `{ methods }` for a resource with methods, each name with its place's number, `{ check: true }` for one with a check, else `{}`: at most 64 KiB, or `config`. A second open of the name joins the first; one in the same life with another `rows`, after a close too, is `config`, naming both, and so is one that would change its methods, or give or drop its check. A stream's handle throws `no-rows` on `data` (`stream-rows.2`).
 
 It resolves at kind 10, when this copy holds the resource and can read it (`open.2`).
 
@@ -800,6 +812,7 @@ A configuration is a row of `CONFIG` (`world/wasm.ts`) over a `FullConfig` (`cra
 | `cut` | `behind`, with the log cut too, and server 1's deriver |
 | `cut-one` | `behind`, with the log cut too and `crash`'s crashes |
 | `methods` | `base` with no scripted frames; clients call `totals`' methods; the longer heal (2.1) |
+| `checked` | `methods` with both resources opened with a check that turns down one change in five; clients also remove rows of `orders` |
 | `churn` | `base` with tiny `flow` dials, rows removed and links made again ([the client's page](../client/DESIGN.md) 2.18, 2.21) |
 | `disk` | `base` with drawn flush times and `crash`'s crashes (SHELL 5.1) |
 | `lapse` | `base`; client 0 stops once, with a write open, until its lease has lapsed |
@@ -825,6 +838,7 @@ Every seed runs all that apply, and a red line names its monitor. The client's, 
 | `fresh` | at a reached point each group has applied, and the main thread can read, at least the highest commit any copy held at the call; every point ends |
 | `outputs` | a server's kept views equal fresh ones, any server's on the same rows, and the log's fold |
 | `run-writes`, `run-reads`, `step-writes`, `call-ends` | each write of a root run is followed to its end; a run's read is not behind its own write; each call ends once, a path method on its own path |
+| `check-holds`, `check-saw` | on `checked`: each change in the committed log passes the app's check again, on the row right before it; a refusal an app reads is the check's own word, on a row the log held since the version the app last knew ([RULES.md](../spec/RULES.md) 6) |
 | `after-lapse` | in the committed logs, a group holds nothing of a session after its end there, each end comes after the lease's remove, and no write told `lapsed` is in the log. At Node (SHELL 5.1): once a life has applied a lapse, it judges nothing of that session but its end |
 | `lapse-writer` | each lease is removed at most once and never written after; client 0's stopped lease is removed |
 | `finish` | the heal settled (2.1), every copy holds the same rows, and each acked write reads at its version or later |
@@ -882,7 +896,6 @@ What this page designs is built, but for:
 - **An item larger than the take's room.** A take cuts only kinds 7 and 8 into parts. Any other item that does not fit `TAKE_ROOM` (1 MiB) stops the server: a batch near its own 1 MiB cap makes such a kind 1 item, and one listened row past it such an entry. Closed when a take can say that its room is too small, or can cut the item (SHAPES question 27).
 - **Streams with no lease.** A run's stream and a slot leader's own stream 0 belong to no session, so no lapse ends them (2.12). Which lease binds them, if any? The draft is the lease of the server life that runs them.
 - **A run stream's id is never let go.** The life's client keeps each run's stream id (`#ids`), so a server that runs many calls grows. Closed by [METHODS](../spec/METHODS.md) pick 13.
-- **A resend that comes late.** `Client.due()` does not count the resend span. So a server's own ask that Node never answers (`LEFT_OUT`, 2.5) may go again only at the main thread's next step, which on a quiet server can be long after. Closed when `due()` names the next resend.
 - **A run's end held by an own ask its step's tick ended.** A run's end waits for its own asks (`writer-judging.10`), and `finish()` reads the runs before it ticks the life's client. So an own ask that the tick ends, at its deadline, lets the end go only at the next step, which on a quiet server can be long after. Closed when that end asks for a step too.
 - **A closed resource's groups stay in `flow`.** `flow` has no input that drops a group, so its ring stays until the life ends, and its subscribers are told nothing until their links end. Closed by such an input, or by `fero.drop` (SURFACE 2.13).
 - **A partition's read walks its whole group.** Call 6's form 3 over one partition, and a partition's picture, both pass every row of the group. Closed by an index by partition (SURFACE 7.2 item 18).
@@ -904,6 +917,5 @@ What this page designs is built, but for:
 
 None has a number, and each is due by slice 4.
 
-- **A callee's reason under a code that has no field for it.** A handler may refuse with a code and a reason, but an `ANSWER` carries a reason only with `rule`, `invalid`, `schema` and `threw` (SHAPES 7.5). With any other code the reason is lost on the way to the caller. Does the reason get a field on more codes, or does the answer say that it was dropped? Either is a byte change.
 - **`dispose` on a server handle's `data`.** `data`'s type offers it. Today the next read of the handle makes a fresh source. Should a server handle offer it at all, and what should it mean?
 - **A sum after a NaN row has left.** `data`'s `sum()` stays NaN by `data`'s own stated rule, while the same view made fresh does not. Should it heal?

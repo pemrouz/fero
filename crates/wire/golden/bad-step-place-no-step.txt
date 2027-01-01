@@ -4,5 +4,6 @@
 03              # SHAPES 10.2 field 2 ask number: 3
 00              # SHAPES 10.2 field 4 count: 0 writes
 01              # SHAPES 10.2 field 5 count: 1 read
-02              # SHAPES 10.2 field 5 a read of form 2, which names nothing; refused
+02              # SHAPES 10.2 field 5 a read of a place in a row
 01 01 02 75 31  # SHAPES 10.2 field 5 its row key, 1 step, "u1"
+00              # SHAPES 10.2 field 5 its path, 0 steps; refused

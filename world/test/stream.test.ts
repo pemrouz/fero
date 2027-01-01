@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { port } from '../../server/test/real.ts'
-import { fero, type Opened, type ServerOpened } from '../../server/index.ts'
+import { fero, type Opened, type Served } from '../../server/index.ts'
 import { readReal } from '../trace.ts'
 import { checkTrace } from '../view.ts'
 import { ROOT } from '../wasm.ts'
@@ -19,7 +19,7 @@ test('TEST-08 on a real run: a picture of a resource with rows: false holds no r
   const dir = path.join(at, 's0'), views = path.join(at, 'views')
   mkdirSync(dir)
   const hosts = [`127.0.0.1:${await port()}`]
-  const served = await fero('visits', { server: true, rows: false, project: 'view', hosts, me: 0, dir }) as ServerOpened
+  const served = await fero('visits', { server: true, rows: false, project: 'view', hosts, me: 0, dir }) as unknown as Served
   const writer = await fero('visits', { hosts, server: false }) as Opened
   await writer.set(['v0'], { page: 'home' })
   await writer.close()

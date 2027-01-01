@@ -239,8 +239,8 @@ fn t2_each_form_out_of_its_one_form_is_refused_by_name() {
     b.push(0);
     put_op(&mut b, Op::Touch);
     assert_eq!(refused(&b), Refused::BadOp, "an insert");
-    // Op kind 7 and up.
-    for kind in [7u8, 8, 255] {
+    // Op kind 9 and up.
+    for kind in [9u8, 10, 255] {
         let mut b = write(&[], &one, Guard::None, 0, Some(Op::Add));
         *b.last_mut().unwrap() = kind;
         assert_eq!(refused(&b), Refused::BadOp, "op kind {kind}");

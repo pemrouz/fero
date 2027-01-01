@@ -9,7 +9,7 @@ use wire::change::Step;
 use wire::cursor::Place;
 use wire::flow::{
     self, begin_delta, begin_snap, end_snap, put_credit, put_cut_row, put_end, put_log_read, put_piece, put_row,
-    put_run, put_sub, put_whole, At, Until,
+    put_run, put_sub, put_whole, At, Until, SUB_WORD,
 };
 use wire::frame::{
     end_message, ANSWER, APPEND, APPENDED, ASK, CREDIT, DELTA, END, HELLO, PING, SNAP, SUB, TIMEOUT_NOW, VOTE, VOTED,
@@ -93,7 +93,7 @@ pub fn again(bytes: &[u8]) -> Result<Vec<u8>, Refused> {
                 None => put_sub(&mut out, s.sub, &s.resource, s.selector, s.mode, s.group, &cursor, key.as_deref())?,
             }
             // Its writers put none: the client's codec is the one that asks.
-            out[1] |= u8::from(s.fresh);
+            out[1] |= u8::from(s.fresh) | if s.word { SUB_WORD } else { 0 };
         }
         SNAP => {
             let s = flow::snap(msg.flags, msg.body, &mut keys)?;

@@ -6,8 +6,8 @@ import { after, test } from 'node:test'
 import fs from 'node:fs'
 import os from 'node:os'
 import { join } from 'node:path'
-import { fero, type ServerOpened } from '../index.ts'
-import { type Entry } from '../derive/derive.ts'
+import { fero, type Served } from '../index.ts'
+import type { Derived } from '../types.ts'
 import { SLOTS, slotOfText } from '../../client/src/codec/slot.ts'
 import { health } from '../shell.ts'
 import { endAll, ownDir, port, until } from './real.ts'
@@ -19,13 +19,13 @@ after(() => {
 })
 
 test('the second of two derivers in a chain goes on after a stop that missed nothing, once its source has outgrown the ring (subscribe.5)', { timeout: 60_000 }, async () => {
-  const at = { server: true, project: 'chain', hosts: [`127.0.0.1:${await port()}`], me: 0, dir: ownDir(scratch) }
-  const [first, second, third] = await Promise.all(['first', 'second', 'third'].map((n) => fero(n, at) as Promise<ServerOpened>)) as [ServerOpened, ServerOpened, ServerOpened]
+  const at = { server: true as const, project: 'chain', hosts: [`127.0.0.1:${await port()}`], me: 0, dir: ownDir(scratch) }
+  const [first, second, third] = await Promise.all(['first', 'second', 'third'].map((n) => fero(n, at) as Promise<Served>)) as [Served, Served, Served]
   await until('each group led', () => health().groups.filter((g) => /^(first|second|third)$/.test(g.name ?? '') && g.role === 'leads').length === 6)
   let ran = 0
   const small = new Set<string>()
-  const one = fero.derive(first, second, (e: Entry) => { void second.set([e.partition], e.value, { from: e }) }, { name: 'one' })
-  const start = (): ReturnType<typeof fero.derive> => fero.derive(second, third, (e: Entry) => { ran++; if (e.value === 1) small.add(e.partition) }, { name: 'two' })
+  const one = fero.derive(first, second, (e: Derived) => { void second.set([e.partition], e.value, { from: e }) }, { name: 'one' })
+  const start = (): ReturnType<typeof fero.derive> => fero.derive(second, third, (e: Derived) => { ran++; if (e.value === 1) small.add(e.partition) }, { name: 'two' })
   let two = start()
   // 16 MiB over both groups, so each group's ring has dropped its first batches.
   const value = 'v'.repeat(2 ** 16)

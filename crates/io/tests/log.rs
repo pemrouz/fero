@@ -33,6 +33,9 @@
 //! - `a_grown_groups_reader_from_each_start` and `..._below_the_ring`: the
 //!   same on three servers that start together, whose log begins with the
 //!   member changes that grew it.
+//! - `a_write_sent_again_is_told_its_first_answer_from_the_journal`: the
+//!   feed of one entry that a repeat's answer takes (SURFACE.md 5.8 pick
+//!   16), on a server and on its next life.
 //! - `a_reader_behind_a_log_that_is_written_comes_forward`: a server whose
 //!   ring holds the last batch alone, so each write moves the end of what
 //!   the reader is owed from the disk while it is read. Plants: what was
@@ -55,7 +58,7 @@ use ::io::reader::{JournalReader, LogAsk};
 use ::io::room::Room;
 use ::io::server::Server;
 use ::io::tables::Tables;
-use common::client::{head, hello, part, sealed, Client, Frames};
+use common::client::{head, hello, part, sealed, write_under, Client, Frames};
 use common::fault::FaultDisk;
 use common::jr::{mark, send, Machine, Opened, Rows, GA, GB, TABLES};
 use common::replay::{replay_dir, Replayed};
@@ -64,11 +67,12 @@ use common::Scratch;
 use kernel::flow::Ask;
 use kernel::{Back, Feed, Row, RowBody};
 use rule::plants::red;
-use wire::ask::{begin_ask, put_ask_write, AskKind, Guard, NO_PATH};
+use wire::ask::{begin_ask, put_ask_op_write, put_ask_write, AskHead, AskKind, Guard, NO_PATH};
 use wire::change::{Step, Type};
 use wire::flow::{delta, end, put_log_read, snap, At, Start, Until};
 use wire::frame::{self, end_message, CAP, DELTA, END, SNAP};
 use wire::line::health;
+use wire::op::Op;
 use wire::start::Table;
 use wire::value::{equals, put_value, Value};
 use wire::{Keys, Reader, Version};
@@ -634,6 +638,96 @@ fn a_reader_behind_a_log_that_is_written_comes_forward() {
     let seqs = had.get(&1).map(|h| h.seqs.clone()).unwrap_or_default();
     assert!(seqs.len() >= 40, "{} entries after {n} writes", seqs.len());
     assert!(seqs.iter().zip(1..).all(|(s, at)| *s == at), "each entry once, in order: {seqs:?}");
+}
+
+/// What ask `n`, the bytes `m`, is told by `server` on a link of its own:
+/// its code, its version and its result.
+fn told(server: &Server, room: &mut Room, host: &str, n: u64, m: &[u8]) -> (u8, Option<u64>, Option<Vec<u8>>) {
+    let mut sock = TcpStream::connect(host).unwrap();
+    sock.write_all(&[hello(), sealed(m)].concat()).unwrap();
+    let reader = thread::spawn(move || {
+        let mut inb = Frames::default();
+        loop {
+            while let Some(f) = inb.whole() {
+                for m in frame::read(&f, CAP).unwrap().messages().filter(|m| m.verb == frame::ANSWER) {
+                    let a = wire::answer::answer(m.flags, m.body, &mut Keys::new()).unwrap();
+                    if a.ask == n {
+                        return (a.code, a.version.map(|v| v.seq()), a.result.map(<[u8]>::to_vec));
+                    }
+                }
+            }
+            assert!(inb.more(&mut sock).unwrap(), "the link ended before ask {n}'s answer");
+        }
+    });
+    assert!(turn_all(&[server], room, 10_000, || reader.is_finished()), "ask {n} answered");
+    reader.join().unwrap()
+}
+
+/// A batch and an op, each sent again once the ring has let go of its
+/// entry, and again to a new life of the server: each copy is told what the
+/// first was, read back from the journal (spec/SURFACE.md 5.8 pick 16).
+/// Plant: the kept answer alone.
+#[test]
+fn a_write_sent_again_is_told_its_first_answer_from_the_journal() {
+    let dirs = Scratch::cluster(1);
+    let halts: Halts = Arc::default();
+    let hosts = ports(1);
+    let start = || {
+        let mut o = opts(&dirs[0], &hosts, 0, &halts);
+        o.flow.ring_cap = 1;
+        let s = Server::start(o).unwrap();
+        open(&s, "orders");
+        assert!(turn_all(&[&s], &mut Room::new(1 << 20), 30_000, || leads(&s)), "it leads its groups");
+        s
+    };
+    let p = part(0);
+    let rows = [Step::Text(&p), Step::Text("r")];
+    let bytes = |v: &Value| {
+        let mut b = Vec::new();
+        put_value(&mut b, v);
+        b
+    };
+    let (one, two) = (bytes(&Value::Int(1)), bytes(&Value::Array(vec![Value::Int(1), Value::Int(2)])));
+    // Number 1 a batch of two, a push and an add; number 2 an add alone.
+    let ask = |n: u64, number: u64, copy: u64| {
+        let mut m = Vec::new();
+        let count = if number == 1 { 2 } else { 1 };
+        let h = head(n, AskKind::Write, 100, number, NO_PATH, count);
+        let at = begin_ask(&mut m, &AskHead { copy, floor: 1, ..h });
+        if number == 1 {
+            put_ask_op_write(&mut m, false, &rows, &[Step::Text("list")], &two, Guard::None, Op::Push);
+        }
+        put_ask_op_write(&mut m, false, &rows, &[Step::Text("n")], &one, Guard::None, Op::Add);
+        end_message(&mut m, at, 0).unwrap();
+        m
+    };
+    let (mut room, mut s) = (Room::new(1 << 20), start());
+    let mut m = Vec::new();
+    write_under(&mut m, &head(1, AskKind::Write, 200, 1, NO_PATH, 1), &[&p, "r"], Some(&obj(&[])), Guard::None);
+    told(&s, &mut room, &hosts[0], 1, &m);
+    let first = [1, 2].map(|k| told(&s, &mut room, &hosts[0], 1 + k, &ask(1 + k, k, 0)));
+    assert!(first.iter().all(|f| f.0 == 0 && f.2.is_some()), "each done, with a result: {first:?}");
+    for (life, n) in [(1, 10), (2, 20)] {
+        // Past the ring, which holds the last entry alone.
+        let mut m = Vec::new();
+        write_under(
+            &mut m,
+            &head(n, AskKind::Write, 200, life + 1, NO_PATH, 1),
+            &[&p, "s"],
+            Some(&Value::Int(1)),
+            Guard::None,
+        );
+        told(&s, &mut room, &hosts[0], n, &m);
+        let again = [1, 2].map(|k| told(&s, &mut room, &hosts[0], n + k, &ask(n + k, k, life)));
+        assert_eq!(again, first, "life {life}");
+        assert!(s.stop(), "a clean stop");
+        if life == 1 {
+            s = start();
+        } else {
+            break;
+        }
+    }
+    assert!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
 }
 
 #[test]

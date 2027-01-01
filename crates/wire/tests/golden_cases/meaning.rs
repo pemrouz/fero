@@ -18,7 +18,7 @@ use wire::record::{
     Outcome, Reason, Record, HAS_AT, HAS_MARK, HAS_MORE, KIND_CHANGE,
 };
 use wire::slot::{slot_of, SLOT_MASK};
-use wire::step::{flag, put_look, put_question, put_root_end, End, Question};
+use wire::step::{flag, put_look, put_look_at, put_question, put_root_end, put_word, End, Question, Word};
 use wire::text::{put_bytes, put_text};
 use wire::value::{put_value, Value};
 use wire::version::put_position;
@@ -340,9 +340,56 @@ pub struct RootBack {
     pub places: Option<Vec<(u16, Version)>>,
 }
 
+/// A check's word as a golden case says it (SHAPES 10.2): the look, how many
+/// writes it takes, and the refusal of the one behind them: its code, the
+/// key of the row refused, and the reason.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct W<'a> {
+    pub look: (u64, u16, u64),
+    pub taken: u64,
+    pub refused: Option<(u8, &'a [Step<'a>], &'a str)>,
+}
+
+impl<'a> W<'a> {
+    fn write(&self, out: &mut Vec<u8>) {
+        let mut row = Vec::new();
+        put_steps(&mut row, self.refused.map_or(&[], |r| r.1));
+        let refused = self.refused.map(|(code, _, why)| (code, Reader::new(&row).steps().unwrap(), why));
+        let (resource, slot, look) = self.look;
+        put_word(out, &Word { resource, slot, look, taken: self.taken, refused });
+    }
+
+    fn back(&self) -> WBack<'a> {
+        WBack {
+            look: self.look,
+            taken: self.taken,
+            refused: self.refused.map(|(code, row, why)| (code, row.to_vec(), why)),
+        }
+    }
+}
+
+/// A check's word as the reader gives it back.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WBack<'a> {
+    pub look: (u64, u16, u64),
+    pub taken: u64,
+    pub refused: Option<(u8, Vec<Step<'a>>, &'a str)>,
+}
+
+impl<'a> WBack<'a> {
+    fn of(w: &Word<'a>) -> Self {
+        WBack {
+            look: (w.resource, w.slot, w.look),
+            taken: w.taken,
+            refused: w.refused.map(|(code, row, why)| (code, row.collect(), why)),
+        }
+    }
+}
+
 /// A step's question as a golden case says it (SHAPES 10.2): its call, its
 /// flags, how the handler ended with the code and the value, its writes, and
-/// its reads, each of a partition or a row.
+/// its reads, each of a partition or a row, by its key, or of a place in a
+/// row, by its path too.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Q<'a> {
     pub call: (u32, u64),
@@ -350,7 +397,7 @@ pub struct Q<'a> {
     pub behind: bool,
     pub end: Option<(u8, V<'a>)>,
     pub writes: &'a [(C<'a>, Guard<'a>, X<'a>)],
-    pub reads: &'a [(bool, &'a [Step<'a>])],
+    pub reads: &'a [(bool, &'a [Step<'a>], &'a [Step<'a>])],
 }
 
 /// A step's question as the reader gives it back.
@@ -361,7 +408,7 @@ pub struct QBack<'a> {
     pub behind: bool,
     pub end: Option<(u8, Value)>,
     pub writes: Vec<(CBack<'a>, Guard<'a>, X<'a>)>,
-    pub reads: Vec<(bool, Vec<Step<'a>>)>,
+    pub reads: Vec<(bool, Vec<Step<'a>>, Vec<Step<'a>>)>,
 }
 
 impl<'a> Q<'a> {
@@ -379,10 +426,14 @@ impl<'a> Q<'a> {
         if self.end.is_none() {
             put_varint(out, len64(self.reads));
         }
-        for (partition, key) in self.reads {
-            let mut steps = Vec::new();
+        for (partition, key, path) in self.reads {
+            let (mut steps, mut below) = (Vec::new(), Vec::new());
             put_steps(&mut steps, key);
-            put_look(out, *partition, &steps);
+            put_steps(&mut below, path);
+            match path.is_empty() {
+                true => put_look(out, *partition, &steps),
+                false => put_look_at(out, &steps, &below),
+            }
         }
     }
 
@@ -393,7 +444,7 @@ impl<'a> Q<'a> {
             behind: self.behind,
             end: self.end.as_ref().map(|(code, v)| (*code, v.value())),
             writes: self.writes.iter().map(|(c, g, x)| (c.back(), *g, *x)).collect(),
-            reads: self.reads.iter().map(|(p, key)| (*p, key.to_vec())).collect(),
+            reads: self.reads.iter().map(|(p, key, path)| (*p, key.to_vec(), path.to_vec())).collect(),
         }
     }
 }
@@ -409,7 +460,9 @@ impl<'a> QBack<'a> {
             writes: core::iter::from_fn(|| writes.write())
                 .map(|w| (CBack::of(&w.change), w.guard, X { ttl: w.ttl, tie: w.tie, op: w.op, room: w.room }))
                 .collect(),
-            reads: core::iter::from_fn(|| reads.look()).map(|l| (l.partition, l.key.collect())).collect(),
+            reads: core::iter::from_fn(|| reads.look())
+                .map(|l| (l.partition, l.key.collect(), l.path.collect()))
+                .collect(),
         }
     }
 }
@@ -470,6 +523,9 @@ pub enum Meaning<'a> {
     Question(Q<'a>),
     /// A question as the reader gives it back.
     QuestionBack(QBack<'a>),
+    /// A check's word (SHAPES 10.2).
+    Word(W<'a>),
+    WordBack(WBack<'a>),
 }
 
 /// Which form a file's bytes are read as.
@@ -503,6 +559,7 @@ pub enum Form {
     /// A root call's end.
     Root,
     Question,
+    Word,
 }
 
 /// A golden file's case: bytes that say a meaning, or bytes the page makes
@@ -537,6 +594,7 @@ impl Meaning<'_> {
             Meaning::AskMark(_) => Form::AskMark,
             Meaning::Root(_) | Meaning::RootBack(_) => Form::Root,
             Meaning::Question(_) | Meaning::QuestionBack(_) => Form::Question,
+            Meaning::Word(_) | Meaning::WordBack(_) => Form::Word,
         }
     }
 
@@ -554,6 +612,7 @@ impl Meaning<'_> {
                 Meaning::RootBack(RootBack { call: *call, end: (*code, v.value()), places: places.map(<[_]>::to_vec) })
             }
             Meaning::Question(q) => Meaning::QuestionBack(q.back()),
+            Meaning::Word(w) => Meaning::WordBack(w.back()),
             other => other.clone(),
         }
     }
@@ -605,6 +664,7 @@ impl Meaning<'_> {
             Meaning::AskWrite(ref c, guard, mark, x) => put_one(out, c, guard, mark, x),
             Meaning::AskMark(slot) => put_ask_mark(out, slot),
             Meaning::Question(ref q) => q.write(out),
+            Meaning::Word(ref w) => w.write(out),
             Meaning::Root(Root { call, end: (code, ref v), places }) => {
                 let (mut value, mut at) = (Vec::new(), Vec::new());
                 put_value(&mut value, &v.value());
@@ -617,6 +677,7 @@ impl Meaning<'_> {
             | Meaning::BatchBack(..)
             | Meaning::AskWriteBack(..)
             | Meaning::RootBack(_)
+            | Meaning::WordBack(_)
             | Meaning::QuestionBack(_) => {
                 unreachable!("a meaning read back is never written")
             }
@@ -693,6 +754,7 @@ pub fn read<'a>(form: Form, r: &mut Reader<'a>) -> Result<Meaning<'a>, Refused> 
             Item::Write(_) => panic!("an ask-mark file holds a write"),
         },
         Form::Question => Meaning::QuestionBack(QBack::of(&r.question(&mut Keys::new())?)),
+        Form::Word => Meaning::WordBack(WBack::of(&r.word()?)),
         Form::Root => {
             let e = r.root_end(&mut Keys::new())?;
             Meaning::RootBack(RootBack {

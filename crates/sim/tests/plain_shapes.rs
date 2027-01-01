@@ -25,7 +25,7 @@ use sim::beside::shapes::{
     ask_write_fault, crc32, put_ask_mark, put_ask_write, put_batch, put_bytes, put_change, put_int, put_outcome,
     put_position, put_question, put_record, put_u16, put_u32, put_u64, put_value, put_varint, question_fault,
     read_batch, read_question, slot, AskWrite, Body, Change, Guard, Head, Numbers, Op, Outcome, Position, Question,
-    Reader, Reason, Record, Refused, Step, Type, Value,
+    Read, Reader, Reason, Record, Refused, Step, Type, Value,
 };
 
 /// JSON, as the golden files use it: strings, arrays, objects (their keys
@@ -358,6 +358,8 @@ fn op(j: &J) -> Op {
         }
         ("merge", []) => Op::Merge,
         ("touch", []) => Op::Touch,
+        ("now", []) => Op::Now,
+        ("push", []) => Op::Push,
         other => panic!("an op: {other:?}"),
     }
 }
@@ -425,7 +427,9 @@ fn question(j: &J) -> Question {
         other => panic!("a question's end: {other:?}"),
     });
     let read = |j: &J| match tagged(j) {
-        (of @ ("row" | "partition"), [key]) => (of == "partition", steps(key)),
+        ("row", [key]) => Read { form: 0, key: steps(key), path: vec![] },
+        ("partition", [key]) => Read { form: 1, key: steps(key), path: vec![] },
+        ("place", [key, path]) => Read { form: 2, key: steps(key), path: steps(path) },
         other => panic!("a question's read: {other:?}"),
     };
     Question {
@@ -628,7 +632,7 @@ const FORMS: [&str; 19] = [
 /// Forms of golden files the plain codec leaves to other readers, each
 /// with its reader. The plain model has no codec for them: the simulator
 /// writes no tape, its links carry no frame, and its journal is no file.
-const ELSEWHERE: [&str; 22] = [
+const ELSEWHERE: [&str; 23] = [
     "tape-header",     // the recorder's tape: crates/wire/tests/tape.rs
     "tape-event",      // crates/wire/tests/tape.rs
     "tape",            // crates/wire/tests/tape.rs
@@ -650,6 +654,7 @@ const ELSEWHERE: [&str; 22] = [
     "raft-frame",  // a frame of them, its checksum leaving out the batches
     "again",       // the read that encodes again: crates/wire/tests/again.rs
     "root-end",    // a root call's end (SHAPES 10.2): crates/wire/tests/step.rs
+    "word",        // a check's word (SHAPES 10.2): crates/wire/tests/step.rs
     "boot-record", // the dir's boot record (SHAPES 6.2): crates/wire/tests/boot.rs
 ];
 
@@ -860,7 +865,17 @@ fn a_ttl_and_an_op_are_on_an_update_with_no_at() {
     let bounds = |lowest: bool, highest: bool| {
         Op::Bounded(lowest.then_some(Value::Int(0)), highest.then_some(Value::Bool(true)))
     };
-    let ops = [Op::Add, Op::Max, Op::Min, Op::Merge, bounds(true, false), bounds(false, true), bounds(true, true)];
+    let ops = [
+        Op::Add,
+        Op::Max,
+        Op::Min,
+        Op::Merge,
+        Op::Now,
+        Op::Push,
+        bounds(true, false),
+        bounds(false, true),
+        bounds(true, true),
+    ];
     let most = (1 << 53) - 1;
     for (value, guard) in
         a_value_of_each_kind().iter().flat_map(|v| a_guard_of_each_kind().into_iter().map(move |g| (v, g)))
@@ -955,7 +970,7 @@ fn a_write_s_bytes_have_no_other_values() {
         );
         // The op, over a change every op takes, a bound after it.
         let got = read(&[0x80, 0x20, 1, 2, 7, 0, 2, 0, b, 1, 1]);
-        assert_eq!(got == Err(Refused::BadOp), !(1..=6).contains(&b), "op kind {b}: {got:?}");
+        assert_eq!(got == Err(Refused::BadOp), !(1..=8).contains(&b), "op kind {b}: {got:?}");
         // The bounds of an add with bounds, two values after them.
         let got = read(&[0x80, 0x20, 1, 2, 7, 0, 2, 0, 4, b, 1, 1]);
         assert_eq!(got == Err(Refused::BadOp), !(1..=3).contains(&b), "bounds {b:#04x}: {got:?}");
@@ -996,8 +1011,11 @@ fn a_question_bent_past_one_law_is_refused_by_name() {
         let write = AskWrite::plain(c, Guard::None);
         refused(Question { writes: vec![write.clone()], ..end(56) }, Refused::BadHand, &name);
         refused(Question { writes: vec![AskWrite { mark: true, ..write }], ..end(0) }, Refused::BadMark, &name);
-        // A read of no step.
-        refused(Question { end: None, reads: vec![(true, vec![])], ..q.clone() }, Refused::BadHand, &name);
+        // A read of no step, and a place of none.
+        for (form, key) in [(1, vec![]), (2, vec![Step::Number(7)])] {
+            let reads = vec![Read { form, key, path: vec![] }];
+            refused(Question { end: None, reads, ..q.clone() }, Refused::BadHand, &name);
+        }
     }
     assert!(files >= 6, "{files} good question files");
 }

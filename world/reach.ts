@@ -4,12 +4,12 @@
 import { codeName } from '../client/src/codec/code.ts'
 import { type CallCounts, callsLine } from './calls.ts'
 import type { Reach } from './derive.ts'
-import { AGAIN, ANSWERS, CALL } from './items.ts'
+import { AGAIN, ANSWERS, CALL, CHECK } from './items.ts'
 import type { Options } from './options.ts'
 import type { Counts, Runner } from './runner.ts'
 import { type TapeCounts, tapeLine } from './tape.ts'
 import type { ClientReach } from './watch.ts'
-import { type ConfigName, CONFIG, callsMethods, readsFresh, shares } from './wasm.ts'
+import { type ConfigName, CONFIG, callsMethods, readsFresh, runsMethods, shares } from './wasm.ts'
 
 /** The runner's counts, which go on from one configuration to the next. */
 interface Counted { readonly counts: Counts, readonly tapes: TapeCounts, readonly calls: CallCounts }
@@ -153,7 +153,7 @@ const ROWS: readonly Row[] = [
   // so its run counts one that waited.
   { when: (x) => x.config === 'churn' && x.green >= 200, miss: (x) => never(x, 'world', x.waited, 'no picture waited for its link\'s room') },
   // CL7 cannot pass by reading nothing: a `methods` run counts a still call.
-  { when: (x) => x.config === 'methods' && x.client !== null, miss: (x, { counts }) => never(x, 'world', counts.still, 'CL7 counts no still call') },
+  { when: (x) => runsMethods(x.config) && x.client !== null, miss: (x, { counts }) => never(x, 'world', counts.still, 'CL7 counts no still call') },
   { when: (x) => x.derive !== null && !x.red, line: (x) => letters('reach', x, x.derive as Reach),
     reach: (x) => (x.config in DERIVE_MUST ? zero('reach', x, x.derive as Reach, ['a', 'b', 'c', 'd', 'e', ...(DERIVE_MUST[x.config] ?? [])]) : null) },
   // Not (e), which waits on a link that holds back.
@@ -161,7 +161,7 @@ const ROWS: readonly Row[] = [
     reach: (x) => (x.config === 'churn' ? zero('client reach', x, x.client as ClientReach, ['a', 'b', 'c', 'd']) : null) },
   { line: threads },
   { line: (x, { tapes }) => (x.o.every === null ? `tape ${x.config}: off, tape-read and tape-calls do not run\n` : tapeLine(x.config, tapes)) },
-  { when: (x) => x.config === 'methods' && x.client !== null && x.o.every !== null, line: (x, { calls }) => callsLine(x.config, calls) },
+  { when: (x) => runsMethods(x.config) && x.client !== null && x.o.every !== null, line: (x, { calls }) => callsLine(x.config, calls) },
   { when: (x) => x.client !== null, line: (x, { counts: { lapse, lease } }) =>
       `lapse ${x.config}: removed ${lapse.removed}, ended ${lapse.ended}, told lapsed ${lapse.told}\n` +
       `lease ${x.config}: lapsed ${lease.lapsed}, stopped ${lease.stopped}, renewed late ${lease.renewed}, answered late ${lease.answered}, renews told conflict ${lease.conflicts}\n` },
@@ -173,6 +173,9 @@ const ROWS: readonly Row[] = [
   { when: (x) => CONFIG[x.config].points === true && x.client !== null,
     line: (x, { counts: { fresh } }) => `fresh ${x.config}: asked ${fresh[0] ?? 0}, reached ${fresh[1] ?? 0}, not ${fresh[2] ?? 0}, another life's ${fresh[3] ?? 0}\n`,
     reach: (x, { counts: { fresh } }) => never(x, 'fresh', fresh[1] ?? 0, 'no point reached') },
+  { when: (x) => x.config === 'checked' && x.client !== null,
+    line: (x, { counts: { checked: c, kinds } }) => `checked ${x.config}: ${kinds[CHECK] ?? 0} looks, ${c.changes} changes in the log held to the check, ${c.writes} writes and ${c.calls} calls turned down\n`,
+    reach: (x, { counts: { checked: c } }) => never(x, 'checked', c.changes, 'no change held') ?? never(x, 'checked', c.writes, 'no write turned down') ?? never(x, 'checked', c.calls, 'no call turned down') },
   { when: (x) => shares(x.config) && x.client !== null, line: (x, { counts: { peeked } }) => `peek ${x.config}: ${peeked} fresh reads answered inside a handler\n`,
     reach: (x, { counts: { peeked } }) => never(x, 'peek', peeked, 'no fresh read answered inside a handler') },
   { when: (x) => readsFresh(x.config) && x.client !== null, line: (x, { counts: { reads } }) => letters('got', x, reads),

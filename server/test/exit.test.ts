@@ -12,7 +12,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { fero, type ServerOpened } from '../index.ts'
+import { fero, type Served } from '../index.ts'
 import { endAll, ownDir, port, release, repo, until } from './real.ts'
 
 const built = spawnSync('cargo', ['build', '-q', '--release', '-p', 'io', '--example', 'trace'], { cwd: repo, stdio: 'inherit' })
@@ -96,7 +96,7 @@ const run = async (file: string, signal: NodeJS.Signals | null): Promise<{ code:
 /** Whether the server's stop was clean: its dir's journal says so, and so the next start, at its address (HEAL 2.4), waits for no lease. */
 const clean = async ({ dir, host }: { dir: string, host: string }): Promise<boolean> => {
   const t0 = performance.now()
-  const orders = await fero('orders', { server: true, project: 'exit-test', hosts: [host], me: 0, dir }) as ServerOpened
+  const orders = await fero('orders', { server: true, project: 'exit-test', hosts: [host], me: 0, dir }) as Served
   await orders.set(['k'], 2)
   await orders.close()
   return performance.now() - t0 < 5_000

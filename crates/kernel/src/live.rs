@@ -35,6 +35,7 @@ use crate::line::{item, put_group};
 use crate::link;
 use crate::lost::Lost;
 use crate::node::{LogRead, Node, NodeOut};
+use crate::retell::RETELL_LINK;
 use crate::view::TableItem;
 
 /// The most places a step's walks of pictures visit, and the most bytes of
@@ -185,6 +186,7 @@ impl Node {
     /// (server/DESIGN.md 7.2).
     pub(crate) fn flow_close(&mut self, number: u64) {
         self.feeds.retain(|_, f| f.resource != number);
+        self.retells.closed(number);
         let flow = &mut self.flow;
         self.holds.retain(|&(link, sub), h| {
             let keep = u64::from(h.group.res) != number;
@@ -229,10 +231,12 @@ impl Node {
     /// After a group applied the entry at `index`: `Applied`, Raft's own
     /// entries too, as empty bytes, with the mark of the apply's strict
     /// read or open, so `flow` opens the batch and does not read it again
-    /// (`batch-checksum.1`); then `Loaded`, if it is due.
+    /// (`batch-checksum.1`); then `Loaded`, if it is due; then the repeats'
+    /// answers that waited for it.
     pub(crate) fn applied(&mut self, number: u64, group: u16, batch: &[u8], index: u64, checked: Option<Checked>) {
         self.flows(FlowIn::Applied { group: group_no(number, group), batch, applied: index, checked });
         self.load(number, group);
+        self.retell_near(number, group);
     }
 
     /// One input to `flow`, no read of the log, and what it asks.
@@ -337,7 +341,10 @@ impl Node {
     /// `flow`'s by its number: 0 the local link, any other remote
     /// (spec/LOG.md pick 5). One for a feed Node does not hold is passed
     /// over.
-    pub(crate) fn log(&mut self, link: u32, sub: u64, read: &LogRead<'_>) {
+    pub(crate) fn log(&mut self, link: u32, sub: u64, read: &LogRead<'_>, out: &mut NodeOut) {
+        if link == RETELL_LINK {
+            return self.retell_fed(sub, read, out);
+        }
         let Some(f) = self.feeds.get_mut(&(link, sub)) else { return };
         let on = LinkId { no: link, local: link == LOCAL_LINK };
         let group = group_no(f.resource, f.group);

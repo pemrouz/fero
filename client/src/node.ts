@@ -15,6 +15,7 @@ import { later, onlyLive } from './world.ts'
  * client's live link. `ends.down` is called once, when the link ends for any reason, a failed
  * dial and `close` included. The socket never keeps the process: only `hold` does. Under a world
  * it throws: the runner links each process.
+ * @internal
  */
 export const dial = (address: string, ends: Ends): Dialed => {
   onlyLive('no socket is dialed under a world; its runner links each process')
@@ -42,6 +43,7 @@ export type Child = ChildProcess
  * Starts `file` with `args` in a child process of this Node.js, its standard input as `stdin`
  * says, its output piped, and its variables `env`, this process's when undefined (`fero.spawn`,
  * `spawn.1`). Under a world it throws.
+ * @internal
  */
 export const child = (file: string, args: readonly string[], stdin: 'pipe' | 'ignore', env?: Readonly<Record<string, string | undefined>>): Child => {
   onlyLive('no child process is started under a world')
@@ -53,6 +55,7 @@ export const child = (file: string, args: readonly string[], stdin: 'pipe' | 'ig
  * handle that keeps Node's loop alive and does nothing else (no clock, no timer, no socket). It
  * gives back what lets it go; letting go twice does nothing. The live client holds while app
  * code waits on it (spec/SHELL.md 2.12). Under a world it throws.
+ * @internal
  */
 export const hold = (): (() => void) => {
   onlyLive('no process is held under a world')
@@ -61,5 +64,5 @@ export const hold = (): (() => void) => {
   return () => { port1.close() }
 }
 
-/** Node's half of a live client. */
+/** Node's half of a live client. @internal */
 export const half: Half = { dial, hold }

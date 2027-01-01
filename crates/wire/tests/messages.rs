@@ -789,8 +789,8 @@ fn each_refusal_is_named() {
         (HELLO, 1),
         (PING, 0x10),
         (ASK, 2),
-        (ANSWER, 0x40),
-        (SUB, 4),
+        (ANSWER, 0x80),
+        (SUB, 8),
         (SNAP, 32),
         (DELTA, 2),
         (END, 0x80),
@@ -950,8 +950,13 @@ fn each_refusal_is_named() {
     // An op's done answer carries both a version and the value it made, so
     // the two bits together read.
     assert!(again(&ans(answer::HAS_VERSION | answer::HAS_RESULT, 0, &[0, 5, 1])).is_ok());
-    // A refusal with a result: only done carries one.
-    cases.push((ans(answer::HAS_RESULT, 50, &[0, 5, 1]), Refused::BadFlags));
+    // A refusal's bit 2 is the place of a batch's write refused, last, and
+    // never a result: one not there, a short read; a byte past it, trailing.
+    assert!(again(&ans(answer::HAS_RESULT, 50, &[0, 5, 1])).is_ok());
+    assert!(again(&ans(answer::HAS_RESULT | answer::HAS_GRANT, 50, &[0, 5, 9, 1])).is_ok());
+    cases.push((ans(answer::HAS_RESULT, 50, &[0, 5]), Refused::PastEnd));
+    cases.push((ans(answer::HAS_RESULT, 50, &[0, 5, 1, 0]), Refused::Trailing));
+    cases.push((ans(answer::HAS_RESULT, 50, &[0, 5, 0x80, 0]), Refused::LongVarint));
     cases.push((ans(answer::HAS_CHECK, answer::WRONG_CLUSTER, &[]), Refused::BadFlags));
     cases.push((msg(ANSWER, 0, &[3, 3, 0]), Refused::BadCode));
     // A grant of 0 admits no write (field 14); one not there, a short read;
@@ -1061,6 +1066,18 @@ fn each_refusal_is_named() {
     cases.push((sub(1, 1, &slot, &[]), Refused::BadCursor));
     cases.push((sub(4, 2, &slot, &[0, 0, 0, 0]), Refused::BadCursor));
     cases.push((sub(4, 2, &[0], &[&[0, 0, 0, 1], &slot[..]].concat()), Refused::BadCursor));
+    // Flag bit 2, the word (V5-116), beside a live link with a place alone.
+    let word = |mut m: Vec<u8>| {
+        m[1] |= flow::SUB_WORD;
+        m
+    };
+    assert!(again(&word(at(sub(1, 1, &[1, 7, 0], &[])))).is_ok());
+    assert!(again(&word(sub(2, 1, &slot, &[1, 1, 1, b'a']))).is_ok());
+    cases.push((word(sub(1, 1, &[0], &[])), Refused::BadCursor));
+    cases.push((word(sub(2, 1, &[0], &[1, 1, 1, b'a'])), Refused::BadCursor));
+    cases.push((word(sub(1, 2, &slot, &[])), Refused::BadFlags));
+    cases.push((word(sub(3, 1, &slot, &[1, 1, 1, b'a'])), Refused::BadFlags));
+    cases.push((word(at(sub(4, 2, &[0, 7, 2], &[0, 0, 0, 0]))), Refused::BadFlags));
     cases.push((fresh(sub(1, 1, &[0], &[])), Refused::BadFlags));
     cases.push((fresh(sub(1, 2, &[0], &[])), Refused::BadFlags));
     cases.push((fresh(sub(2, 1, &[0], &[1, 1, 1, b'a'])), Refused::BadFlags));
@@ -1181,8 +1198,10 @@ fn each_refusal_is_named() {
     // the count names are not there.
     cases.push((msg(SNAP, FIRST | CUT, &cut_row(&[0x81, 0x80, 0x80, 0x20], &[])), Refused::TooBig));
     cases.push((msg(SNAP, PIECE, &[1, 1, 0, 1, 0, 0, 0, 0]), Refused::BadLength));
-    // DELTA: no slot touched; no run; a run of no record; a record a
-    // reader must understand.
+    // DELTA: the word, no slot and no run; no slot touched; no run; a run
+    // of no record; a record a reader must understand.
+    assert!(again(&msg(DELTA, 0, &[1, 0, 0])).is_ok());
+    assert!(again(&msg(DELTA, flow::DELTA_AT, &[1, 0, 0])).is_ok());
     cases.push((msg(DELTA, 0, &[1, 0, 1, 0, 0]), Refused::BadCursor));
     cases.push((msg(DELTA, 0, &[1, 1, 3, 0, 0, 1, 0]), Refused::BadCount));
     cases.push((msg(DELTA, 0, &[1, 1, 3, 0, 0, 1, 1, 0, 0]), Refused::BadCount));

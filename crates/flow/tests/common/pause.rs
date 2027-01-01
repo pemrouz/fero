@@ -172,10 +172,11 @@ fn a_reader_past_its_credit_is_framed_nothing() -> Result<(), String> {
 }
 
 /// A log reader on a paused link never skips (`subscribe.34`'s log
-/// half): a batch the ring drops that it is owed is not copied to its
-/// queue, and at form 14 it reads that from the log, from its place, each
-/// record once and in order; a state sub beside it skips. Red with the
-/// reader skipping, or the dropped batch copied to its queue.
+/// half): it is framed nothing, a batch the ring drops that it is owed is
+/// not copied to its queue, and at form 14 it reads that from the log, from
+/// its place, each record once and in order; a state sub beside it skips.
+/// Red with the reader skipping, the dropped batch copied to its queue, or
+/// a paused link's readers framed.
 fn a_reader_on_a_paused_link_reads_what_the_ring_dropped() -> Result<(), String> {
     let mut l = links_with(Dials { ring_cap: held(&u1(1, T)), ..Dials::default() });
     let a = slot("u1");
@@ -188,6 +189,7 @@ fn a_reader_on_a_paused_link_reads_what_the_ring_dropped() -> Result<(), String>
     for seq in 1..=4 {
         let b = u1(seq, T);
         asks.list.extend(apply_at(&mut l, &b, seq).list);
+        hold(pieces_of(&seal(&mut l), L1).is_none(), "a paused link's reader is framed nothing")?;
         log.push((seq, b));
     }
     same("the dropped batches wait in no queue", l.waiting(L1), 0)?;

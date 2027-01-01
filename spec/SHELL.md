@@ -739,11 +739,11 @@ A client that reaches a server before that server's app has opened the resource 
 
 DEP-20: `npm install fero` runs with plain `node`, with `data` inside; a client needs no native code. Node.js does not strip types under `node_modules`, so `node tools/pack.mjs` builds the package as JavaScript and packs a private test tarball. Publishing, the version, and binaries made only in CI are the owner's (BUILD 4.4).
 
-- **What goes in.** The import cones of the entries, stripped file for file: on Node `server/index.ts`, anywhere else `client/src/web.ts`. Only files of `server/` and `client/src/`; a cone that reaches a test, the world or a tool stops the build.
+- **What goes in.** The import cones of the entries, stripped file for file: on Node `server/index.ts`, anywhere else `client/src/web.ts`. The types of Node's entry go in too ([TYPES](TYPES.md) 4). A cone that reaches a test, the world or a tool stops the build.
 - **`data`** is the checkout `tools/data.mjs` pins, put in as a bundled dependency, so an install needs no registry.
 - **The addon** goes in by `--addon <file>`, at `native/linux-x64/fero.node`. One built with the test feature `pins` or `tls-timing` is refused.
 - **The gates.** Every module parses. No `.ts` specifier is left. A bare specifier is `data` or a `node:` built-in, and a dynamic import is a literal. No module loads code by another road (`require`, `import.meta.resolve`, `dlopen`), but `dlopen` in `server/line.js`, the addon's loader.
-- **`--test`** installs the tarball offline in a fresh folder outside the repo and imports each entry with plain `node`, on Node 22 and on the Node 26 that `NODE26` names. With `--addon` it also starts a server through the packed loader and runs the first example's check there.
+- **`--test`** installs the tarball offline in a fresh folder and imports each entry with plain `node`, on Node 22 and on the Node 26 that `NODE26` names. With `--addon` it also starts a server through the packed loader and runs the first example's check there.
 
 ### 2.14 What slice 1 leaves out, by name
 

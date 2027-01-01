@@ -40,7 +40,7 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::code::DONE;
-use wire::num::{ix, ix64, len64};
+use wire::num::{ix, ix64, len64, varint_into};
 use wire::record::{Body, Numbers, Outcome};
 use wire::Version;
 
@@ -194,6 +194,15 @@ impl Made {
         made
     }
 
+    /// The place `n` of the write a client's batch is refused for (SHAPES
+    /// 7.5 `ANSWER` field 16): its varint's bytes, which a place of 9 bytes
+    /// or fewer always fits, since a batch is at most a frame.
+    pub(crate) fn place(n: u64) -> Made {
+        let mut room = [0u8; 10];
+        let len = varint_into(&mut room, n);
+        Made::of(&room[..len])
+    }
+
     /// Its bytes.
     pub(crate) fn bytes(&self) -> &[u8] {
         &self.bytes[..ix(u32::from(self.len))]
@@ -208,16 +217,24 @@ impl Made {
         made
     }
 
+    /// Whether it names a repeat's plan ([`Tail::keep_plan`]).
+    fn is_plan(&self) -> bool {
+        self.len == PLAN
+    }
+
     /// The key of the list it names, if it names one.
     fn list_key(&self) -> Option<u64> {
         let mut key = [0u8; 8];
         key.copy_from_slice(&self.bytes[..8]);
-        (self.len == LIST).then_some(u64::from_le_bytes(key))
+        (self.len >= PLAN).then_some(u64::from_le_bytes(key))
     }
 }
 
 /// A [`Made`]'s length that names a batch's list: no number is that long.
 const LIST: u8 = u8::MAX;
+
+/// One that names a repeat's plan, kept as a batch's list is.
+const PLAN: u8 = LIST - 1;
 
 /// Where the tail stood before a batch's first item (`writer-judging.6`;
 /// `whole.rs`): a refused item puts it back there.
@@ -475,35 +492,35 @@ impl Tail {
         touch!(self, tail, size::<Row>());
     }
 
-    /// The answer of a client's batch, `reply`'s of copy `copy`, on its
-    /// last tail row, with `list`, its items' versions and results
-    /// (spec/SURFACE.md 5.8 pick 2): it waits for the commit as a write's
-    /// does, or goes at once when that rule is off.
-    pub(crate) fn reply_last(&mut self, reply: Reply, copy: u64, list: &[u8], fx: &mut Effects) {
+    /// Keeps the answer list of a client's batch, its items' versions and
+    /// results (spec/SURFACE.md 5.8 pick 2), until its answer goes.
+    pub(crate) fn keep_list(&mut self, list: &[u8]) -> Made {
         let key = self.next_list;
         self.next_list += 1;
         self.lists.put(key, list);
-        let made = Made::list(key);
-        let g = self.pushed - 1;
-        let Some(row) = self.rows.back_mut() else { panic!("kernel: a batch taken has a tail row") };
-        if rule!("writer-judging.10", true, off = false) {
-            row.reply = Some((reply, copy));
-            self.made.push_back((g, made));
-        } else {
-            give(fx, row.answer(reply, copy), Some(made), &mut self.lists);
-        }
+        Made::list(key)
     }
 
-    /// The answer of a merge or a room write (spec/SURFACE.md 5.9),
-    /// `reply`'s of copy `copy`, on its last tail row, with no value: it
-    /// waits for the commit as a write's does, or goes at once when that
-    /// rule is off.
-    pub(crate) fn reply_plain(&mut self, reply: Reply, copy: u64, fx: &mut Effects) {
-        let Some(row) = self.rows.back_mut() else { panic!("kernel: a merge or a room write taken has a tail row") };
+    /// Keeps a repeat's plan (`retell.rs`) as [`Tail::keep_list`] does a
+    /// list, until its write's records commit.
+    pub(crate) fn keep_plan(&mut self, plan: &[u8]) -> Made {
+        Made { len: PLAN, ..self.keep_list(plan) }
+    }
+
+    /// The answer of a batch, a merge, a push or a room write (`whole.rs`),
+    /// `reply`'s of copy `copy`, on its last tail row, with `made`: a
+    /// batch's list or a push's new length. It waits for the commit as a
+    /// write's does, or goes at once when that rule is off.
+    pub(crate) fn reply_last(&mut self, reply: Reply, copy: u64, made: Option<Made>, fx: &mut Effects) {
+        let g = self.pushed - 1;
+        let Some(row) = self.rows.back_mut() else { panic!("kernel: a write of many records taken has a tail row") };
         if rule!("writer-judging.10", true, off = false) {
             row.reply = Some((reply, copy));
+            if let Some(made) = made {
+                self.made.push_back((g, made));
+            }
         } else {
-            give(fx, row.answer(reply, copy), None, &mut self.lists);
+            give(fx, row.answer(reply, copy), made, &mut self.lists);
         }
     }
 
@@ -536,11 +553,11 @@ impl Tail {
     /// Sends an answer that rests on the log end it was judged on (DESIGN
     /// 2.5): the open batch if it holds records (`open` of them), else the
     /// newest batch not yet committed, else it goes at once. `call`: it
-    /// answers a copy of a call.
-    pub(crate) fn rest(&mut self, answer: Answer, open: u32, call: bool, fx: &mut Effects) {
+    /// answers a copy of a call. `made` goes with it.
+    pub(crate) fn rest(&mut self, answer: Answer, open: u32, call: bool, made: Option<Made>, fx: &mut Effects) {
         match self.newest(open) {
-            0 => fx.answers.push(answer),
-            on => self.hold(answer, on, call),
+            0 => give(fx, answer, made, &mut self.lists),
+            on => self.hold(answer, on, call, made),
         }
     }
 
@@ -555,9 +572,9 @@ impl Tail {
     }
 
     /// Keeps an answer waiting until what `on` names has committed.
-    /// `call`: it answers a copy of a call.
-    pub(crate) fn hold(&mut self, answer: Answer, on: u64, call: bool) {
-        self.rests.push(Rest { on, after: self.pushed, answer, call, made: None });
+    /// `call`: it answers a copy of a call. `made` goes with it.
+    pub(crate) fn hold(&mut self, answer: Answer, on: u64, call: bool, made: Option<Made>) {
+        self.rests.push(Rest { on, after: self.pushed, answer, call, made });
         touch!(self, rests, 0);
     }
 
@@ -657,7 +674,10 @@ impl Tail {
                 let r = rests[read];
                 read += 1;
                 if due(batches, commit, open, r.on) {
-                    give(fx, r.answer, r.made, lists);
+                    match r.made {
+                        Some(m) if m.is_plan() => give_plan(fx, r.answer, m, entry_of(batches, r.on), lists),
+                        made => give(fx, r.answer, made, lists),
+                    }
                 } else {
                     rests[kept] = r;
                     kept += 1;
@@ -864,10 +884,7 @@ impl Tail {
                     forget(lists, m);
                 }
             } else {
-                // An entry's index, or the index of the batch it names: a
-                // batch gone from the tail has applied, so it is due.
-                let on = if on & BATCH == 0 { on } else { batch(batches, n).map_or(0, |b| b.index) };
-                rests.push(Rest { on, after, answer, call, made });
+                rests.push(Rest { on: entry_of(batches, on), after, answer, call, made });
             }
         };
         let mut old = spare.iter().peekable();
@@ -952,6 +969,26 @@ fn give_made(fx: &mut Effects, answer: Answer, m: Made, lists: &mut Lists) {
             None => fx.answers.push(answer),
         },
         None => fx.end(answer, m.bytes(), None),
+    }
+}
+
+/// [`give`] of a repeat's kept answer whose plan `m` names, its write's
+/// records now committed in the entry at `at`.
+#[cold]
+fn give_plan(fx: &mut Effects, answer: Answer, m: Made, at: u64, lists: &mut Lists) {
+    if let Some((start, len)) = m.list_key().and_then(|key| lists.take(key)) {
+        fx.retell(answer, at, &lists.bytes[ix(start)..ix(start + len)]);
+        lists.emptied();
+    }
+}
+
+/// The index of the entry `on` names: its own, or that of the batch it
+/// names; 0 for a batch gone from the tail, which has applied.
+fn entry_of(batches: &VecDeque<Batch>, on: u64) -> u64 {
+    if on & BATCH == 0 {
+        on
+    } else {
+        batch(batches, on & !BATCH).map_or(0, |b| b.index)
     }
 }
 

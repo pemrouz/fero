@@ -32,6 +32,7 @@ use crate::link::{self, Asks, Links};
 use crate::live::{Feed, FlowFault, Hold, Out, WALK_BYTES, WALK_PLACES};
 use crate::relay::Relays;
 use crate::resource::{Held, Resource, HELD};
+use crate::retell::Retells;
 use crate::saves::Saving;
 use crate::sessions::Sessions;
 use crate::tape::Tape;
@@ -533,6 +534,8 @@ pub struct Node {
     pub(crate) ffx: flow::Effects,
     /// The feeds of the log, by local link and sub number.
     pub(crate) feeds: BTreeMap<(u32, u64), Feed>,
+    /// The repeats' answers that wait for their entry (`retell.rs`).
+    pub(crate) retells: Retells,
     /// The faults `flow` gave.
     pub(crate) faults: Vec<FlowFault>,
     /// The pictures walked across steps, by link and sub number; the
@@ -561,6 +564,8 @@ pub struct Node {
     /// whether its answer owes field 12, by its link and ask number. No
     /// group holds it; its end comes by call 1.
     pub(crate) roots: BTreeMap<(u32, u64), (u64, bool)>,
+    /// The asks that wait for a check of the app's own (`checks.rs`).
+    pub(crate) checks: crate::checks::Checks,
     /// N18's off form alone: batches to copy at the take, by their place.
     pub(crate) later: Vec<(u64, flow::RingAt)>,
     /// What each link was handed, and where `flow`'s bytes lie in it.
@@ -668,6 +673,7 @@ impl Node {
             flow: flow::Links::new(o.dials),
             ffx: flow::Effects::new(),
             feeds: BTreeMap::new(),
+            retells: Retells::default(),
             faults: Vec::new(),
             holds: BTreeMap::new(),
             walked: (0, 0),
@@ -677,6 +683,7 @@ impl Node {
             ups: BTreeMap::new(),
             going: Vec::new(),
             roots: BTreeMap::new(),
+            checks: crate::checks::Checks::default(),
             later: Vec::new(),
             outs: BTreeMap::new(),
             points: BTreeMap::new(),
@@ -954,7 +961,7 @@ impl Node {
                 take = matches!(call, LineCall::Take(_));
                 self.call(call, out);
             }
-            NodeIn::Log { link, sub, read } => self.log(*link, *sub, read),
+            NodeIn::Log { link, sub, read } => self.log(*link, *sub, read, out),
             NodeIn::Hand(h) => {
                 // A gather is a thread's take: the wake waits for it.
                 take = matches!(h, Hand::Gather);
@@ -973,6 +980,7 @@ impl Node {
         if self.links.fell() {
             self.leader_gone(out);
         }
+        self.looks(out);
         let clock = self.writer_clock();
         self.woken(clock);
         if !held {
@@ -1209,6 +1217,7 @@ impl Node {
             Fact::Gained { .. } => self.sessions_lead(number, group, true),
             Fact::Lost => {
                 self.sessions_lead(number, group, false);
+                self.checks.lost(number, group);
                 self.rounds_over(number, Some(group), None, out);
                 if self.lapse.held.iter().any(|h| h.0 == number) && !self.lapse.lost.contains(&number) {
                     self.lapse.lost.push(number);
@@ -1470,6 +1479,7 @@ impl Node {
             || !self.opens.named.is_empty()
             || !self.opens.said.is_empty()
             || self.going.iter().any(|g| known(&g.0))
+            || self.checks.wakes(known)
             || self.owing.iter().filter_map(|n| self.resources.get(n).map(|r| (n, r))).any(|(n, r)| {
                 r.ready() || r.ungathered() || (known(n) && r.groups.iter().flatten().any(|h| h.g.fresh_calls() > 0))
             })
@@ -1641,7 +1651,6 @@ impl Node {
     #[cfg(feature = "tally")]
     #[must_use]
     pub fn room(&self) -> (u64, u64, u64) {
-        use crate::tally::cap;
         let (mut groups, mut big) = (0, 0);
         for r in self.resources.values() {
             for h in r.groups.iter().flatten() {
@@ -1650,17 +1659,7 @@ impl Node {
                 big += room.big;
             }
         }
-        let fx = &self.fx;
-        let own = cap(&fx.answers)
-            + cap(&fx.notices)
-            + cap(&fx.arena)
-            + cap(&fx.before)
-            + cap(&fx.again)
-            + cap(&fx.calls)
-            + cap(&fx.ends)
-            + cap(&fx.results)
-            + cap(&fx.judged);
-        (groups, big, own + self.drive.as_ref().expect(IN).room())
+        (groups, big, self.fx.room() + self.drive.as_ref().expect(IN).room())
     }
 
     /// The settles that ended with less room in the drive's

@@ -440,6 +440,7 @@ impl Node {
     /// of a copy that does not lead, forwarded or answered as now; those
     /// of the other resources stay held (spec/SHELL.md 2.15).
     pub(crate) fn lost_lead(&mut self, out: &mut NodeOut) {
+        self.unled(out);
         if self.lapse.lost.is_empty() {
             return;
         }
@@ -471,7 +472,7 @@ impl Node {
 
     /// Each attempt of `held` stepped again as it came: a copy that leads
     /// holds again those of a session still waiting.
-    fn step_again(&mut self, held: &[(u64, u32, u8, Vec<u8>)], out: &mut NodeOut) {
+    pub(crate) fn step_again(&mut self, held: &[(u64, u32, u8, Vec<u8>)], out: &mut NodeOut) {
         let mut judge = Vec::new();
         for (_, link, flags, body) in held {
             let a = wire::ask::ask(*flags, body, &mut self.keys).expect("kernel: an attempt held reads, as it did");

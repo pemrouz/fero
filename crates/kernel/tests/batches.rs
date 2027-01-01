@@ -26,33 +26,12 @@ use kernel::judge::{ABSENT_ROW, BAD_SHAPE, CROSS_PARTITION, LEFT_OUT, TOO_LARGE}
 #[cfg(feature = "switch")]
 use rule::copy::bites;
 use wire::code::NO_LEADER;
-use wire::num::put_varint;
 use wire::slot::slot_of;
-use wire::value::{Value, ARRAY};
-use wire::version::put_position;
+use wire::value::Value;
 
 mod common;
-use common::ask::{add, batch, enc, num, obj, op, other_part, remove, set, v, Ask, G, O, P};
-use common::bench::{conflict, done, made, refused, Bench, Said};
-
-/// A batch's list (SHAPES 7.5 `ANSWER` field 10, spec/SURFACE.md 5.8 pick
-/// 2), as a test builds it: one entry an item, each its version's
-/// sequence as a position's bytes, and an op's result.
-fn list(entries: &[(u64, Option<Vec<u8>>)]) -> Vec<u8> {
-    let mut out = vec![ARRAY];
-    put_varint(&mut out, entries.len() as u64);
-    for (seq, made) in entries {
-        out.push(ARRAY);
-        put_varint(&mut out, if made.is_some() { 2 } else { 1 });
-        let mut at = Vec::new();
-        put_position(&mut at, v(*seq));
-        out.extend(enc(&Value::Bytes(at)));
-        if let Some(m) = made {
-            out.extend(m);
-        }
-    }
-    out
-}
+use common::ask::{add, batch, enc, num, obj, op, other_part, remove, set, Ask, G, O, P};
+use common::bench::{conflict, done, list, made, refused, Bench, Said};
 
 fn bounded(row: &str, n: i32, lo: Option<i32>, hi: Option<i32>) -> Ask {
     op(row, &[], O::Bounded(lo.map(Value::Int), hi.map(Value::Int)), Value::Int(n))
@@ -94,7 +73,7 @@ fn ready(with_big: bool) -> Bench {
 /// a field write to a row not there (`absent-row`), a write below bytes
 /// by a name (`bad-shape`), a bound crossed on `n`, and an op that takes
 /// its row past 64 MiB (`too-large`). The answer is that item's refusal,
-/// a first send's; a `conflict` names the row's version as it stands, not
+/// with its place (spec/SURFACE.md 5.8 pick 12), a first send's; a `conflict` names the row's version as it stands, not
 /// the one item 2 gave and the put back took away. Nothing is logged: the
 /// open batch holds what it held before (one record), the log end is as
 /// before, and later asks see none of the batch: an `absent` guard on
@@ -121,7 +100,7 @@ fn b1_a_batch_whose_third_item_is_refused_leaves_nothing() {
         let a = j.ask(set("x", &[], Value::Int(2)).guard(G::Absent));
         assert_eq!(j.answer(a).code, 0, "{what}: item 1's row is not there");
         j.ask(add("n", &[], Value::Int(1)));
-        j.through();
+        assert!(j.through().contains(&want.item(2)), "{what}: the answer names the third item");
         assert_eq!(j.value("n"), Some(num(6.0)), "{what}: the add after the batch read 5");
     }
 }
@@ -136,7 +115,7 @@ fn b1_a_batch_whose_third_item_is_refused_leaves_nothing() {
 fn b1_the_put_back_restores_each_fact_last_first() {
     let mut j = ready(false);
     let n = j.ask(batch(&[add("n", &[], Value::Int(1)), add("n", &[], Value::Int(1)), bounded("n", 1, None, Some(0))]));
-    assert_eq!(j.answer(n), conflict(n, 1), "the bound crossed, on n at its version before the batch");
+    assert_eq!(j.answer(n), conflict(n, 1).item(2), "the bound crossed, on n at its version before the batch");
     let a = j.ask(set("n", &[], Value::Int(0)).guard(G::Version(1)));
     assert_eq!(j.answer(a).code, 0, "n's version is 1 again");
 }

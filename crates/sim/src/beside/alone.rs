@@ -6,6 +6,10 @@
 //! is: every judgement, every answer, what is said to every question, each
 //! batch byte for byte, and the log end after each. Only a run with a
 //! mistake planted in the model goes without it.
+//!
+//! In a run with a check of the app's own ([`checked`], spec/RULES.md 5) each
+//! write waits for it, but those of writer 1, which stand for what fero
+//! removes by itself.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -14,8 +18,9 @@ use alloc::vec::Vec;
 
 use crate::num::ix;
 use crate::trace::Trace;
-use crate::words::{slot_of, AnswerOut, AskBody, CallId, StepAsk, StepSaid, Verdict, UNKNOWN};
+use crate::words::{slot_of, AnswerOut, AskBody, CallId, StepAsk, StepSaid, Verdict, RULE, UNKNOWN};
 
+use super::checked::{Audit, Check, Checks, Outs};
 use super::copy::{both_hold, follow, Copy};
 use super::draws::{Draw, How, Writers};
 use super::record::{read, Item};
@@ -35,6 +40,8 @@ struct Alone<'a> {
     beside: bool,
     t: Trace,
     lines: [Lines; 2],
+    /// The checked writes each copy keeps, and what holds them to their check.
+    checks: Option<([Checks; 2], Audit)>,
     lead: Option<u32>,
     term: u64,
     commit: u64,
@@ -55,17 +62,33 @@ struct Alone<'a> {
 /// # Panics
 /// When a step did not act alone, or a call is answered twice or too soon.
 pub fn alone(seed: u64, wrong: Option<Wrong>, seen: &mut Seen) {
+    run(seed, wrong, seen, false);
+}
+
+/// The same, with a check on each write.
+///
+/// # Panics
+/// Also when a write landed on a row its check refuses it on, twice, or out
+/// of its writer's order, and when a refusal is not its check's.
+pub fn checked(seed: u64, wrong: Option<Wrong>, seen: &mut Seen) {
+    run(seed, wrong, seen, true);
+}
+
+fn run(seed: u64, wrong: Option<Wrong>, seen: &mut Seen, checks: bool) {
     let how = How { writers: 6, most: 2, stays: 3, ..DRAWS };
     let mut c = [Copy::new(0, Vec::new()), Copy::new(1, Vec::new())];
     c.iter_mut().for_each(|c| c.p.wrong = wrong);
+    let mut d = Draw::new(seed.wrapping_mul(0x2545_f491_4f6c_dd1d));
+    let check = checks.then(|| Check::draw(&mut d));
     let mut r = Alone {
-        d: Draw::new(seed.wrapping_mul(0x2545_f491_4f6c_dd1d)),
+        d,
         w: Writers::new(how),
         seen,
         c,
         beside: wrong.is_none(),
         t: Trace::new(),
         lines: [Lines::default(), Lines::default()],
+        checks: check.map(|c| ([Checks::new(c), Checks::new(c)], Audit::new(c))),
         lead: None,
         term: 0,
         commit: 0,
@@ -83,12 +106,19 @@ pub fn alone(seed: u64, wrong: Option<Wrong>, seen: &mut Seen) {
     }
 }
 
+/// The records of the committed log, as `c` knows it.
+fn committed(c: &Copy) -> Vec<Item> {
+    let entries = c.p.log.iter().filter(|e| e.index <= c.p.commit && !e.data.is_empty());
+    entries.flat_map(|e| read(&e.data).1).collect()
+}
+
 impl Alone<'_> {
     fn step(&mut self) {
         for n in 0..2 {
             if !self.lines[ix(n)].is_empty() && self.d.one_in(2) {
                 self.turn(n);
             }
+            self.checks(n);
         }
         match (self.lead, self.d.below(100)) {
             (Some(l), 0..=34) => self.judge(l),
@@ -122,11 +152,18 @@ impl Alone<'_> {
     /// A write, or a call, which goes up to the stand-in at once.
     fn judge(&mut self, l: u32) {
         self.w.marks(&self.c[ix(l)].p.log_end());
+        if let Some((up, _)) = &self.checks {
+            self.w.sent(up[ix(l)].asks());
+        }
         // An ask sent again has an ask number of its own on its link: a step
         // names its call by its link and ask number alone (SHAPES 10.2).
         let mut a = self.w.ask(&mut self.d);
         a.link_ask += u64::from(core::mem::take(&mut a.copy)) << 32;
         let (mut out, mut ko) = (Vec::new(), Vec::new());
+        if let (Some((up, _)), AskBody::Write(_), 2..) = (&mut self.checks, &a.body, a.stream) {
+            self.seen.add("a write that waits for its check", 1);
+            return up[ix(l)].takes(a);
+        }
         let j = self.c[ix(l)].p.judge(&a, &mut out);
         if self.beside {
             let kj = self.c[ix(l)].k.judge(core::slice::from_ref(&a), &mut ko);
@@ -149,6 +186,26 @@ impl Alone<'_> {
             _ => {}
         }
         self.told(l, &out);
+    }
+
+    /// A turn of one slot's line of checked writes on copy `n`.
+    fn checks(&mut self, n: u32) {
+        let Some((up, audit)) = self.checks.as_mut().filter(|(up, _)| up[ix(n)].asks().next().is_some()) else {
+            return;
+        };
+        if self.lead != Some(n) || self.d.one_in(2) {
+            return;
+        }
+        let (mut out, c) = (Outs { beside: self.beside, ..Outs::default() }, &mut self.c[ix(n)]);
+        let (before, slot) = (c.p.log_end(), self.d.either());
+        for what in up[ix(n)].turn(slot, &mut self.d, c, audit, &mut out) {
+            self.seen.add(what, 1);
+        }
+        if c.p.log_end() != before {
+            self.moved.iter_mut().for_each(|m| *m += 1);
+        }
+        self.same(out.kernel, &out.model);
+        self.told(n, &out.model);
     }
 
     /// A turn of one partition's line on copy `n`.
@@ -191,6 +248,13 @@ impl Alone<'_> {
     /// The answers that leave copy `n`. A call has one, and a step's is
     /// checked against the log committed there.
     fn told(&mut self, n: u32, out: &[AnswerOut]) {
+        if let Some((_, audit)) = &mut self.checks {
+            let records = committed(&self.c[ix(n)]);
+            audit.log(&records, 2, &self.at);
+            for o in out.iter().map(|o| &o.answer).filter(|o| o.code == RULE) {
+                self.seen.saw("a refusal checked", audit.told((o.session, o.link_ask), &records, &self.at));
+            }
+        }
         for o in out.iter().map(|o| &o.answer) {
             let call = (o.session, o.link_ask);
             if !self.partition.contains_key(&call) {
@@ -202,10 +266,7 @@ impl Alone<'_> {
                 self.seen.add("a call answered unknown", 1);
                 continue;
             }
-            let commit = self.c[ix(n)].p.commit;
-            let entries = self.c[ix(n)].p.log.iter().filter(|e| e.index <= commit && !e.data.is_empty());
-            let records: Vec<Item> = entries.flat_map(|e| read(&e.data).1).collect();
-            kept.expect("a step answered was kept").check(&records, &self.at);
+            kept.expect("a step answered was kept").check(&committed(&self.c[ix(n)]), &self.at);
             self.seen.add("a step's answer checked", 1);
         }
     }
@@ -274,8 +335,12 @@ impl Alone<'_> {
             if self.beside {
                 self.c[ix(l)].k.lost(&mut ko);
             }
-            let out = self.c[ix(l)].p.lost();
+            let mut out = self.c[ix(l)].p.lost();
             self.same(ko, &out);
+            if let Some((up, _)) = &mut self.checks {
+                self.seen.saw("a line a loss ends", up[ix(l)].asks().next().is_some());
+                up[ix(l)].lost(self.c[ix(l)].p.wrong == Some(Wrong::Stale), &mut out);
+            }
             self.told(l, &out);
             self.seen.add("a loss", 1);
             if self.d.one_in(4) {

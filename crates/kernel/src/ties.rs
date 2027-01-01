@@ -192,6 +192,7 @@ impl Group {
     /// tied to it at the log end. Node notes the group then, so the step's
     /// end seals it (the module's "The removes").
     pub(crate) fn lapse_fed(&mut self, session: u64) {
+        self.shifts += 1;
         if self.lapses.feed(session) && self.term.is_some() {
             self.ties.feed(session);
         }

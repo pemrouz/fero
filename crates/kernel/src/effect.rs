@@ -1,12 +1,10 @@
 //! What one step of a group gives back (DESIGN 2.4): answers, the sealed
 //! batch, notices and the calls handed up, in buffers the caller owns.
 //!
-//! Every answer is in [`Effects::answers`]. Two side lists say what two
-//! kinds of them are, each by the answer's place there: [`Effects::hands`]
-//! the answers to handed-in writes, each with its number in the run, and
-//! [`Effects::ends`] the answers to calls at their handler's end, each
-//! with its value's bytes in [`Effects::results`]. An answer to a plain
-//! write is in neither, so [`Answer`] holds nothing for them.
+//! Every answer is in [`Effects::answers`]. A side list, [`Effects::ends`],
+//! names the answers to calls at their handler's end by their place there,
+//! each with its value's bytes in [`Effects::results`], so [`Answer`] holds
+//! nothing for them.
 //!
 //! [`crate::Group::step`] clears the [`Effects`] it is given and keeps
 //! their capacity, so in steady state the buffers stop growing.
@@ -199,6 +197,17 @@ pub struct Judged {
     pub mark: u64,
 }
 
+/// A repeat's answer whose first one said more than was kept
+/// (spec/SURFACE.md 5.8 pick 16): its place in [`Effects::answers`], the
+/// index of the entry its write's records are in, and its plan, by which
+/// Node reads the rest back (`retell.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Retold {
+    pub answer: u32,
+    pub at: u64,
+    pub plan: Span,
+}
+
 /// What one step gave back. The caller owns the buffers and reads them
 /// after each step; the next step clears them.
 #[derive(Debug, Default)]
@@ -249,13 +258,22 @@ pub struct Effects {
     /// steps the item and those after it again (spec/SHELL.md 2.6).
     pub full: Option<u32>,
     /// With a `Step`: what the kernel says to the question (SHAPES 10.2);
-    /// nothing with [`Effects::full`].
+    /// nothing with [`Effects::full`]. With a `Look`: the rows of the asks
+    /// looked at (`check.rs`).
     pub said: Vec<u8>,
+    /// With a `Look`: how many of the asks it looked at, the first ones.
+    /// The next one, if there is one, changes nothing as things stand.
+    pub looked: u32,
+    /// With a `Look`: the most bytes those asks take of one batch.
+    pub need: u64,
     /// Which answers are calls' at their handler's end, and which are ops'
     /// done answers, in rising place: each with its value, the return
     /// value or the result the op made.
     pub ends: Vec<CallEnd>,
-    /// The bytes the ends' spans point into.
+    /// Which answers are repeats' that say more than was kept, in rising
+    /// place (`retell.rs`).
+    pub retold: Vec<Retold>,
+    /// The bytes the ends' and the retold answers' spans point into.
     pub results: Vec<u8>,
     /// With `Asks`: one judgement an ask, in order. With a `Step`: one
     /// a write of an end taken.
@@ -285,7 +303,9 @@ impl Effects {
         self.checked = None;
         self.full = None;
         self.said.clear();
+        (self.looked, self.need) = (0, 0);
         self.ends.clear();
+        self.retold.clear();
         self.results.clear();
         #[cfg(feature = "tally")]
         self.judged.clear();
@@ -295,6 +315,26 @@ impl Effects {
     /// in [`Effects::answers`].
     pub(crate) fn count(&self) -> u32 {
         len32(&self.answers).expect("kernel: a step gives fewer than 2^32 answers")
+    }
+
+    /// The bytes its lists hold, but the batch's (`Node::room`).
+    #[cfg(feature = "tally")]
+    pub(crate) fn room(&self) -> u64 {
+        use crate::tally::cap;
+        let own = cap(&self.answers) + cap(&self.notices) + cap(&self.arena) + cap(&self.before) + cap(&self.again);
+        let given = cap(&self.calls) + cap(&self.ends) + cap(&self.retold) + cap(&self.results) + cap(&self.judged);
+        own + given
+    }
+
+    /// Gives a repeat's kept answer `a`, of a write whose records are in the
+    /// entry at `at`, and the plan by which they say the rest.
+    #[cold]
+    pub(crate) fn retell(&mut self, a: Answer, at: u64, plan: &[u8]) {
+        let from = len32(&self.results).expect("kernel: a step's values are below 4 GiB");
+        self.results.extend_from_slice(plan);
+        let plan = Span { at: from, len: len32(plan).expect("kernel: a plan is below 4 GiB") };
+        self.retold.push(Retold { answer: self.count(), at, plan });
+        self.answers.push(a);
     }
 
     /// Gives a call's answer at its handler's end, with its value's bytes

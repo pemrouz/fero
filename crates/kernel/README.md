@@ -40,6 +40,7 @@ Each file's head says how it works.
 | `machines.rs` | Node's table of machines (`members.rs`): fed by links, frames, pings and ticks; the copies' voters; health's machine rows |
 | `line.rs` | the calls the main thread's JavaScript makes |
 | `live.rs` | Node with [flow](../flow/README.md): subscriptions, and pictures walked from the rows |
+| `retell.rs` | what a write sent again is told past its kept answer, read back from its log entry |
 | `sessions.rs`, `fresh.rs` | the leases of `#sessions`; fresh points |
 | `lost.rs` | a table another server start took, closed, asked for again and taken back ([DISK](../../spec/DISK.md) 2.6) |
 | `tape.rs` | the recorder's tape, and the digest of each step's effects |
@@ -105,12 +106,13 @@ An id that is switched off must turn a named row red. The switch is one for the 
 | `door.rs` | effects cleared first, a new group's views, a group's slots |
 | `store.rs`, `index.rs` | places, long rows and the key index, beside plain models |
 | `judge.rs` | the order of checks, repeats, refusals, the log-end read, a deriver's marks |
-| `values.rs`, `batches.rs`, `expand.rs` | field guards, `equals` and ops; all or none; merges and room writes |
+| `values.rs`, `batches.rs`, `expand.rs`, `now_push.rs` | field guards, `equals` and ops; all or none; merges and room writes; `now` and `push` |
 | `ttl.rs`, `lapse.rs`, `cap.rs` | rows with an end; lapsed sessions; the seal at 1 MiB |
 | `calls.rs`, `step.rs`, `step_end.rs`, `steps_alone.rs`, `run_stream.rs` | a call's take; a step's questions, its end, and 1,000 seeds of steps against their model; `retry` behind a live call |
 | `tail.rs`, `apply.rs`, `runs.rs` | the seal, the commit and the apply from tail rows; the apply from bytes; a merge folded in one pass |
 | `lead.rs`, `window.rs` | gains, losses, drops and cuts; the take, listening and the reads as of it |
 | `node.rs`, `sessions.rs` | links, frames, routing, relays, the wake, the line and `flow`; the leases |
+| `retell.rs` | a write sent again is told all its first answer said |
 | `raft_door.rs` | Node's Raft: what waits for the disk, and a peer's verbs |
 | `tape.rs` | each input on the tape as `wire`'s golden bytes, and the digest |
 | `threads.rs`, `hub.rs` | Nodes of several threads, hand-offs carried by hand; the hub's merge, router and splits |

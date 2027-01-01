@@ -83,7 +83,7 @@ One file a form. [crates/wire/README.md](../wire/README.md) maps files to SHAPES
 - **The caller owns the room.** A strict read finds a key named twice in the caller's `Keys`, so a warm read makes no heap call.
 - **A batch is checked once.** `batch::read` gives a mark, `Checked`. `batch::open` takes the same bytes again by that mark, and checks only the length, the head and the checksum they carry (2.4, `Opened`).
 - **`AskParts`** (`ask.rs`) is what the judge reads of a write or of a deriver's bare mark. It sits in `wire` so the link and the kernel share it (`links.8`).
-- **`edit.rs`** holds the edit laws (3.6) and `leaf_span`, which finds a leaf's bytes for a write in place (2.3).
+- **`edit.rs`** holds the edit laws (3.6) and `set_or_span`, which finds a leaf's bytes for a write in place (2.3).
 - **No float type.** `value.rs` reads a float as its bits, and `op.rs` works the ops' numbers in whole-number arithmetic.
 
 `version.rs` holds the split of a version's 63 bits in one constant, `SEQ_BITS`: 47 bits of sequence, 16 of epoch. The split is the owner's, and stays (V5-63).
@@ -99,11 +99,11 @@ One `Group` is one group on one copy. `Chunks`, the resource's list of places, i
 | `index.rs`, `overlay.rs` | the key index, a key's hash to its row number or overlay id; and the keys judged with no place yet. A key leaves the overlay at its first whole-row record applied, and its place takes its log-end facts, so no count of pending records is kept |
 | `end.rs` | a key's log-end facts: from its place, else the overlay, else (0, 0) and not there |
 | `streams.rs`, `seq.rs`, `time.rs` | applied and at the log end: each `(slot, stream)`'s mark and kept answers, slot sequences, writer time; and the members' clock readings |
-| `judge.rs`, `warm.rs`, `reckon.rs`, `end_value.rs`, `shape.rs`, `whole.rs`, `run_stream.rs`, `calls.rs`, `step.rs`, `lapse.rs`, `rowless.rs` | the judge, its warming, the most an ask can add, its read of a value at the log end and the walk that folds it, what is judged whole, `retry` behind a live call, calls, steps, ended sessions, a group that keeps no rows (2.5) |
+| `judge.rs`, `warm.rs`, `reckon.rs`, `end_value.rs`, `shape.rs`, `whole.rs`, `run_stream.rs`, `calls.rs`, `step.rs`, `check.rs`, `lapse.rs`, `rowless.rs` | the judge, its warming, the most an ask can add, its read of a value at the log end and the walk that folds it, what is judged whole, `retry` behind a live call, calls, steps, ended sessions, a group that keeps no rows (2.5) |
 | `batch.rs` | the open batch, the record writer, the seal and its cap (2.4) |
 | `tail.rs`, `apply.rs`, `fold.rs` | what a leader holds until its entries apply; a committed entry, from its tail rows or its bytes; one change into its place, by `wire`'s edits (2.6) |
 | `lead.rs`, `expiry.rs`, `window.rs` | leadership and the log's end (2.7); a row's end (SURFACE 5.13); the take and the reads as of it (2.4) |
-| `node.rs`, `line.rs`, `link.rs`, `route.rs`, `relay.rs`, `sessions.rs`, `live.rs`, `fresh.rs`, `tape.rs`, `hub.rs`, `hub/`, `handoff.rs`, `machines.rs`, `consensus/` | Node above the groups (2.10) |
+| `node.rs`, `line.rs`, `link.rs`, `route.rs`, `relay.rs`, `checks.rs`, `sessions.rs`, `live.rs`, `retell.rs`, `fresh.rs`, `tape.rs`, `hub.rs`, `hub/`, `handoff.rs`, `machines.rs`, `consensus/` | Node above the groups (2.10) |
 | `members.rs`, `home.rs`, `found.rs`, `heal/`, `stop.rs`, `quiet.rs`, `watch.rs`, `snap.rs`, `repair.rs`, `version.rs` | slice 2's kernel halves, each a pure state with its own tests (HEAL 2). Node runs `quiet.rs` beside each copy (`consensus/hush.rs`) and keeps a table of `members.rs` (`machines.rs`); it calls none of the others yet |
 
 **The dials** and their first values: `CHUNK` 1,024 places; the index's 64 tables of 8 slots at the start, each doubling alone once past half full; `HOME` 1 kept answer in the stream's own record.
@@ -147,7 +147,7 @@ The flags of word 4: the row is there as applied (`pa`) and at the log end (`pe`
 
 **Why words and not bytes.** Only the group's own kernel thread reads the store: a main-thread read is a kernel input (SHELL 2.8). Words keep the way open to a reader on another thread, with atomic words and no lock (ROWSTORE part 2; V5-58). PK8 pins what they cost (5.6). To pack little, a key is packed once an ask (`KeyWords`) and compared word by word, and a write touches only the words its bytes cover.
 
-**A field write in place.** Where every step of the path walks into an object that holds the field, `wire::edit::leaf_span` says where the old leaf sits. A new leaf of the same length is written over it; one of another length is spliced in. Every other write runs `set_at` and sets the whole value, a path through an array among them. `leaf_span` makes `set_at`'s checks in the same order, so the row, the answer and each refusal are always `set_at`'s. It is `wire`'s, since the kernel's wall bars addresses.
+**A field write in place.** Where the path leads through objects and arrays to a leaf that is there, `wire::edit::set_or_span` says where the leaf sits. A new leaf of the same length is written over it; one of another length is spliced in. For every other write it makes the whole row. `set_at` is the same function with the splice made, so the row, the answer and each refusal are always its own. It is `wire`'s, since the kernel's wall bars addresses.
 
 **What changes nothing.** A field write, a field remove or a whole remove on a row that is not there changes nothing, not even the version, and makes no notice. So does a field edit that `wire` refuses.
 
@@ -162,6 +162,7 @@ A **kernel fault** or a **caller's fault** is a panic that names the fault, with
 | `Asks` | E2, E4 | warms every ask's key, then judges them in order |
 | `Call` | E2 | one call, in arrival order between steps of `Asks`. Its slot and partition come from `CallAsk.rows`: a list already walked, or with no step, is a caller's fault. The kernel reads no method and no argument; the caller finds its call by the `Reply` in `CallUp` |
 | `Step` | E3 | one question of a step (SHAPES 10.2), read strictly before anything changes. 2.5, "Steps", has the caller's faults. A root call's end never comes here: Node answers it itself |
+| `Look`, `Refuse` | E1 | writes the app checks ([RULES.md](../../spec/RULES.md) 3; `check.rs`): a look tries asks of one slot at the log end, says each row they change, and puts all of it back; a refusal by the check goes past the stream's check, as any final one |
 | `Seal { clock }` | E5 | on a leader whose batches all have their place, logs the expiry of each row whose end has passed, with an open batch or none (2.5, "Rows with an end"). Then closes the open batch, if it holds a record. Its writer time is the clock, or the last batch's if that is later (`writer-time.3`) |
 | `Appended`, `Dropped` | E5 | the sealed batch's index and term; or Raft dropped the newest sealed batch (2.7) |
 | `Committed` | E6 | sends the answers that waited (2.6) |
@@ -225,12 +226,13 @@ Past step 5 only writes go on. Step 6 reads the ask's form and the row's shape, 
 | what the judge leaves out for anything but a name of its path | left out |
 | on a resource that keeps no rows, anything but a whole-row set with no guard, op, ttl or tie (A resource that keeps no rows, below) | `no-rows` (`stream-rows.1`) |
 | `__proto__` at any step of the path | `bad-key` (`shape-rule.2`) |
-| a ttl on a field write, on an op on a field, or on a merge | `field-ttl` (`field-records.2`) |
+| a ttl on a field write, on an op on a field, or on a merge or a push | `field-ttl` (`field-records.2`) |
 | a ttl before the term's first seal | `retry` |
 | the path names one of the other eleven names of `Object.prototype` | left out |
 | more than an empty batch could hold | `too-large` |
 | a `lock` guard whose token is below the fence at the log end | `fenced` with the fence (`fence-tokens.1`) |
 | a field write below bytes by a name that is not an index or `length` | `bad-shape` (`shape-rule.3`) |
+| a parent on the path that is not there | `absent-path` (`shape-rule.1`) |
 | a parent on the path that cannot hold the step | `bad-shape` or `sparse-hole` (`shape-rule.2`) |
 | a field write to a row not there | `absent-row` (`judged-writes.6`) |
 
@@ -241,21 +243,22 @@ Then:
 
 A left-out ask must change nothing, not even the mark. That is why the first row of step 6 comes before `bad-key`: a resend refused `bad-key` is logged.
 
-**Left out** means the internal code 255 (`LEFT_OUT`): refused at once after step 4, no record. Node sends it as `bad-shape` on a session's first send, and else sends no answer (V5-61). It covers an insert or a change with `at`; a count that does not match the writes given; a mark flag (bit 6) that does not match the stream's bit 63, or a mark in a batch; an op whose operand or bound is not a number; a touch with a ttl of 0; a merge on a field, with no key, or inside a batch; a room write whose value is not an object; a write that would nest past 60; and the eleven names.
+**Left out** means the internal code 255 (`LEFT_OUT`): refused at once after step 4, no record. Node sends it as `bad-shape` on a session's first send, and else sends no answer (V5-61). It covers an insert or a change with `at`; a count that does not match the writes given; a mark flag (bit 6) that does not match the stream's bit 63, or a mark in a batch; an op whose operand or bound is not a number, or a `now`'s not a whole one from 0 to 2^53 - 1, its sum past it too; a push of no array or of none; a touch with a ttl of 0; a merge on a field, or with no key; a room write whose value is not an object; a write that would nest past 60; and the eleven names.
 
 #### Shape rules
 
-`shape-rule.2` walks the path a step at a time (`wire::edit::shape_at`). The first parent that refuses decides:
+`shape-rule.1` and `.2` walk the path a step at a time (`wire::edit::shape_at`). The first parent that refuses decides:
 
 | Parent | A field write | A field remove |
 |---|---|---|
 | object | goes on | goes on |
-| absent, `undefined`, boolean | taken: a clean `{}` is made there | taken, changes nothing |
+| absent, `undefined` | `absent-path`: only the last step may be missing | taken, changes nothing |
+| boolean | a clean `{}` takes its place, then as an object | taken, changes nothing |
 | text, number, null | `bad-shape` | taken, changes nothing |
 | array | an index inside it, or equal to its length (an append), is taken and the array kept; any other step is `bad-shape` | its own index or `length` as the last step is `sparse-hole`; else taken |
-| bytes | an index or `length` reads a number, so a step below that is `bad-shape`; any other name is `shape-rule.3`'s | an index inside them as the last step is taken, and spreads the others into an object (3.6); else taken, changes nothing |
+| bytes | an index inside them or `length` reads a number, so a step below that is `bad-shape`, and one below an index past them `absent-path`; any other name is `shape-rule.3`'s | an index inside them as the last step is taken, and spreads the others into an object (3.6); else taken, changes nothing |
 
-"Taken, changes nothing" still logs a remove, so the row's version moves. The rules refuse exactly what the log end refuses, so a legal write beside bytes always goes through (V5-48, V5-50, V5-59). Not built yet: `shape-rule.1`, `absent-path` for a missing parent (SURFACE 7.2 item 13).
+"Taken, changes nothing" still logs a remove, so the row's version moves. The rules refuse exactly what the log end refuses, so a legal write beside bytes always goes through (V5-48, V5-50, V5-59).
 
 #### Guards
 
@@ -306,7 +309,7 @@ A **fence** is the highest lock token the group has seen for one lock name in on
 - **The index** is its own open addressing table, keyed by SipHash-1-3 of the slot and the name under the group's key, as the stream table's is. The names sit in one arena.
 - **The test** (`fence-tokens.1`) is step 6's row after `too-large`: from the ask and the table, before any read of the row, since a fence is about the writer.
 - **The raise** (`fence-tokens.2`) comes as the write's first record is put: the fence at the log end rises to the token, and that record carries the lock, more-flags bit 2 and field 13. A remove of nothing's outcome carries it too, and of a merge's field sets only the first. The raise takes the test's probe, so a write hashes its lock's name once, a merge too: its first field set is not tested again. A refusal raises nothing and carries none. Each raise is kept with its tail row's place, so a batch or a step's question put back undoes its raises, last first, and the leader's apply from tail rows raises the applied layer with no probe. Each item sees the raises of the items before it. A record with a lock is applied alone, never in a run.
-- **The answer.** `fenced` names the fence as `current`, in a batch the fence after the put back. A logged one's kept answer names none, since a refusal's record carries no lock: a repeat is told `fenced` alone.
+- **The answer.** `fenced` names the fence as `current`, in a batch the fence after the put back. A logged one's kept answer names none, since a refusal's record carries no lock: a repeat's names the fence as it stands (`retell.rs`).
 - **The bytes** of a lock (`lock_more`) are reckoned at the cap for a single write, a batch's item, a step's write and a touch.
 - **A marked write** refused `fenced` is never logged, a resend's included, so its mark does not rise (V5-20 item 16).
 
@@ -322,7 +325,11 @@ An ask of two writes or more is judged as one, all or none (`writer-judging.6`; 
 
 Both are expanded by the judge into records it makes itself, judged as a batch's items on the same undo, so they land in one entry or not at all. The answer is the last record's version, with no value (SURFACE 5.9).
 
-**A merge** (`field-records.1`): on an object, one field set a key of the operand, in its order; on a row not there, the operand as the whole row; on any other value, `conflict`. Its guard is judged once, on the row. The row is read once: at one step on an object no shape rule can refuse, so the sets read nothing. It is reckoned a record a key. Not built yet: a merge inside a batch (SURFACE 7.2 item 17).
+**A merge** (`field-records.1`): on an object, one field set a key of the operand, in its order; on a row not there, the operand as the whole row; on any other value, `conflict`. Its guard is judged once, on the row. The row is read once: at one step on an object no shape rule can refuse, so the sets read nothing. It is reckoned a record a key.
+
+**A push** (SURFACE 5.6 pick 15) goes the same way (`Group::expand`): on an array, one field set an item, at the index past the last; on what is missing, its operand whole; on any other value, `conflict`. Its answer is the new length.
+
+**In a batch or a step** either gives its records to the batch around it and starts none of its own, so the put back is that one's, and only its last record is an entry of the batch's list (`Taken::part`).
 
 **A room write** (`room-write.1`, `.2`): a set of each row given, in the order given, then a remove of each row the room holds at the log end that was not given. A given row that is `undefined` refuses it all `unencodable`. The held rows are found by a walk of every row of the group (SURFACE 7.2 item 18). The removes are reckoned as they are made. If the batch fills, all is put back: `room-too-large` if an empty batch could not hold it, else it waits for the seal. One that makes no record logs one outcome record, and answers with that record's own version.
 
@@ -397,13 +404,13 @@ A resource opened with `rows: false`, which API.md calls a stream (SURFACE 5.18)
 |---|---|---|---|
 | sent again by the client | `moved`, `gap`, `retry` | none | at once |
 | the caller's or left out | `forbidden`, `LEFT_OUT` | none | at once |
-| final | `conflict`, `absent-row`, `bad-shape`, `bad-key`, `no-rows`, `sparse-hole`, `too-large`, `field-ttl`, `cross-partition`, `unencodable`, `room-too-large` | a first send's: none. A resend's, or a marked write's on any copy: an outcome record with its code | with no record, it rests on the log end; with one, at its commit |
+| final | `conflict`, `absent-row`, `absent-path`, `bad-shape`, `bad-key`, `no-rows`, `sparse-hole`, `too-large`, `field-ttl`, `cross-partition`, `unencodable`, `room-too-large` | a first send's: none. A resend's, or a marked write's on any copy: an outcome record with its code | with no record, it rests on the log end; with one, at its commit |
 
 A first send is copy 0 (`client-sessions.7`). A resend's refusal is logged so that every copy of the ask gets the same answer though the row changes; the slot's mark then covers it. `too-large` is not logged when even the row's steps could not fit a batch, nor for a call.
 
 **To rest on the log end** is to wait for the open batch if it holds records, else for the newest batch not yet committed, else to go at once.
 
-**A repeat** gets its kept answer once that has committed, or `skipped` once it is no longer kept (`stream-numbers.8`). A kept answer is a code and one version. So a repeat of an op carries no result, and a repeat of a batch only its last write's version (the owner's: SURFACE 7.3 items 12 and 16). A copy of a taken call is `skipped`, once the take record commits.
+**A repeat** gets its kept answer once that has committed, or `skipped` once it is no longer kept (`stream-numbers.8`). A kept answer is a code and one version. What the first answer said past it, an op's result, a batch's list, a refused batch's item or a `fenced`'s fence, is read back from the entry of its records (`retell.rs`; SURFACE 5.8 pick 16). A copy of a taken call is `skipped`, once the take record commits.
 
 #### What is kept
 
@@ -438,7 +445,7 @@ A drop is 2.7's.
 
 Two cuts that read the name only when the ask's own stream has a live run were built, counted and taken out. The first cost a plain write more with link-time optimisation. The second saved 158 to 284 instructions an ask at 1 to 64 running calls and cost 226 more at 256; 5.6's rule cannot keep it, since PK1's frame runs no call. Whether to take it is 7.3 item 17.
 
-This section is held by `tests/judge.rs`, `calls.rs`, `step.rs`, `step_end.rs`, `steps_alone.rs`, `run_stream.rs`, `lapse.rs`, `values.rs`, `batches.rs`, `expand.rs`, `ttl.rs` and `cap.rs`, by Node's door row in `tests/node.rs`, and against the plain model by the runs of `crates/sim/src/beside.rs`. `mix.rs` and `mix_calls.rs` hold it to a plain model of their own, `tests/mixes/`.
+This section is held by `tests/judge.rs`, `calls.rs`, `step.rs`, `step_end.rs`, `looks.rs`, `steps_alone.rs`, `run_stream.rs`, `lapse.rs`, `values.rs`, `batches.rs`, `expand.rs`, `now_push.rs`, `ttl.rs` and `cap.rs`, by Node's door row in `tests/node.rs`, and against the plain model by the runs of `crates/sim/src/beside.rs`. `mix.rs` and `mix_calls.rs` hold it to a plain model of their own, `tests/mixes/`.
 
 ### 2.6 The tail
 
@@ -574,7 +581,7 @@ A server folds a field edit into bytes, and a client folds the same record throu
 
 The version moves even when the value does not (`row-version.1`).
 
-**Where the laws are not enough**, the judge refuses the write before it reaches the fold (`shape-rule.2`, `.3`; 2.5, "Shape rules"). One of its refusals, `sparse-hole`, stands where `data` 5 throws.
+**Where the laws are not enough**, the judge refuses the write before it reaches the fold (`shape-rule.1` to `.3`; 2.5, "Shape rules"). One of its refusals, `sparse-hole`, stands where `data` 5 throws.
 - Two edges are taken and copied from `data` 5. A write to an index inside an array, or at its end, keeps the array. A write below bytes at an index or `length` spreads the bytes into keys `0`, `1`, and on, with their numbers; so does a remove of one of the numbers, for those left. The keys nest one deeper than the bytes did, so where that passes 60 the remove is `bad-shape`, logged on a resend: no copy could read a record of that row, and a client sends such a remove, since the row alone shows it.
 - A step by one of the other eleven names of `Object.prototype` is left out, with the internal code (7.3 item 11). It is not copied, because `data` 5 reads a step as a JavaScript property: an inherited name reads what the prototype holds, so the two sides would split, and engines differ in it. `wire`'s edits refuse those names themselves too (`Refused::Inherited`).
 
@@ -622,6 +629,7 @@ An off form is a block (skipped), a guard (lets all through) or a value (the pla
 | `row-store.4` | `window.rs` | block: no notice at a listened take |
 | `shape-rule.3` | `end_value.rs` | guard: the field write is taken |
 | `shape-rule.2` | `judge.rs` | guard: the write or the remove is taken |
+| `shape-rule.1` | `end_value.rs` | guard: the write is taken, and the apply's fold makes a clean `{}` for the parent |
 | `stream-numbers.12` | `step.rs` | value: the call's stream and number |
 | `stream-numbers.13` | `step.rs` | guard: a late question judged, while the copy leads |
 | `writer-judging.9` | `step.rs` | guard: no guard check on a step's write |
@@ -847,7 +855,6 @@ What this page designs is built, but for:
 
 - the cuts owed for PK1, PK2, PK3 and PK6, due by the first release (V5-63; 7.2);
 - the warming of the apply from bytes, and rules that give room back (7.2);
-- `shape-rule.1`, and a merge inside a batch (SURFACE 7.2 items 13 and 17);
 - the read of system records in a group's log, which comes with healing (7.2; HEAL 6);
 - the drop of a window that grows past a set size, `row-store.8` (HEAL 2.16);
 - the counting allocator, if the owner allows it (7.3 item 12).
