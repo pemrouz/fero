@@ -1,8 +1,10 @@
 //! The root several servers share (spec/DISK.md 5.1), under the Rust driver.
 //! `shared-root` is green under both thread settings and reaches each case.
 //! Each plant is red on the seed named, by the monitor named. `root-gone` ends
-//! with the deleted tables alone unsettled on every seed, and no other
-//! monitor is red. One test, so one rule is off at a time in this process.
+//! on every seed with what was deleted alone unsettled: a table whose folder
+//! went, or, where `data/` went whole and each table is founded anew, the
+//! driver's own clients. No other monitor is red. One test, so one rule is off
+//! at a time in this process.
 
 use core::panic::AssertUnwindSafe;
 use sim::exec::Exec;
@@ -100,11 +102,11 @@ fn a_shared_root_is_green_and_each_plant_is_red_by_name() {
         }
         for seed in 1..=10 {
             let got = run(FullConfig::ROOT_GONE, setting, seed, None, NONE, &mut gone);
-            wants(
-                format!("root-gone {} seed {seed}", setting.name()),
-                got,
-                Some(("monitor: finish: a deleted ", "left it unsettled")),
-            );
+            // `data/` whole: the servers settle, and the driver's clients do not.
+            let whole = got.as_ref().is_some_and(|t| t.contains("a deleted data/"));
+            let (what, unsettled) = if whole { ("data/", "ticks: client ") } else { ("folder", " is Broken") };
+            let starts = format!("monitor: finish: a deleted {what} left it unsettled");
+            wants(format!("root-gone {} seed {seed}", setting.name()), got, Some((&starts, unsettled)));
         }
     }
     let none = &mut Reach::new();
@@ -150,8 +152,7 @@ fn a_shared_root_is_green_and_each_plant_is_red_by_name() {
     for what in cases {
         assert!(reach.get(what).is_some_and(|n| *n > 0), "{what} not reached: {reach:?}");
     }
-    for what in ["gone", "refused"] {
+    for what in ["gone", "refused", "refounded"] {
         assert!(gone.get(what).is_some_and(|n| *n > 0), "{what} not reached: {gone:?}");
     }
-    assert_eq!(gone.get("refounded"), None, "a deleted table founded again");
 }

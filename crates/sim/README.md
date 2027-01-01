@@ -66,7 +66,7 @@ Unit tests sit beside the code they test: the order of the executive's steps, th
 | `full_plants.rs` | each rule `base` and `pace` can plant, switched off in turn, is caught by the monitor its row names |
 | `full_short.rs` | `short`'s seeds 1 to 20 green under both settings, with writes refused `disk-full` among them |
 | `full_pace.rs` | `pace`'s seeds 1 to 30 green under three settings, with frames held and cut, sockets full, the storm, forms 13 and 14, and skips; `skip` and `credit` red on their plants |
-| `full_root.rs` | `shared-root`'s seeds 1 to 40 green under both settings, each case reached; each plant red by name; `root-gone` red at its end for the tables deleted, and by no other monitor |
+| `full_root.rs` | `shared-root`'s seeds 1 to 40 green under both settings, each case reached; each plant red by name; `root-gone` red at its end for a table whose folder went, or for the driver's clients where `data/` went whole, and by no other monitor |
 | `kernel_beside/` | seeded steps given to the kernel and to a plain model of each copy: judgements, answers, rows, log ends and batches alike, through gains, losses, drops, cuts and restarts, and between a seal and its append; what a take tells, and each row as a read then shows it. `switches.rs` holds which of the kernel's rules, switched off, turn the runs red |
 | `plain_shapes.rs`, `step_readers.rs`, `slot.rs` | the plain codec against `wire`'s golden files; it and `wire` take and refuse the same questions of a step; `sim`'s slot is SHAPES's |
 | `rules.rs` | the walls below |

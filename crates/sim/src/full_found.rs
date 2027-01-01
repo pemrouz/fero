@@ -29,6 +29,8 @@ pub(crate) struct Objects {
     files: Vec<BTreeMap<String, Dir>>,
     /// `one-id`: the id each name opened with first, on any server.
     opened: BTreeMap<String, [u8; 16]>,
+    /// The ids of a root gone whole, which the lives begun on it still have.
+    before: BTreeMap<String, [u8; 16]>,
 }
 
 impl Objects {
@@ -49,9 +51,25 @@ impl Objects {
         a.id
     }
 
-    /// The id the store holds for `name`, once one is created.
-    pub(crate) fn stored(&self, name: &str) -> Option<[u8; 16]> {
-        self.stored.get(name).copied()
+    /// A root alone founds `name` with its candidate `id` and asks no store
+    /// (spec/DISK.md 2.9): one id, however often its takers begin.
+    pub(crate) fn founds(&mut self, name: &str, id: [u8; 16]) {
+        let first = *self.stored.entry(String::from(name)).or_insert(id);
+        assert!(first == id, "monitor: one-id: a root founds {name} with id {id:02x?}, after {first:02x?}");
+    }
+
+    /// The root that held `name` is gone whole: its next id is another's.
+    pub(crate) fn forget(&mut self, name: &str) {
+        self.before.extend(self.stored.remove_entry(name));
+        self.opened.remove(name);
+    }
+
+    /// The id the store holds for `name`, all zeros before one is created;
+    /// or with `gone` the one it had on the root gone whole, as a life still
+    /// up on it knows it.
+    pub(crate) fn id(&self, name: &str, gone: bool) -> [u8; 16] {
+        let ids = if gone { &self.before } else { &self.stored };
+        ids.get(name).copied().unwrap_or_default()
     }
 
     /// `machine`'s id files at a boot, rising by name, each with what its
@@ -83,12 +101,16 @@ impl FullWorld {
     /// created.
     #[must_use]
     pub fn id(&self, name: &str) -> [u8; 16] {
-        self.objects.stored(name).unwrap_or_default()
+        self.objects.id(name, false)
     }
 
     /// `one-id` at `server`'s open of `name` with `id`; the monitor
     /// learns `#sessions`' id from it.
     pub(crate) fn opened(&mut self, server: u32, name: &str, id: [u8; 16]) {
+        // What a life still up opens of a root gone whole went with it.
+        if self.root.gone(server) {
+            return;
+        }
         self.objects.opened(server, name, id);
         if name == "#sessions" {
             self.monitor.sessions_opened(id);

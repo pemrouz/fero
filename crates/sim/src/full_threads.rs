@@ -21,7 +21,6 @@
 
 use crate::exec::Out;
 use crate::full::{disk_id, disks, members, room_for, Form, FullWorld, In, Msg, Srv, Thr};
-use crate::full_found::Objects;
 use crate::full_monitor::{self, Seen};
 use crate::num::{ix, ix64, len32, len64};
 use crate::rng::mix;
@@ -708,6 +707,7 @@ impl FullWorld {
         }
         let mut plan = Plan::default();
         let mut owed = BTreeSet::new();
+        let id = |name: &str| self.objects.id(name, self.root.gone(server));
         for p in &parts.messages {
             let body = parts.body(&bytes, p);
             let routed = s.hub.router.route(link, p.verb, p.flags, body);
@@ -726,7 +726,7 @@ impl FullWorld {
                 plan.noted.push((u32::try_from(to).expect("full: a thread of the server"), true));
             }
             if p.ask.is_some() && !member {
-                plan.asks.push((p.number, seat(&s.numbers, &s.places, &self.objects, p.flags, body)));
+                plan.asks.push((p.number, seat(&s.numbers, &s.places, &id, p.flags, body)));
             }
             if p.verb == PING && member {
                 s.hub.pings.insert(link, seal_alone(p.verb, p.flags, body));
@@ -1034,17 +1034,17 @@ impl FullWorld {
 
 /// The thread an ask's slot names, read beside [`Router`]'s own reading
 /// (spec/SHELL.md 2.15): the front for a resource not open. A check names
-/// its resource by the id the store holds for its name.
+/// its resource by the `id` of its name.
 fn seat(
     numbers: &BTreeMap<u64, [u8; 16]>,
     places: &BTreeMap<u64, [u32; 2]>,
-    objects: &Objects,
+    id: &dyn Fn(&str) -> [u8; 16],
     flags: u8,
     body: &[u8],
 ) -> u32 {
     let mut keys = Keys::new();
     let a = read_ask(flags, body, &mut keys).expect("full: an ask routed reads");
-    let id = a.check.map_or(a.resource, |c| objects.stored(c.name).unwrap_or_default());
+    let id = a.check.map_or(a.resource, |c| id(c.name));
     let Some(two) = numbers.iter().find(|n| *n.1 == id).and_then(|n| places.get(n.0)) else { return FRONT };
     let slot = match a.kind {
         AskKind::Hint => None,

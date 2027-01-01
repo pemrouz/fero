@@ -367,6 +367,17 @@ impl Mine {
 }
 
 impl Root {
+    /// Whether the folder `server`'s life began in was deleted whole.
+    pub(crate) fn gone(&self, server: u32) -> bool {
+        self.on && self.starts[ix(self.live[ix(server)])].data != self.data
+    }
+
+    /// Whether table `name`'s folder was deleted, and not `data/` whole: the
+    /// root still knows the table, and refuses it (DISK 2.3).
+    pub(crate) fn cut(&self, name: &str) -> bool {
+        self.data == 0 && self.deleted.contains_key(name)
+    }
+
     /// The root of `seed`, its faults planned; the dials stay.
     pub(crate) fn reset(&mut self, cfg: &FullConfig, apart: bool, seed: u64) {
         let on = cfg.changes.shared();
@@ -690,6 +701,9 @@ impl FullWorld {
         }
         for name in gone.into_iter().filter(|name| what.is_none_or(|w| w == *name)) {
             let id = self.id(&name);
+            if what.is_none() {
+                self.objects.forget(&name);
+            }
             self.root.deleted.insert(name, now);
             self.applied.retain(|((r, _), _), _| *r != id);
             self.monitor.forget(id);
@@ -1156,11 +1170,11 @@ impl FullWorld {
             }
             (CREATE, _) if !self.root.looks(its, hold) => return None,
             (CREATE, _) => {
-                let id = self.objects.ask(server, a);
-                if id == a.id && self.root.deleted.contains_key(&a.name) {
+                self.objects.founds(&a.name, a.id);
+                if self.root.deleted.contains_key(&a.name) {
                     self.root.hit("refounded", 1);
                 }
-                (CREATE, id)
+                (CREATE, a.id)
             }
             (KEEP, _) => {
                 self.root.marks(server, &a.name, Mark::Kept(a.id));
@@ -1250,8 +1264,7 @@ impl FullWorld {
         if due.is_empty() || !rule!("dir-lease.8", true, off = false) {
             return true;
         }
-        let r = &self.root;
-        if r.starts[ix(r.live[ix(server)])].data != r.data {
+        if self.root.gone(server) {
             self.root_gone(server);
             return false;
         }
@@ -1390,9 +1403,10 @@ impl FullWorld {
     }
 
     /// Clauses (5) and (8) of `root`: what is still to come on the root, if
-    /// anything. With `but`, a table whose folder was deleted is let off.
+    /// anything. With `but`, a table whose folder alone was deleted is let
+    /// off.
     pub(crate) fn root_unsettled(&self, led: &BTreeSet<([u8; 16], u16)>, but: bool) -> Option<String> {
-        let off = |name: &String| but && self.root.deleted.contains_key(name);
+        let off = |name: &String| but && self.root.cut(name);
         for (k, m) in (0u32..).zip(&self.root.mine) {
             if self.root.idle(k, self.now) {
                 return Some(format!("server {k} hangs or stops"));
