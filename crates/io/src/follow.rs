@@ -41,11 +41,11 @@ use wire::Reader;
 use crate::dir::{chain_of, segments};
 use crate::disk::{found, Handle};
 use crate::hold::{after, chained, id_of, ranges_of, Lack, Place, Reads, Standing, Takes};
-use crate::look::Eye;
+use crate::look::{Eye, Told};
 use crate::parts::{by_file, File};
 use crate::port::Taker;
 use crate::read::{head_of, whole, Head, Refusal};
-use crate::reader::{pieces, Step, Told};
+use crate::reader::{pieces, Step};
 use crate::root::word_name;
 use crate::saves::{Cursor, SavedRows};
 use crate::segment::HEAD;
@@ -123,7 +123,7 @@ struct At {
 /// What a turn gives.
 #[derive(Debug, Default)]
 pub struct Turn {
-    /// Tables every kernel thread must be told are lost, before the steps.
+    /// Groups that must be told they are lost, before the steps.
     pub lost: Vec<Told>,
     /// The next steps of restores, each with the group it names.
     pub steps: Vec<(Group, Vec<Step>)>,
@@ -135,7 +135,7 @@ pub struct Turn {
     pub failed: Option<Refused>,
 }
 
-/// A table followed, as its take left it.
+/// A group followed, as its take left it.
 enum Now {
     /// Another start's, or nobody's.
     Theirs,
@@ -161,46 +161,38 @@ impl Follower {
         self.follows.get_mut(&group).map(|f| (&mut f.files, f.upto))
     }
 
-    /// The tables lost since the last call.
+    /// The groups lost since the last call.
     pub(crate) fn lost(&mut self) -> Vec<Told> {
         mem::take(&mut self.out.lost)
     }
 
-    /// Follows the group of each restore of table `name`, asked together,
-    /// and gives each one's first steps; `None` while no start of the table
-    /// stands to be read. A restore that this follower still answers for the
-    /// group, whose copy closed since, ends first.
-    pub(crate) fn begin(&mut self, t: &Tables, name: &str, asks: &[&Restore]) -> Option<Vec<Vec<Step>>> {
-        let stands: Result<Option<Vec<Standing>>, Lack> =
-            asks.iter().map(|r| t.takes().standing(name, r.named().group)).collect();
-        let mut stands = stands.map_or(Some(Vec::new()), |s| s)?.into_iter();
-        let (mut reads, mut good) = (Reads::default(), true);
-        for r in asks {
-            self.out.steps.extend(self.follows.remove(&r.named()).map(Follow::ends));
-            let mut f = Follow::new(name, r);
-            let stood = stands.next().map(|s| self.stand(&mut f, t.takes(), s, &mut reads));
-            good &= matches!(stood, Some(Ok(true)));
-            self.follows.insert(r.named(), f);
-        }
-        if !good {
-            self.over(name, t.unfollow(name));
-        }
-        let mut steps = |r: &&Restore| {
-            let (mine, rest) = mem::take(&mut self.out.steps).into_iter().partition(|(g, _)| *g == r.named());
-            self.out.steps = rest;
-            let mine: Vec<(Group, Vec<Step>)> = mine;
-            mine.into_iter().flat_map(|(_, steps)| steps).collect()
+    /// Follows the group of restore `r`, of table `name`, and gives its first
+    /// steps; `None` while no start of the group stands to be read. A restore
+    /// that this follower still answers for it, whose copy closed since, ends
+    /// first. `reads` is of the restores of one table asked together.
+    pub(crate) fn begin(&mut self, t: &Tables, name: &str, r: &Restore, reads: &mut Reads) -> Option<Vec<Step>> {
+        let group = r.named();
+        let stands = match t.takes().standing(name, group.group) {
+            Ok(None) => return None,
+            stands => stands.ok().flatten(),
         };
-        Some(asks.iter().map(&mut steps).collect())
+        self.out.steps.extend(self.follows.remove(&group).map(Follow::ends));
+        let mut f = Follow::new(name, r);
+        let stood = stands.map(|s| self.stand(&mut f, t.takes(), s, reads));
+        self.follows.insert(group, f);
+        if !matches!(stood, Some(Ok(true))) {
+            self.over(group, t.unfollow(name, group.group));
+        }
+        let (mine, rest): (Vec<_>, Vec<_>) = mem::take(&mut self.out.steps).into_iter().partition(|(g, _)| *g == group);
+        self.out.steps = rest;
+        Some(mine.into_iter().flat_map(|(_, steps)| steps).collect())
     }
 
     /// The saved rows of `group` do not read: false when it is not followed.
     pub(crate) fn unread(&mut self, t: &Tables, group: Group) -> bool {
-        let name = self.follows.get(&group).map(|f| f.name.clone());
-        if let Some(name) = &name {
-            self.over(name, t.unfollow(name));
-        }
-        name.is_some()
+        let Some(name) = self.follows.get(&group).map(|f| f.name.clone()) else { return false };
+        self.over(group, t.unfollow(&name, group.group));
+        true
     }
 
     /// Reads on under `s`: at first the saved rows it names, unless the kernel
@@ -212,7 +204,7 @@ impl Follower {
         if id_of(s.start.table) != Some(f.restore.resource) {
             return Ok(false);
         }
-        let mut steps = vec![Step::Follows((f.name.clone(), s.address.clone()))];
+        let mut steps = vec![Step::Follows((f.name.clone(), f.group(), s.address.clone()))];
         let mut lines = ranges_of(&s.start, None);
         let mut rest = f.place.map_or_else(|| Some(lines.clone()), |p| after(&lines, p));
         if let (None, true, Some(file)) = (f.place, f.restore.anew, s.start.saved) {
@@ -241,7 +233,7 @@ impl Follower {
         Ok(true)
     }
 
-    /// One turn: each restore whose table's take is done ends, or, where
+    /// One turn: each restore whose group's take is done ends, or, where
     /// another start holds the table now, reads on under it; each holder's
     /// log is read on, up to [`TURN`] of it; and the rows read are given,
     /// in pieces of at most `cap` bytes, once a look says their hold stands.
@@ -264,7 +256,7 @@ impl Follower {
             if of.replace(group.resource) != Some(group.resource) {
                 reads = Reads::default();
             }
-            let state = t.with(&f.name, |t| match t {
+            let state = t.with(&f.name, f.group(), |t| match t {
                 Table::Taking(_) => Now::Theirs,
                 Table::Held(h) => Now::Ours(Arc::clone(h)),
                 Table::Lost => Now::Gone(false),
@@ -285,7 +277,7 @@ impl Follower {
                     none => none.map(|_| false),
                 },
                 Now::Gone(tell) => {
-                    self.out.lost.extend(tell.then(|| (f.name.clone(), String::new())));
+                    self.out.lost.extend(tell.then(|| (f.name.clone(), f.group(), String::new())));
                     self.out.steps.push(f.ends());
                     continue;
                 }
@@ -296,16 +288,15 @@ impl Follower {
             };
             match on {
                 Ok(true) => {}
-                Ok(false) => _ = over.entry(f.name.clone()).or_insert_with(|| t.holder(&f.name)),
-                Err(_) => _ = over.insert(f.name.clone(), t.unfollow(&f.name)),
+                Ok(false) => _ = over.insert(group, t.holder(&f.name, f.group())),
+                Err(_) => _ = over.insert(group, t.unfollow(&f.name, f.group())),
             }
             self.follows.insert(group, f);
         }
-        over.extend(
-            self.read(t, all, watch).into_iter().chain(self.give(t, all, cap)).map(|n| (n.clone(), t.unfollow(&n))),
-        );
-        for (name, address) in over {
-            self.over(&name, address);
+        let unread = self.read(t, all, watch).into_iter().chain(self.give(t, all, cap));
+        over.extend(unread.map(|(group, name)| (group, t.unfollow(&name, group.group))));
+        for (group, address) in over {
+            self.over(group, address);
         }
         let words: BTreeSet<u64> = self.follows.values().filter_map(|f| f.at.as_ref()).map(|at| at.word).collect();
         self.tails.retain(|word, _| words.contains(word));
@@ -319,8 +310,9 @@ impl Follower {
     }
 
     /// Reads each log on, each row to the group it is of; with `all` each is
-    /// checked to be at its end. The tables whose lines do not read.
-    fn read(&mut self, t: &Tables, all: bool, watch: &mut dyn FnMut(&Path)) -> Vec<String> {
+    /// checked to be at its end. The groups whose lines do not read, each with
+    /// its table's name.
+    fn read(&mut self, t: &Tables, all: bool, watch: &mut dyn FnMut(&Path)) -> Vec<(Group, String)> {
         let mut over = Vec::new();
         for (&word, tail) in &mut self.tails {
             let follows = &mut self.follows;
@@ -332,8 +324,8 @@ impl Follower {
             match tail.read((t.takes(), word), all, watch, &mut see) {
                 Ok(more) => self.out.more |= more,
                 Err(_) => {
-                    let on = self.follows.values().filter(|f| f.at.as_ref().is_some_and(|at| at.word == word));
-                    over.extend(on.map(|f| f.name.clone()));
+                    let on = self.follows.iter().filter(|(_, f)| f.at.as_ref().is_some_and(|at| at.word == word));
+                    over.extend(on.map(|(group, f)| (*group, f.name.clone())));
                 }
             }
         }
@@ -341,10 +333,10 @@ impl Follower {
     }
 
     /// Gives what was read and looked at. With `all` each hold is looked at.
-    /// The tables whose rows do not chain.
-    fn give(&mut self, t: &Tables, all: bool, cap: u64) -> Vec<String> {
+    /// The groups whose rows do not chain, as [`Follower::read`].
+    fn give(&mut self, t: &Tables, all: bool, cap: u64) -> Vec<(Group, String)> {
         let mut over = Vec::new();
-        for f in self.follows.values_mut() {
+        for (group, f) in &mut self.follows {
             let Some(at) = &mut f.at else { continue };
             let end = self.tails.get(&at.word).is_some_and(|tail| tail.ended);
             // A group with no line yet is told nothing: its first is on its
@@ -356,7 +348,7 @@ impl Follower {
             let look = || at.eye.holds(&*t.takes().disk).unwrap_or(false);
             if !rule!("dir-lease.8/follow", look(), off = true) {
                 (f.read, f.at) = (Default::default(), None);
-                // The table's other groups fell with it.
+                // Its holder's others may have fallen with it.
                 self.looks = 0;
                 continue;
             }
@@ -366,24 +358,19 @@ impl Follower {
             at.told |= end;
             f.upto = f.upto.max(self.tails.get(&at.word).map_or(0, |tail| tail.next - 1));
             match f.pieces(cap, if end { Ends::Now } else { Ends::More }) {
-                Some(steps) => self.out.steps.push((f.restore.named(), steps)),
-                None => over.push(f.name.clone()),
+                Some(steps) => self.out.steps.push((*group, steps)),
+                None => over.push((*group, f.name.clone())),
             }
         }
         over
     }
 
-    /// Follows `name` no more: its restores end, and it is told lost, held by
+    /// Follows `group` no more: its restore ends, and it is told lost, held by
     /// the start at `address`, so it is asked for again.
-    fn over(&mut self, name: &str, address: String) {
-        self.out.lost.push((String::from(name), address));
-        for (group, f) in mem::take(&mut self.follows) {
-            if f.name == name {
-                self.out.steps.push(f.ends());
-            } else {
-                self.follows.insert(group, f);
-            }
-        }
+    fn over(&mut self, group: Group, address: String) {
+        let Some(f) = self.follows.remove(&group) else { return };
+        self.out.lost.push((f.name.clone(), group.group, address));
+        self.out.steps.push(f.ends());
     }
 }
 
@@ -439,18 +426,20 @@ impl Follow {
         Some(pieces(rows, first, cap, end).into_iter().map(|p| Step::Boot(named, p)).collect())
     }
 
-    /// This start holds the table: the rows past the place, as its take read
+    /// This start holds the group: the rows past the place, as its take read
     /// them, end the restore. `None` when its lines do not name the place, or
     /// the table there is another's.
     fn held(&mut self, takes: &Takes, h: &Held, reads: &mut Reads, cap: u64) -> Result<Option<Vec<Step>>, Lack> {
-        let g = usize::from(self.group().min(1));
         let (id, lines) = {
-            let holds = h.holds();
-            (id_of(holds[0].start.table), holds[g].start.ranges.clone())
+            let hold = h.hold();
+            (id_of(hold.start.table), hold.start.ranges.clone())
         };
         // What the take read of them is not given again.
-        h.logs()[g].rows = None;
-        let none = h.logs()[g].saved.is_none().then_some(lines.clone());
+        let none = {
+            let mut log = h.log();
+            log.rows = None;
+            log.saved.is_none().then_some(lines.clone())
+        };
         let rest = self.place.map_or(none, |p| after(&lines, p));
         let Some(rest) = rest.filter(|_| id == Some(self.restore.resource)) else { return Ok(None) };
         self.read = Default::default();

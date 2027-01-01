@@ -31,7 +31,7 @@
 //! next write for the groups a buffer names whose fresh reads wait
 //! ([`Buffer::looks`]), with no flush for those: the segment being written
 //! still has its name, else `data/` was deleted or moved and the journal
-//! stops; then each such group's hold, by its table's [`Watch`]. A table
+//! stops; then each such group's hold, by its [`Watch`]. A group
 //! whose hold is gone is lost: every kernel thread is told ([`Said::Lost`])
 //! before a mark or an answer of that look. A round with neither looks at
 //! nothing.
@@ -73,7 +73,7 @@ use wire::tape::Group;
 use crate::clock;
 use crate::dir::Files;
 use crate::disk::Handle;
-use crate::look::Watch;
+use crate::look::{Told, Watch};
 use crate::meter::{self, Meter};
 use crate::offsets::{Due, Offsets};
 use crate::port::{Bell, Gone, PortIn, PortOut, Taker, Weigh};
@@ -231,9 +231,8 @@ pub enum Said {
     /// This group's rows are to be saved (spec/DISK.md 2.7): every line of
     /// it so far is under the mark told last.
     Save(Group),
-    /// The table of this name was lost, to the live server start at the
-    /// address, `""` for none; ahead of the marks and answers of its look.
-    Lost(String, String),
+    /// A group was lost, ahead of the marks and answers of its look.
+    Lost(Told),
     /// The journal stopped and takes no more rows.
     Stop(Stop),
 }
@@ -261,20 +260,20 @@ enum Named {
 /// start's own lines begin next, the chain number it gives next (a take's
 /// `own_from`), once the first segment is named, the offsets of the groups
 /// a take read, which the journal takes in before its next row, for a cut
-/// row's field 1, and the looks at each table held, by its id.
+/// row's field 1, and the looks at each group held.
 #[derive(Debug, Default)]
 pub struct Feed {
     place: AtomicU64,
     named: (Mutex<Named>, Condvar),
     offsets: Mutex<Offsets>,
     fresh: AtomicBool,
-    watches: Mutex<BTreeMap<[u8; 16], Arc<Watch>>>,
+    watches: Mutex<BTreeMap<Group, Arc<Watch>>>,
     /// The bytes of the newest saved rows of each table held here, by its
     /// name, group 0's first, and of all of them.
     sizes: Mutex<BTreeMap<String, [u64; 2]>>,
     saved: AtomicU64,
-    /// The tables a reader found not to be there: each looked at by the
-    /// journal's thread, which alone tells a loss, so no mark of a table
+    /// The groups a reader found not to be there: each looked at by the
+    /// journal's thread, which alone tells a loss, so no mark of a group
     /// lost comes before it.
     suspects: Mutex<Vec<Arc<Watch>>>,
 }
@@ -310,24 +309,26 @@ impl Feed {
         self.saved.fetch_add(rows.bytes.wrapping_sub(old), Ordering::Relaxed);
     }
 
-    /// `table` is held no more: its saved rows count no more.
-    fn left(&self, table: &str) {
-        let gone = self.sizes.lock().unwrap_or_else(PoisonError::into_inner).remove(table);
-        self.saved.fetch_sub(gone.into_iter().flatten().sum(), Ordering::Relaxed);
+    /// `groups` of `table` are held no more: their saved rows count no more.
+    fn left(&self, table: &str, groups: impl Iterator<Item = u16>) {
+        let mut sizes = self.sizes.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(size) = sizes.get_mut(table) else { return };
+        let gone = groups.map(|g| std::mem::take(&mut size[usize::from(g)])).sum();
+        self.saved.fetch_sub(gone, Ordering::Relaxed);
     }
 
-    /// The journal looks at the table of id `id` by `w` from here.
-    pub fn watch(&self, id: [u8; 16], w: Arc<Watch>) {
-        self.watches().insert(id, w);
+    /// The journal looks at `group` by `w` from here.
+    pub fn watch(&self, group: Group, w: Arc<Watch>) {
+        self.watches().insert(group, w);
     }
 
-    /// The journal looks at `w`'s table before its next round, or within
+    /// The journal looks at `w`'s groups before its next round, or within
     /// [`IDLE_NS`].
     pub fn suspect(&self, w: Arc<Watch>) {
         self.suspects.lock().unwrap_or_else(PoisonError::into_inner).push(w);
     }
 
-    fn watches(&self) -> MutexGuard<'_, BTreeMap<[u8; 16], Arc<Watch>>> {
+    fn watches(&self) -> MutexGuard<'_, BTreeMap<Group, Arc<Watch>>> {
         self.watches.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -794,7 +795,7 @@ impl Writer {
             }
             let up = self.take_queued();
             let suspects = std::mem::take(&mut *self.feed.suspects.lock().unwrap_or_else(PoisonError::into_inner));
-            suspects.iter().for_each(|w| self.watch(w, &[0, 1]));
+            suspects.iter().for_each(|w| self.watch(w, w.groups()));
             if let Err(stop) = self.look_for_reads() {
                 self.give(Said::Stop(stop));
                 return;
@@ -1180,18 +1181,18 @@ impl Writer {
         due.dedup();
         for g in due {
             // Not looked at under the lock, which a table's take waits for.
-            let Some(w) = self.feed.watches().get(&g.resource).cloned() else { continue };
-            self.watch(&w, &[g.group]);
+            let Some(w) = self.feed.watches().get(g).cloned() else { continue };
+            self.watch(&w, [g.group]);
         }
         Ok(())
     }
 
-    /// One look at `groups` of the table `w` watches: lost, every thread is
-    /// told.
-    fn watch(&mut self, w: &Watch, groups: &[u16]) {
-        if !w.lost() && !groups.iter().all(|&g| w.holds(g)) {
-            self.feed.left(w.table());
-            let lost = Said::Lost(w.table().into(), w.holder());
+    /// One look at `groups` of those `w` watches: lost, every thread is told.
+    fn watch(&mut self, w: &Watch, groups: impl IntoIterator<Item = u16>) {
+        if !w.lost() && !groups.into_iter().all(|g| w.holds(g)) {
+            self.feed.left(w.table(), w.groups());
+            let of = w.groups().next().unwrap_or(0);
+            let lost = Said::Lost((w.table().into(), of, w.holder()));
             w.lose(|| self.give(lost));
         }
     }
@@ -1338,10 +1339,10 @@ mod tests {
         Row { chain, group: G, body: RowBody::Entry { index, term: 1, batch } }
     }
 
-    /// The saved rows a server waits for are those of the tables it holds:
-    /// each group's newest, and none of a table that left.
+    /// The saved rows a server waits for are those of the groups it holds:
+    /// each one's newest, and none of a group that left.
     #[test]
-    fn a_table_that_left_counts_no_saved_rows() {
+    fn a_group_that_left_counts_no_saved_rows() {
         let feed = Feed::default();
         let rows = |group, bytes| {
             let file = wire::start::Saved { hold: 1, word: 1, index: 1, term: 1 };
@@ -1351,7 +1352,9 @@ mod tests {
             feed.sized(table, &r);
         }
         assert_eq!(feed.saved.load(Ordering::Relaxed), 20);
-        feed.left("a");
+        feed.left("a", 1..2);
+        assert_eq!(feed.saved.load(Ordering::Relaxed), 17);
+        feed.left("a", 0..2);
         assert_eq!(feed.saved.load(Ordering::Relaxed), 5);
     }
 

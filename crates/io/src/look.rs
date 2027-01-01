@@ -6,9 +6,9 @@
 //! hold and deletes this one between the two is missed. Any other answer,
 //! an error of the disk's too, says the hold is lost.
 //!
-//! [`Watch`] is a table's looks for the journal's thread, which makes them
-//! after a flush and before its marks, and before it answers a fresh read
-//! (`journal.rs`).
+//! [`Watch`] is the looks at a group held for the journal's thread, which
+//! makes them after a flush and before its marks, and before it answers a
+//! fresh read (`journal.rs`).
 
 use std::io;
 use std::path::PathBuf;
@@ -46,20 +46,26 @@ impl Eye {
     }
 }
 
-/// A table this start holds, as the journal's thread looks at it.
+/// A group lost, as its kernel thread is told (spec/DISK.md 2.3, 2.10): its
+/// table's name, its number, group 0's for a table held whole, and the
+/// address of the live server that holds it, `""` for none or a broken one.
+pub type Told = (String, u16, String);
+
+/// A group this start holds, as the journal's thread looks at it: both of
+/// a table held whole.
 #[derive(Debug)]
 pub struct Watch {
     takes: Takes,
     table: String,
-    /// Each group's.
-    eyes: Vec<Eye>,
+    /// Each group, and its hold's.
+    eyes: Vec<(u16, Eye)>,
     lost: Mutex<bool>,
 }
 
 impl Watch {
-    /// The looks at `table`, held by `takes`.
+    /// The looks at the groups of `table` in `eyes`, held by `takes`.
     #[must_use]
-    pub fn new(takes: Takes, table: &str, eyes: Vec<Eye>) -> Watch {
+    pub fn new(takes: Takes, table: &str, eyes: Vec<(u16, Eye)>) -> Watch {
         Watch { takes, table: String::from(table), eyes, lost: Mutex::new(false) }
     }
 
@@ -69,26 +75,31 @@ impl Watch {
         &self.table
     }
 
+    /// The groups, rising.
+    pub fn groups(&self) -> impl Iterator<Item = u16> + '_ {
+        self.eyes.iter().map(|(g, _)| *g)
+    }
+
     /// One look at group `g`'s hold.
     #[must_use]
     pub fn holds(&self, g: u16) -> bool {
-        self.eyes.get(usize::from(g)).is_some_and(|e| e.holds(&*self.takes.disk).unwrap_or(false))
+        self.eyes.iter().any(|(of, e)| *of == g && e.holds(&*self.takes.disk).unwrap_or(false))
     }
 
-    /// The address of the live server start that holds the table now, `""`
-    /// when none is seen.
+    /// The address of the live server start that holds one of the groups
+    /// now, `""` when none is seen.
     #[must_use]
     pub fn holder(&self) -> String {
-        self.takes.holder(&self.table).map(|h| h.address).unwrap_or_default()
+        self.groups().find_map(|g| self.takes.holder(&self.table, g)).map(|h| h.address).unwrap_or_default()
     }
 
-    /// Whether the table was lost.
+    /// Whether the groups were lost.
     #[must_use]
     pub fn lost(&self) -> bool {
         *self.lost.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Loses the table, once `tell` told every kernel thread: who sees it
+    /// Loses the groups, once `tell` told every kernel thread: who sees them
     /// lost ([`Watch::lost`]) answers a thread that was told already.
     pub fn lose(&self, tell: impl FnOnce()) {
         let mut lost = self.lost.lock().unwrap_or_else(PoisonError::into_inner);

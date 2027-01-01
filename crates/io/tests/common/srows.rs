@@ -69,7 +69,7 @@ use wire::tape::{kind, Event};
 use super::fault::{FaultDisk, World};
 use super::jr::Opened;
 use super::server::{self, leads, load_while_turning, open, ports, turn_all, turn_until, Halts};
-use super::{open_as, tape_files, who, who_ns2, Row, Scratch, DIALS};
+use super::{open_as, take_table, tape_files, who, who_ns2, Row, Scratch, DIALS};
 use crate::check;
 
 /// The rows on one server's threads, or on three servers' in one process.
@@ -329,7 +329,9 @@ impl WaitingTake {
                     w.store(true, Ordering::Release);
                 }
             };
-            o.takes.take("orders", &|| o.own_from(), &told).map(|_| ()).map_err(|e| format!("the starter's take: {e}"))
+            take_table(&o.takes, "orders", &|| o.own_from(), &told)
+                .map(|_| ())
+                .map_err(|e| format!("the starter's take: {e}"))
         });
         let take = WaitingTake { waited, thread };
         let end = Instant::now() + Duration::from_secs(30);

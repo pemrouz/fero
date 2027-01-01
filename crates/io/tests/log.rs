@@ -120,16 +120,11 @@ fn reader(m: &mut Machine, dials: JDials) -> (Arc<FaultDisk>, Opened, Journal, J
     let tables = Tables::new(o.takes.clone(), j.feed(), &[(name.into(), id)]);
     tables.want(name).unwrap();
     let end = Instant::now() + Duration::from_secs(10);
-    let held = loop {
-        if let Some(held) = tables.held(name) {
-            break held;
-        }
+    while (0..2).any(|g| tables.held(name, g).is_none()) {
         assert!(Instant::now() < end, "the table's take never ended");
         thread::sleep(Duration::from_millis(1));
-    };
-    if held.holds()[0].start.table == Table::None {
-        o.takes.mark(name, &mut held.holds(), Table::Kept(id)).unwrap();
     }
+    tables.mark(name, Table::Kept(id)).unwrap();
     (disk, o, j, JournalReader::new(tables, dials.piece))
 }
 
@@ -802,11 +797,12 @@ fn a_table_lost_and_taken_again_is_read_whole_and_replays() {
     led(&own, &mut room);
     writes(&own, 0, [3, 4], &mut room);
     read(&own, 4, &mut room);
-    // The other's hold of group 0 above, as its take makes it first: a look
-    // at rest tells this one that it lost the table, and it asks for it
-    // again, its hold of group 1 never let go.
-    let hold = |n: u64| dir.path().join(format!("data/orders/0/hold-{n}"));
-    std::fs::write(hold(3), format!("fero-hold 1 word={:016x} made=1\n", other.word())).unwrap();
+    // The other's hold of each group above, as a take makes it: a look at
+    // rest tells this one that it lost them, and it asks for them again.
+    let hold = |g: u16, n: u64| dir.path().join(format!("data/orders/{g}/hold-{n}"));
+    for g in 0..2 {
+        std::fs::write(hold(g, 3), format!("fero-hold 1 word={:016x} made=1\n", other.word())).unwrap();
+    }
     assert!(turn_all(&[&own], &mut room, 10_000, || own.why("orders").is_some()), "it never lost the table");
     open(&other, "orders");
     led(&other, &mut room);
@@ -817,7 +813,7 @@ fn a_table_lost_and_taken_again_is_read_whole_and_replays() {
     writes(&own, 0, [7, 8], &mut room);
     read(&own, 8, &mut room);
     assert!(own.stop(), "a clean stop");
-    assert!(hold(5).exists(), "the table was not taken again");
+    assert!((0..2).all(|g| hold(g, 5).exists()), "the table was not taken again");
     assert!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
     let lives = replay_dir(dir.path()).unwrap();
     assert!(lives.iter().all(|l| matches!(l.1, Replayed::Same(k) if k > 0)), "{lives:?}");

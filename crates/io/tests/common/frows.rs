@@ -25,7 +25,7 @@ use super::fault::FaultDisk;
 use super::jr::{self, Machine, Opened, Rows, GA, GB, JD};
 use super::jrows::{flip, offset_of, write_all};
 use super::trows::save_file;
-use super::{Row as TableRow, ADDRESS};
+use super::{mark_table, restores, take_table, Row as TableRow, ADDRESS};
 use crate::check;
 
 pub const FOLLOWER_ROWS: &[(&str, TableRow)] = &[
@@ -82,9 +82,9 @@ impl Holder {
         let start = Start { next: o.next, ..Start::default() };
         let j = Journal::start(o.files(), start, dials).map_err(|e| e.to_string())?;
         let feed = j.feed();
-        let mut t = o.takes.take(NAME, &|| feed.place(), &|_| {}).map_err(|e| format!("a take: {e}"))?;
+        let mut t = take_table(&o.takes, NAME, &|| feed.place(), &|_| {}).map_err(|e| format!("a take: {e}"))?;
         if t.holds[0].start.table == Table::None {
-            o.takes.mark(NAME, &mut t.holds, Table::Kept(id)).map_err(|e| e.to_string())?;
+            mark_table(&o.takes, NAME, &mut t.holds, Table::Kept(id)).map_err(|e| e.to_string())?;
         }
         let rows = Rows::from(o.next);
         Ok(Holder { k, life: m.words.len(), o, holds: t.holds, j, rows })
@@ -115,7 +115,8 @@ impl Holder {
         let file = Saved { hold, word: m.words[self.life - 1], index, term: 1 };
         let takes = &self.o.takes;
         let rows = save_file(&takes.folder(NAME, g.group), takes.member, g, file, mark);
-        let named = takes.saved(NAME, &mut self.holds, &rows, (1, 1)).map_err(|e| e.to_string())?;
+        let named =
+            takes.saved(NAME, &mut self.holds[usize::from(g.group)], &rows, (1, 1)).map_err(|e| e.to_string())?;
         check!(named, "the saved rows are not named");
         Ok(())
     }
@@ -179,7 +180,7 @@ impl Follower {
     fn restores(&self) -> Result<Vec<Vec<Step>>, String> {
         let r = |g| Restore { resource: G0.resource, last: 0, group: Some(g), anew: true };
         let (r0, r1, mark) = (r(0), r(1), self.j.durable());
-        answered("the restores", || self.reader.restores(&[(&r0, mark), (&r1, mark)]))
+        restores(&self.reader, &[(&r0, mark), (&r1, mark)]).map_err(|e| e.to_string())
     }
 
     /// Asks both groups' restores and takes their first steps in.
@@ -193,8 +194,8 @@ impl Follower {
         let got = &mut self.got[usize::from(g.group)];
         for s in steps {
             match s {
-                Step::Follows((name, address)) => {
-                    check!(name == NAME, "{g:?} follows {name}");
+                Step::Follows((name, of, address)) => {
+                    check!(name == NAME && of == g.group, "{g:?} follows {name}");
                     got.follows.push(address);
                 }
                 Step::Boot(of, p) => {
@@ -418,7 +419,7 @@ fn a_hold_with_no_start_yet_is_not_followed() -> Result<(), String> {
     let o = m.opened(&d).map_err(|e| e.to_string())?;
     let start = d.pause(&[Op::Rename], "start-2-*.new");
     thread::scope(|s| {
-        let b = s.spawn(|| o.takes.take(NAME, &|| o.own_from(), &|_| {}).map(|_| ()));
+        let b = s.spawn(|| take_table(&o.takes, NAME, &|| o.own_from(), &|_| {}).map(|_| ()));
         check!(start.arrived(), "the second start writes no start file");
         m.world.run(5000, 6000);
         let late = a.rows.entries(G0, 2, 100);
@@ -474,16 +475,22 @@ fn another_table_in_the_folder_ends_the_restore() -> Result<(), String> {
         let held = f.d.pause(&[Op::HardLink], "hold-*");
         f.asks()?;
         f.gives(&all, Ends::Now)?;
+        // Its take looks at the folder before the delete and after the other
+        // table is there: one that it finds gone is refused (DISK 2.3).
+        let looks = f.d.pause(&[Op::OpenRead], "0");
+        check!(looks.arrived(), "its take looks no more");
         fs::remove_dir_all(a.o.takes.table(NAME)).map_err(|e| e.to_string())?;
         fs::remove_file(m.path(&format!("data/#held/{NAME}"))).map_err(|e| e.to_string())?;
         a.dies(&m);
         let mut b = Holder::start_as(&mut m, 2, JD, GB.resource)?;
         let own = b.rows.entries(Group { group: 0, ..GB }, 6, 100);
         b.writes(&own)?;
+        looks.go();
         if taken {
             b.dies(&m);
             held.go();
-            answered("the follower's take", || Ok(f.tables.held(NAME).map(|_| ())))?;
+            answered("the follower's take", || Ok(f.tables.held(NAME, 0).map(|_| ())))
+                .map_err(|e| format!("{e}: {:?}", f.tables.why(NAME)))?;
         }
         f.turn(true)?;
         f.gives(&all, Ends::Last)?;
@@ -539,13 +546,15 @@ fn lines_that_do_not_read_are_left_to_the_take() -> Result<(), String> {
     let mut f = Follower::start(&mut m, JD)?;
     f.asks()?;
     f.gives(&rows[..7], Ends::Last)?;
-    check!(f.reader.tells() == [(NAME.into(), ADDRESS.into())], "the table is not said to be lost");
+    // The groups share the lines of one log.
+    let both = [0, 1].map(|g| (NAME.into(), g, ADDRESS.into()));
+    check!(f.reader.tells() == both, "the table is not said to be lost");
     let why = f.tables.why(NAME).unwrap_or_default();
     check!(why.starts_with("held\n"), "its open is not said to wait: {why:?}");
     let r = Restore { resource: G0.resource, last: 0, group: Some(0), anew: true };
     let steps = f.reader.restore(&r, 0).map_err(|e| e.to_string())?;
     check!(steps.as_ref().is_some_and(Vec::is_empty), "a table that is not followed gives {steps:?}");
-    check!(f.reader.tells() == [(NAME.into(), ADDRESS.into())], "its waiting is not said");
+    check!(f.reader.tells() == [(NAME.into(), 0, ADDRESS.into())], "its waiting is not said");
     // Its take goes on judging the holder, which looks as it did.
     thread::sleep(Duration::from_nanos(4 * f.o.takes.dials.poll_ns));
     let steps = f.reader.restore(&r, 0).map_err(|e| e.to_string())?;
@@ -624,8 +633,8 @@ fn a_run_asked_under_a_hold_that_fell_waits_for_no_take() -> Result<(), String> 
     m.world.kill(5001);
     let _c = Holder::start(&mut m, 2, JD)?;
     f.tables.look();
-    answered("the loss", || Ok(f.tables.held(NAME).is_none().then_some(())))?;
-    f.tables.retake(NAME).map_err(|e| e.to_string())?;
+    answered("the loss", || Ok(f.tables.held(NAME, 0).is_none().then_some(())))?;
+    f.tables.retake(NAME, 0).map_err(|e| e.to_string())?;
     let run = answered("a run under the hold that fell", || f.reader.run(&at))?;
     check!(run.is_none(), "a run of a hold that fell is read");
     Ok(())

@@ -1520,10 +1520,11 @@ impl Node {
         self.links.asks()
     }
 
-    /// The number of the open resource of `name`, if one is. A view.
+    /// The number of the open resource of `name`, where this Node holds its
+    /// group `group`. A view.
     #[must_use]
-    pub fn resource(&self, name: &str) -> Option<u64> {
-        self.names.get(name).copied()
+    pub fn resource(&self, name: &str, group: u16) -> Option<u64> {
+        self.names.get(name).copied().filter(|n| self.resources[n].holds(group))
     }
 
     /// Whether the copy that asked read-back `b` still waits for it: one

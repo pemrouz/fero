@@ -792,7 +792,7 @@ fn after(journal: &[Row], whole: &BTreeMap<Key, File>, commits: &[(&str, u64)]) 
             let lapsed = wire::snapshot::read(&f.bytes).unwrap().tables.lapsed();
             assert!(lapsed.iter().all(|s| group_of(&lease(*s)) == group), "the sessions its own log lapsed alone");
         }
-        let number = node.resource(name).unwrap();
+        let number = node.resource(name, group).unwrap();
         all.push((own, node.copy(number, group), node.kept(number, group)));
     }
     (all, node.known())

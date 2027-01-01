@@ -19,13 +19,12 @@
 //!   holder, the asking thread is told the holder's address once each time
 //!   it changes (DISK 2.10).
 //!
-//! **A table lost** (2.6) is taken again: for an open that waits for its
-//! id, at once, since no copy of the table runs here; for a table open in
-//! the kernel ([`Ends::ask_again`]), once each thread that holds a group of
-//! it asked, each when its rows are all flushed (`kthread.rs`), so this
-//! start's own lines begin after every line it wrote before (2.4). A keep
-//! asked before the loss is dropped: the take then answers what the table
-//! holds.
+//! **A group lost** (2.6) is taken again once it is asked for: for an open
+//! that waits for its id, at once, since no copy of the table runs here; for
+//! a table open in the kernel, by the group's thread, when its rows are all
+//! flushed (`kthread.rs`), so this start's own lines begin after every line
+//! it wrote before (2.4). A keep asked before the loss is dropped: the take
+//! then answers what the table holds.
 //!
 //! **An ask that finds no room** on the disk (2.3) waits, as a take does:
 //! it is done again once a second until there is room, and its open says
@@ -55,7 +54,7 @@ use crate::port::{Bell, PortIn, Taker};
 use crate::refuse::Refused;
 use crate::root::{link, make_dir, word_name, LOG};
 use crate::segment::{full, AGAIN};
-use crate::tables::{Table, Tables};
+use crate::tables::{Held, Table, Tables};
 
 /// What a store ask may meet that is not the disk's error.
 #[derive(Debug)]
@@ -253,8 +252,9 @@ fn make_folder(d: &dyn Disk, path: &Path) -> io::Result<()> {
 #[derive(Clone, Debug)]
 pub struct Asked {
     ask: StoreAsk,
-    /// Whether the table is open in the kernel, and was lost.
-    open: bool,
+    /// The group asked for: a lost one, else group 0, which says the table's
+    /// id.
+    group: u16,
     /// Where its answer goes, and the thread's bell.
     to: Sender<Done>,
     bell: Bell,
@@ -285,15 +285,14 @@ pub struct StoreThread {
 }
 
 impl StoreThread {
-    /// Starts the thread on `store`, for a server whose tables' groups are
-    /// each held by `parts` kernel threads.
+    /// Starts the thread on `store`.
     ///
     /// # Errors
     /// The system's error when the thread cannot start.
-    pub fn start(store: Store, parts: usize) -> io::Result<StoreThread> {
+    pub fn start(store: Store) -> io::Result<StoreThread> {
         let (tx, rx) = mpsc::channel();
         let tables = Arc::clone(&store.tables);
-        let t = thread::Builder::new().name("fero-store".into()).spawn(move || serve(store, &rx, parts))?;
+        let t = thread::Builder::new().name("fero-store".into()).spawn(move || serve(store, &rx))?;
         tables.bind(Taker::Park(t.thread().clone()));
         Ok(StoreThread { tx: Some(tx), thread: t.thread().clone() })
     }
@@ -325,20 +324,10 @@ pub struct Ends {
 }
 
 impl Ends {
-    /// Hands `ask` to the store thread, its answer rung on `bell`; false
-    /// once the thread is gone.
-    pub fn ask(&self, ask: StoreAsk, bell: &Bell) -> bool {
-        self.hand(ask, false, bell)
-    }
-
-    /// As [`Ends::ask`], for a table open in the kernel that was lost, once
-    /// every row this thread wrote of it is flushed.
-    pub fn ask_again(&self, ask: StoreAsk, bell: &Bell) -> bool {
-        self.hand(ask, true, bell)
-    }
-
-    fn hand(&self, ask: StoreAsk, open: bool, bell: &Bell) -> bool {
-        let asked = Asked { ask, open, to: self.to.clone(), bell: bell.clone() };
+    /// Hands `ask`, of group `group`, to the store thread, its answer rung on
+    /// `bell`; false once the thread is gone.
+    pub fn ask(&self, ask: StoreAsk, group: u16, bell: &Bell) -> bool {
+        let asked = Asked { ask, group, to: self.to.clone(), bell: bell.clone() };
         let sent = self.asks.as_ref().is_some_and(|tx| tx.send(asked).is_ok());
         self.thread.unpark();
         sent
@@ -383,7 +372,7 @@ fn tell(asked: &Asked, done: Done) {
 /// its table is taken; meanwhile its thread told the holder. An ask that
 /// fails answers what stops the server, and the thread stops, so no later
 /// ask is done.
-fn serve(mut store: Store, rx: &Receiver<Asked>, parts: usize) {
+fn serve(mut store: Store, rx: &Receiver<Asked>) {
     let mut waiting: Vec<Waiting> = Vec::new();
     loop {
         let mut gone = false;
@@ -409,7 +398,7 @@ fn serve(mut store: Store, rx: &Receiver<Asked>, parts: usize) {
         while k < waiting.len() {
             let w = &mut waiting[k];
             let ask = &w.asked.ask;
-            match store.step(ask, &mut w.told) {
+            match store.step(ask, w.asked.group, &mut w.told) {
                 Step::Wait => k += 1,
                 Step::Told(address) => {
                     tell(&w.asked, Ok(Stored::Holder(ask.resource, address)));
@@ -423,12 +412,8 @@ fn serve(mut store: Store, rx: &Receiver<Asked>, parts: usize) {
                     waiting.remove(k);
                 }
                 Step::Lost => {
-                    let (name, open) = (ask.name.clone(), w.asked.open);
-                    let same = |w: &&Waiting| w.asked.open && w.asked.ask.name == name;
-                    if !open || waiting.iter().filter(same).count() >= parts {
-                        if let Err(e) = store.tables.retake(&name) {
-                            return tell(&waiting[k].asked, Err(Bad::Disk(e).halt()));
-                        }
+                    if let Err(e) = store.tables.retake(&ask.name, w.asked.group) {
+                        return tell(&w.asked, Err(Bad::Disk(e).halt()));
                     }
                     k += 1;
                 }
@@ -465,10 +450,10 @@ enum Step {
 }
 
 impl Store {
-    /// Ask `a` against its table, as the take left it.
-    fn step(&mut self, a: &StoreAsk, told: &mut Option<String>) -> Step {
+    /// Ask `a` against group `g` of its table, as the take left it.
+    fn step(&mut self, a: &StoreAsk, g: u16, told: &mut Option<String>) -> Step {
         let tables = Arc::clone(&self.tables);
-        let held = tables.with(&a.name, |t| {
+        let held = tables.with(&a.name, g, |t| {
             Err(match t {
                 Table::Taking(Some(Waits { follows: Some(id), .. })) => Step::Done(Ok((KEEP, *id))),
                 Table::Taking(w) => {
@@ -490,7 +475,7 @@ impl Store {
             Ok(held) => held,
             Err(step) => return step,
         };
-        let done = self.ask(a, &mut held.holds()).transpose();
+        let done = self.ask(a, &held).transpose();
         let no_room = match &done {
             Some(Err(Bad::Disk(e))) if full(e) => Some(e),
             _ => None,
@@ -510,38 +495,39 @@ impl Store {
         done.map_or(Step::Lost, Step::Done)
     }
 
-    /// One ask of a kernel thread on a table this start holds by `holds`:
-    /// the form and id its answer names (the module's page), or `None` when
-    /// a create's look at group 0's hold (DISK 2.9), or one after a mark
-    /// that failed, finds the table lost.
+    /// One ask of a kernel thread, of a group this start holds: the form and
+    /// id its answer names (the module's page), or `None` when a create's
+    /// look at the hold (DISK 2.9), or one after a mark that failed, finds
+    /// the group lost.
     ///
     /// # Errors
     /// As [`Store::create`], and the disk's error for a mark.
-    fn ask(&mut self, a: &StoreAsk, holds: &mut [crate::hold::Hold]) -> Result<Option<(u8, [u8; 16])>, Bad> {
-        let takes = self.tables.takes().clone();
-        let mark = holds.first().map_or(Mark::None, |h| h.start.table);
+    fn ask(&mut self, a: &StoreAsk, held: &Held) -> Result<Option<(u8, [u8; 16])>, Bad> {
+        let tables = Arc::clone(&self.tables);
+        let takes = tables.takes();
+        let mark = held.hold().start.table;
         let answer = match (a.form, mark) {
             (WRITE | CREATE, Mark::Kept(id)) => (KEEP, id),
             (WRITE, Mark::Candidate(c)) => (WRITE, c),
             (WRITE, Mark::None) => {
-                if !takes.mark(&a.name, holds, Mark::Candidate(a.id))? {
+                if !tables.mark(&a.name, Mark::Candidate(a.id))? {
                     return Ok(None);
                 }
                 (WRITE, a.id)
             }
             (CREATE, _) => {
-                if !holds.first().map_or(Ok(false), |h| h.eye.holds(&*takes.disk))? {
+                if !held.hold().eye.holds(&*takes.disk)? {
                     return Ok(None);
                 }
                 let id = self.create(&a.name, a.id)?;
                 // Before the answer opens a copy under the id.
-                if !takes.note_copy(&a.name, holds, id)? {
+                if !takes.note_copy(&a.name, &held.hold(), id)? {
                     return Ok(None);
                 }
                 (CREATE, id)
             }
             (KEEP, _) => {
-                if !takes.mark(&a.name, holds, Mark::Kept(a.id))? {
+                if !tables.mark(&a.name, Mark::Kept(a.id))? {
                     return Ok(None);
                 }
                 (KEEP, a.id)

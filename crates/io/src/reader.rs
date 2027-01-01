@@ -54,6 +54,7 @@ use crate::follow::{Follower, Wakes, PACE_NS, QUICK};
 use crate::hold::Reads;
 use crate::lease::Error;
 use crate::links::Siblings;
+use crate::look::Told;
 use crate::parts::{self, BackRead};
 use crate::port::{Bell, PortIn, PortOut, Taker, Weigh};
 use crate::saves::{Cursor, Run, SavedRows};
@@ -104,7 +105,16 @@ pub type Loaded = (Run, Option<Cursor>);
 /// the rows of its lines after them.
 type Stood = (Option<Cursor>, Vec<Row>);
 
-/// Why a read of a table gives nothing.
+/// A group this start holds, as a restore asks it: whether the copy holds
+/// nothing yet, and its table's name.
+struct Mine {
+    of: Group,
+    anew: bool,
+    name: String,
+    held: Arc<Held>,
+}
+
+/// Why a read of a group gives nothing.
 enum Not {
     /// Its take runs, or it is lost and not yet told so.
     Taking,
@@ -116,7 +126,7 @@ enum Not {
     Stop(Refused),
 }
 
-/// A read's answer as its thread gives it: `None` while the table's take
+/// A read's answer as its thread gives it: `None` while the group's take
 /// runs, and `lost` for one not held here. Another start's too: what follows
 /// it is a restore ([`JournalReader::restores`]), so another read is of a hold
 /// that fell.
@@ -128,11 +138,6 @@ fn answered<T>(got: Result<T, Not>, lost: T) -> Result<Option<T>, Refused> {
         Err(Not::Stop(r)) => Err(r),
     }
 }
-
-/// A table every kernel thread is told is lost, by its name, and the
-/// address of the live server that holds it, `""` for a broken one
-/// (spec/DISK.md 2.3, 2.10).
-pub type Told = (String, String);
 
 /// The journal reader of one server start.
 #[derive(Debug)]
@@ -180,121 +185,129 @@ impl JournalReader {
         told
     }
 
-    /// Notes that every kernel thread must be told table `name` is lost, and
-    /// the live server that holds it.
-    fn away(&self, name: &str, address: &str) -> Not {
-        self.tells.borrow_mut().push((name.into(), address.into()));
+    /// Notes that group `g` of `name` must be told it is lost, and the live
+    /// server that holds it.
+    fn away(&self, name: &str, g: u16, address: &str) -> Not {
+        self.tells.borrow_mut().push((name.into(), g, address.into()));
         Not::Lost
     }
 
-    /// Resource `id`'s table, its name first, once its take, which is started
+    /// Group `of`, its table's name first, once its take, which is started
     /// here, is done.
-    fn held(&self, id: [u8; 16]) -> Result<(String, Arc<Held>), Not> {
+    fn held(&self, of: Group) -> Result<(String, Arc<Held>), Not> {
+        let (id, g) = (of.resource, of.group);
         let name = self.tables.name_of(id).ok_or_else(|| {
             let id: String = id.iter().map(|b| format!("{b:02x}")).collect();
             Not::Stop(Refused::journal_unreadable(format!("no table this server start opened has the id {id}")))
         })?;
         let wanted = self.tables.want(&name);
         wanted.map_err(|e| Not::Stop(Refused::dir_condemned(format!("the take of the table {name}: {e}"))))?;
-        let got = self.tables.with(&name, |t| match t {
+        let got = self.tables.with(&name, g, |t| match t {
             Table::Taking(None) => Err(Not::Taking),
             Table::Taking(Some(w)) if w.follows == Some(id) => Err(Not::Theirs(name.clone())),
-            Table::Taking(Some(w)) => Err(self.away(&name, &w.address)),
+            Table::Taking(Some(w)) => Err(self.away(&name, g, &w.address)),
             Table::Lost => Err(Not::Lost),
-            Table::Broken(_) => Err(self.away(&name, "")),
+            Table::Broken(_) => Err(self.away(&name, g, "")),
             Table::Stopped(r) => Err(Not::Stop(r.clone())),
             Table::Held(h) => Ok(Arc::clone(h)),
         });
         Ok((name, got.unwrap_or(Err(Not::Taking))?))
     }
 
-    /// What a read of `name` that failed with `why` comes to: broken, or
-    /// lost, which the journal's thread then tells.
-    fn unread(&self, name: &str, why: Error) -> Not {
-        if self.tables.unread(name, why) {
-            return self.away(name, "");
+    /// What a read of group `g` of `name` that failed with `why` comes to:
+    /// broken, or lost, which the journal's thread then tells.
+    fn unread(&self, name: &str, g: u16, why: Error) -> Not {
+        if self.tables.unread(name, g, why) {
+            return self.away(name, g, "");
         }
         self.soon.set(true);
         Not::Taking
     }
 
-    /// The steps of the restores `asks` of one resource's groups up to chain
-    /// `mark`, each a group and whether it holds nothing yet (`anew`): its
-    /// saved rows to load, and the rows of its lines after them: those its
-    /// take read, once, and later its files read again, each once for both
-    /// groups.
-    fn rows(&self, id: [u8; 16], asks: &[(u16, bool)], mark: u64) -> Result<Vec<Stood>, Not> {
+    /// What the restores of `asks`, one resource's groups this start holds,
+    /// read up to chain `mark`: each one's saved rows to load, and the rows of
+    /// its lines after them: those its take read, once, and later its files
+    /// read again, each once for every group.
+    fn rows(&self, asks: &[&Mine], mark: u64) -> Vec<Result<Stood, Not>> {
         let takes = self.tables.takes();
-        let (name, held) = self.held(id)?;
-        let kept = |&(g, anew): &(u16, bool)| {
-            let g = usize::from(g.min(1));
-            let hold = held.holds()[g].n;
-            let log = &mut held.logs()[g];
-            let saved = log.saved.clone().filter(|_| anew);
+        let unread = |m: &Mine, e: Error| self.unread(&m.name, m.of.group, e);
+        let kept = |m: &&Mine| {
+            let hold = m.held.hold().n;
+            let log = &mut m.held.log();
+            let saved = log.saved.clone().filter(|_| m.anew);
             // A take reads no line that its saved rows stand for.
-            let rows = log.rows.take().filter(|_| anew || log.saved.is_none());
+            let rows = log.rows.take().filter(|_| m.anew || log.saved.is_none());
             let read = match rows {
                 Some(rows) => Ok(rows),
                 None => {
                     parts::grow(takes, &mut log.files, mark)?;
-                    Err(log.past(!anew))
+                    Err(log.past(!m.anew))
                 }
             };
             Ok((saved.map(|s| Cursor::new(s, hold)), read))
         };
-        let got: io::Result<Vec<_>> = asks.iter().map(kept).collect();
-        let got = got.map_err(|e| self.unread(&name, e.into()))?;
-        let again: Vec<Range> = got.iter().filter_map(|(_, read)| read.as_ref().err()).flatten().copied().collect();
-        if got.iter().any(|(_, read)| read.is_err()) {
+        let got: Vec<io::Result<_>> = asks.iter().map(kept).collect();
+        let again = got.iter().flatten().filter_map(|(_, read)| read.as_ref().err());
+        let again: Vec<Range> = again.flatten().copied().collect();
+        if got.iter().flatten().any(|(_, read)| read.is_err()) {
             self.tables.read_once();
         }
         let mut reads = Reads::of(again);
-        let mut read = |g: u16, lines: Vec<Range>| -> Result<Vec<Row>, Error> {
+        let mut read = |of: Group, lines: Vec<Range>| -> Result<Vec<Row>, Error> {
             let mut out = Vec::new();
             for r in &lines {
-                out.extend(takes.rows(&mut reads, r, id, g)?);
+                out.extend(takes.rows(&mut reads, r, of.resource, of.group)?);
             }
             Ok(out)
         };
-        let out = asks.iter().zip(got).map(|(&(g, _), (saved, got))| Ok((saved, got.or_else(|lines| read(g, lines))?)));
-        out.collect::<Result<_, _>>().map_err(|e| self.unread(&name, e))
+        let out = asks.iter().zip(got).map(|(m, got)| {
+            let (saved, got) = got.map_err(|e| unread(m, e.into()))?;
+            Ok((saved, got.or_else(|lines| read(m.of, lines)).map_err(|e| unread(m, e))?))
+        });
+        out.collect()
     }
 
     /// Answers restores of one resource asked together, given each one's
     /// durable mark: its steps, both groups' under `one` and its group's
     /// under `group`: the saved rows to load, then the rows, numbered from 1,
-    /// in kind 6's pieces; or no step for a table not held here; `None` while
-    /// its take runs. One pass reads them all, to the highest mark: no line
-    /// of a group is written before its restore. A table another start holds
-    /// is followed: its first steps are here, the rest come with
+    /// in kind 6's pieces; or no step for a group not held here; `None` while
+    /// its take runs. One pass reads all that are held, to the highest mark:
+    /// no line of a group is written before its restore. One another start
+    /// holds is followed: its first steps are here, the rest come with
     /// [`JournalReader::turn`].
     ///
     /// # Errors
-    /// What stops the server: this start's own disk.
-    pub fn restores(&self, asks: &[(&Restore, u64)]) -> Result<Option<Vec<Vec<Step>>>, Refused> {
-        let Some((first, _)) = asks.first() else { return Ok(Some(Vec::new())) };
-        let of = |r: &Restore| r.group.map_or(vec![(0, r.anew), (1, r.anew)], |g| vec![(g, r.anew)]);
-        let groups: Vec<(u16, bool)> = asks.iter().flat_map(|(r, _)| of(r)).collect();
+    /// For each, what stops the server: this start's own disk.
+    pub fn restores(&self, asks: &[(&Restore, u64)]) -> Vec<Result<Option<Vec<Step>>, Refused>> {
+        let mine = |r: &Restore, group: u16| {
+            let of = Group { resource: r.resource, group };
+            self.held(of).map(|(name, held)| Mine { of, anew: r.anew, name, held })
+        };
+        let all = |(r, _): &(&Restore, u64)| -> Result<Vec<Mine>, Not> {
+            r.group.map_or(vec![0, 1], |g| vec![g]).into_iter().map(|g| mine(r, g)).collect()
+        };
+        let stands: Vec<Result<Vec<Mine>, Not>> = asks.iter().map(all).collect();
+        let held: Vec<&Mine> = stands.iter().flatten().flatten().collect();
         let mark = asks.iter().map(|(_, m)| *m).max().unwrap_or(0);
-        let read = self.rows(first.resource, &groups, mark);
-        if let Err(Not::Theirs(name)) = &read {
-            let asked: Vec<&Restore> = asks.iter().map(|(r, _)| *r).collect();
-            let steps = self.follower.borrow_mut().begin(&self.tables, name, &asked);
-            self.tells.borrow_mut().extend(self.follower.borrow_mut().lost());
-            return Ok(steps);
-        }
-        let read = read.map(|read| {
-            let mut read = read.into_iter();
-            let each = asks.iter().map(|(r, _)| {
-                let (loads, rows): (Vec<_>, Vec<_>) = read.by_ref().take(r.group.map_or(2, |_| 1)).unzip();
-                let mine: Vec<Row> = rows.into_iter().flatten().collect();
+        let (mut read, mut reads) = (self.rows(&held, mark).into_iter(), Reads::default());
+        let mut follower = self.follower.borrow_mut();
+        let mut answer = |((r, _), stood): (&(&Restore, u64), _)| {
+            let mine: Vec<Mine> = match stood {
+                Ok(mine) => mine,
+                Err(Not::Theirs(name)) => return Ok(follower.begin(&self.tables, &name, r, &mut reads)),
+                Err(not) => return answered(Err(not), Vec::new()),
+            };
+            let stood: Vec<Result<Stood, Not>> = read.by_ref().take(mine.len()).collect();
+            let steps = stood.into_iter().collect::<Result<(Vec<_>, Vec<_>), _>>().map(|(loads, rows)| {
                 let loads = loads.into_iter().flatten().map(Step::Next);
-                let pieces = pieces(mine, 1, self.piece, Ends::Last);
+                let pieces = pieces(rows.into_iter().flatten().collect(), 1, self.piece, Ends::Last);
                 loads.chain(pieces.into_iter().map(|p| Step::Boot(r.named(), p))).collect()
             });
-            each.collect()
-        });
-        answered(read, vec![Vec::new(); asks.len()])
+            answered(steps, Vec::new())
+        };
+        let out = asks.iter().zip(stands).map(&mut answer).collect();
+        self.tells.borrow_mut().extend(follower.lost());
+        out
     }
 
     /// Answers a restore, given the durable mark `mark`
@@ -303,7 +316,7 @@ impl JournalReader {
     /// # Errors
     /// As [`JournalReader::restores`].
     pub fn restore(&self, r: &Restore, mark: u64) -> Result<Option<Vec<Step>>, Refused> {
-        Ok(self.restores(&[(r, mark)])?.and_then(|mut p| p.pop()))
+        self.restores(&[(r, mark)]).pop().unwrap_or(Ok(None))
     }
 
     /// The run of a group's saved rows at `at`. `Ok(None)` while its take
@@ -322,15 +335,15 @@ impl JournalReader {
             self.tells.borrow_mut().extend(self.follower.borrow_mut().lost());
             let name = || self.tables.name_of(of.resource).unwrap_or_default();
             return match read {
-                Err(e) if !gone => answered(Err(self.unread(&name(), e)), None),
+                Err(e) if !gone => answered(Err(self.unread(&name(), of.group, e)), None),
                 read => Ok(Some(read.ok())),
             };
         }
-        let read = self.held(of.resource).and_then(|(name, held)| {
-            if held.holds()[usize::from(of.group.min(1))].n != at.hold {
+        let read = self.held(of).and_then(|(name, held)| {
+            if held.hold().n != at.hold {
                 return Ok(None);
             }
-            at.run(&*self.tables.takes().disk, self.piece).map(Some).map_err(|e| self.unread(&name, e))
+            at.run(&*self.tables.takes().disk, self.piece).map(Some).map_err(|e| self.unread(&name, of.group, e))
         });
         answered(read, None)
     }
@@ -386,13 +399,12 @@ impl JournalReader {
             // What does not read here is its holder's to find.
             return Ok(ask.read(files, up, upto).unwrap_or(None));
         }
-        let (name, held) = self.held(back.group.resource)?;
-        let g = usize::from(back.group.group.min(1));
+        let (name, held) = self.held(back.group)?;
         // The reader's thread alone uses them: no lock is held over a read.
-        let mut files = std::mem::take(&mut held.logs()[g].files);
+        let mut files = std::mem::take(&mut held.log().files);
         let read = ask.read(&mut files, up, mark);
-        held.logs()[g].files = files;
-        read.map_err(|e| self.unread(&name, e))
+        held.log().files = files;
+        read.map_err(|e| self.unread(&name, back.group.group, e))
     }
 
     /// The next steps of the restores of the tables followed (DISK 2.13), as
@@ -734,16 +746,13 @@ fn answer_due(reader: &JournalReader, due: Vec<Waiting>) -> (Vec<(usize, ReadAns
         };
         let Some(o) = left[p].take() else { continue };
         let ReadAsk::Restore(r2, mark2) = &o.ask else { continue };
-        match reader.restores(&[(r, *mark), (r2, *mark2)]) {
-            Ok(None) => wait.extend([w, o]),
-            Ok(Some(mut steps)) => {
-                let (b, a) = (steps.pop().unwrap_or_default(), steps.pop().unwrap_or_default());
-                done.push((w.from, ReadAnswer::Restore(r.clone(), a)));
-                done.push((o.from, ReadAnswer::Restore(r2.clone(), b)));
-            }
-            Err(e) => {
-                done.push((w.from, ReadAnswer::Failed(e.clone())));
-                done.push((o.from, ReadAnswer::Failed(e)));
+        let got = reader.restores(&[(r, *mark), (r2, *mark2)]);
+        let whose = [(w.from, r.clone()), (o.from, r2.clone())];
+        for ((from, r), (got, w)) in whose.into_iter().zip(got.into_iter().zip([w, o])) {
+            match got {
+                Ok(None) => wait.push(w),
+                Ok(Some(steps)) => done.push((from, ReadAnswer::Restore(r, steps))),
+                Err(e) => done.push((from, ReadAnswer::Failed(e))),
             }
         }
     }

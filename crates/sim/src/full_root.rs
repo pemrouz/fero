@@ -1115,7 +1115,8 @@ impl FullWorld {
     /// Each thread of `server` that has `name` told that it is not held here.
     pub(crate) fn root_away(&mut self, server: u32, name: &str, address: &str) {
         for thread in 0..len32(&self.servers[ix(server)].threads) {
-            if let Some(n) = self.servers[ix(server)].threads[ix(thread)].node.resource(name) {
+            let node = &self.servers[ix(server)].threads[ix(thread)].node;
+            if let Some(n) = (0..2).find_map(|g| node.resource(name, g)) {
                 self.root_tells(server, thread, n, address);
             }
         }

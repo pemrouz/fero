@@ -79,7 +79,7 @@ impl Rounds {
         loop {
             match self.j.said() {
                 Some(Said::Stop(s)) => panic!("the journal stopped: {s:?}"),
-                Some(Said::Lost(table, _)) => panic!("{table} is lost"),
+                Some(Said::Lost((table, ..))) => panic!("{table} is lost"),
                 Some(s) if done(&s) => return,
                 Some(_) => {}
                 None => thread::yield_now(),
@@ -161,13 +161,14 @@ fn the_look_beside_a_round_s_flush() {
     let o = Opened::new(o, disk, dir.path().to_path_buf(), 1);
     let j = Journal::start(o.files(), Start { next: 1, ..Start::default() }, Dials::SHELL).unwrap();
     let t = Tables::new(o.takes.clone(), j.feed(), &[]);
-    let watches: Vec<Arc<Watch>> = (0..TABLES)
-        .map(|k| {
+    let watches: Vec<Arc<Watch>> = (0..2 * TABLES)
+        .map(|n| {
+            let (k, g) = (n / 2, n % 2);
             let name = format!("t{k}");
             t.want(&name).unwrap();
             t.note(group(2 * k, true).resource, &name);
             loop {
-                match t.held(&name) {
+                match t.held(&name, g) {
                     Some(h) => return Arc::clone(&h.watch),
                     None => thread::yield_now(),
                 }
@@ -188,7 +189,7 @@ fn the_look_beside_a_round_s_flush() {
         let alone = timed(n, || {
             let t = Instant::now();
             for g in 0..groups {
-                assert!(watches[usize::from(g / 2)].holds(g % 2), "group {g} is not held");
+                assert!(watches[usize::from(g)].holds(g % 2), "group {g} is not held");
             }
             t.elapsed()
         });

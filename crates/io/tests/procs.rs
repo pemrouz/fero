@@ -57,12 +57,12 @@ impl Holding {
             member: life.member(),
             me,
             dials: DIALS,
-            follows: true,
+            apart: true,
             held: Arc::default(),
             noted: Arc::default(),
             naps: Arc::default(),
         };
-        let taken = takes.take("a", &|| common::first_file(&life.files(), 1), waiting)?;
+        let taken = common::take_table(&takes, "a", &|| common::first_file(&life.files(), 1), waiting)?;
         Ok(Holding { life, takes, taken })
     }
 

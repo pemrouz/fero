@@ -216,7 +216,7 @@ impl FullWorld {
     fn root_stands(&mut self, server: u32, name: &str, f: &mut Follow) {
         let Some((hold, holder)) = self.root.followed(name, server, self.now) else { return };
         let t = &mut self.servers[ix(server)].threads[ix(f.thread)];
-        let Some(resource) = t.node.resource(name) else { return };
+        let Some(resource) = t.node.resource(name, f.restore.named().group) else { return };
         let mut body = Vec::new();
         put_hand(&mut body, &Hand::Follows { resource, address: ADDRESSES[ix(holder)] });
         t.queue.push_back(In::Hand(body));

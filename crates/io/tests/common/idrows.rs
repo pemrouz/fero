@@ -86,7 +86,7 @@ fn life_of(disk: &Arc<FaultDisk>, dir: &Scratch, objects: &Scratch) -> Result<(O
 /// The same, with the store on its thread and one kernel thread's ends.
 fn thread_life(disk: &Arc<FaultDisk>, dir: &Scratch, objects: &Scratch) -> Result<(Opened, StoreThread, Ends), String> {
     let (o, s) = life(disk, dir, objects)?;
-    let t = StoreThread::start(s, 1).map_err(|e| format!("no thread: {e}"))?;
+    let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
     let ends = t.ends();
     Ok((o, t, ends))
 }
@@ -95,7 +95,7 @@ fn thread_life(disk: &Arc<FaultDisk>, dir: &Scratch, objects: &Scratch) -> Resul
 /// and the id, or `None` when the thread answered what stops the server.
 fn asked(ends: &Ends, form: u8, id: [u8; 16]) -> Result<Option<(u8, [u8; 16])>, String> {
     let bell = Bell::new();
-    check!(ends.ask(ask(1, form, id), &bell), "the store thread is gone");
+    check!(ends.ask(ask(1, form, id), 0, &bell), "the store thread is gone");
     match answers(ends, 1)?.pop() {
         Some(Ok(Stored::Id(_, form, id))) => Ok(Some((form, id))),
         Some(Err(_)) => Ok(None),
@@ -114,7 +114,7 @@ fn next_life(w: &Arc<World>, before: &Arc<FaultDisk>, dir: &Scratch) -> Result<V
     let known = o.takes.known().map_err(|e| format!("the tables known: {e}"))?;
     // Its take carries the table's id into its own `start`.
     if let Some((name, t)) = known.first() {
-        let taken = o.takes.take(name, &|| o.own_from(), &|_| {}).map_err(|e| format!("the next take: {e}"))?;
+        let taken = take_table(&o.takes, name, &|| o.own_from(), &|_| {}).map_err(|e| format!("the next take: {e}"))?;
         check!(taken.holds.iter().all(|h| h.start.table == *t), "the take did not carry {t:?}");
     }
     Ok(known)
@@ -344,7 +344,7 @@ fn a_create_looks_at_group_0_s_hold_first() -> Result<(), String> {
     w.run(OTHER, who(OTHER).start);
     put("#log/00000000000000ff", &start_line(&who(OTHER), 0))?;
     put("orders/0/hold-2", "fero-hold 1 word=00000000000000ff made=1\n")?;
-    check!(ends.ask(ask(1, CREATE, C1), &Bell::new()), "the store thread is gone");
+    check!(ends.ask(ask(1, CREATE, C1), 0, &Bell::new()), "the store thread is gone");
     let got = answers(&ends, 1)?;
     check!(matches!(&got[..], [Ok(Stored::Holder(1, address))] if address == ADDRESS), "answered {got:?}");
     check!(objects_of(&objects).is_empty(), "the store holds {:?}", objects_of(&objects));
@@ -363,15 +363,15 @@ fn the_thread_answers_each_ask_to_the_thread_that_asked() -> Result<(), String> 
     let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
     let a = process(&w, who(ME));
     let (_o, s) = life(&a, &dir, &objects)?;
-    let t = StoreThread::start(s, 1).map_err(|e| format!("no thread: {e}"))?;
+    let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
     let (one, two, b1, b2) = (t.ends(), t.ends(), Bell::new(), Bell::new());
-    check!(one.ask(ask(1, WRITE, C1), &b1) && one.ask(ask(1, CREATE, C1), &b1), "one asked");
+    check!(one.ask(ask(1, WRITE, C1), 0, &b1) && one.ask(ask(1, CREATE, C1), 0, &b1), "one asked");
     let got = answers(&one, 2)?;
     check!(
         matches!(got[..], [Ok(Stored::Id(1, WRITE, C1)), Ok(Stored::Id(1, CREATE, C1))]),
         "one was answered {got:?}"
     );
-    check!(two.ask(ask(3, CREATE, C2), &b2), "two asked");
+    check!(two.ask(ask(3, CREATE, C2), 0, &b2), "two asked");
     let got = answers(&two, 1)?;
     check!(matches!(got[..], [Ok(Stored::Id(3, CREATE, C1))]), "two was answered {got:?}: the name is taken");
     check!((b1.sent(), b2.sent()) == (2, 1), "rung {} and {}", b1.sent(), b2.sent());
@@ -387,14 +387,15 @@ fn an_ask_made_again_takes_the_place_of_the_one_that_waits() -> Result<(), Strin
     let (dir, w) = (Scratch::new(), World::new());
     let first = process(&w, who(ME));
     let (o1, _s1) = life(&first, &dir, &Scratch::new())?;
-    let held = o1.takes.take("orders", &|| o1.own_from(), &|_| {}).map_err(|e| format!("the holder's take: {e}"))?;
+    let held =
+        take_table(&o1.takes, "orders", &|| o1.own_from(), &|_| {}).map_err(|e| format!("the holder's take: {e}"))?;
     let (objects, b) = (Scratch::new(), process(&w, who(OTHER)));
     let (_o, s) = life(&b, &dir, &objects)?;
-    let t = StoreThread::start(s, 1).map_err(|e| format!("no thread: {e}"))?;
+    let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
     let (one, two, bell, other) = (t.ends(), t.ends(), Bell::new(), Bell::new());
-    check!(two.ask(ask(9, WRITE, C2), &other), "two asked");
+    check!(two.ask(ask(9, WRITE, C2), 0, &other), "two asked");
     for resource in 1..=50 {
-        check!(one.ask(ask(resource, WRITE, C1), &bell), "one asked");
+        check!(one.ask(ask(resource, WRITE, C1), 0, &bell), "one asked");
     }
     // Each told the holder, one at least.
     check!(matches!(answers(&two, 1)?[..], [Ok(Stored::Holder(9, _))]), "two is not told the holder");
@@ -427,12 +428,12 @@ fn an_open_of_a_lost_table_is_answered_under_threads() -> Result<(), String> {
     let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
     let a = process(&w, who(ME));
     let (_o, tables, s) = life_of(&a, &dir, &objects)?;
-    let t = StoreThread::start(s, 2).map_err(|e| format!("no thread: {e}"))?;
+    let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
     let ends = t.ends();
     check!(asked(&ends, WRITE, C1)? == Some((WRITE, C1)), "the first ask");
     let hold = |n: u64| dir.path().join("data").join("orders").join("0").join(format!("hold-{n}"));
     fs::write(hold(2), "fero-hold 1 word=00000000000000aa made=1700000000000000000\n").map_err(|e| e.to_string())?;
-    tables.held("orders").ok_or("the table is not held")?.watch.lose(|| {});
+    tables.held("orders", 0).ok_or("the table is not held")?.watch.lose(|| {});
     check!(asked(&ends, WRITE, C2)? == Some((WRITE, C1)), "the ask after the loss");
     check!(hold(3).exists(), "the table is not taken again");
     Ok(())
@@ -463,7 +464,7 @@ fn a_slow_disk_call_holds_up_no_look_at_rest() -> Result<(), String> {
     let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
     let a = process(&w, who(ME));
     let (_o, tables, s) = life_of(&a, &dir, &objects)?;
-    let t = StoreThread::start(s, 1).map_err(|e| format!("no thread: {e}"))?;
+    let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
     let ends = t.ends();
     check!(asked(&ends, WRITE, C1)? == Some((WRITE, C1)), "the write");
     let looked = |what: &str, slow: &Pause| {
@@ -480,7 +481,7 @@ fn a_slow_disk_call_holds_up_no_look_at_rest() -> Result<(), String> {
         Ok(())
     };
     let create = a.pause(&[Op::SyncAll], "id-*");
-    check!(ends.ask(ask(1, CREATE, C1), &Bell::new()), "the store thread is gone");
+    check!(ends.ask(ask(1, CREATE, C1), 0, &Bell::new()), "the store thread is gone");
     looked("a create", &create)?;
     answers(&ends, 1)?;
     let group = Group { resource: C1, group: 0 };
@@ -546,7 +547,7 @@ fn founding_stopped(at: u64, power: bool) -> Result<bool, String> {
             fs::remove_dir_all(dir.join("data").join("orders")).or_else(gone_already).map_err(|e| e.to_string())?;
         }
         let (_ob, _tb, ends) = thread_life(&b, &dir, &objects)?;
-        check!(ends.ask(ask(1, WRITE, C2), &Bell::new()), "the store thread is gone");
+        check!(ends.ask(ask(1, WRITE, C2), 0, &Bell::new()), "the store thread is gone");
         let got = answers(&ends, 1)?;
         let fine = match (got.first(), deleted) {
             (Some(Ok(Stored::Id(1, WRITE, C2))), false) => done == 0,
@@ -580,7 +581,7 @@ fn a_failed_ask_stops_the_thread() -> Result<(), String> {
     asked(&ends, WRITE, C1)?;
     another_project_s(&objects).map_err(|e| format!("{e}"))?;
     check!(asked(&ends, CREATE, C1)?.is_none(), "the create was answered");
-    ends.ask(StoreAsk { name: "stock".into(), ..ask(2, WRITE, C2) }, &Bell::new());
+    ends.ask(StoreAsk { name: "stock".into(), ..ask(2, WRITE, C2) }, 0, &Bell::new());
     thread::sleep(Duration::from_millis(50));
     check!(matches!(ends.done.try_recv(), Ok(None)), "a later ask is answered");
     check!(!dir.join("data").join("stock").exists(), "a later ask's table is taken");

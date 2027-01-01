@@ -15,7 +15,10 @@ use super::*;
 pub const FOLLOW_ROWS: &[(&str, Row)] = &[
     ("a_follower_has_each_row_and_takes_the_table_with_them", a_follower_has_each_row_and_takes_the_table_with_them),
     ("a_table_founded_after_its_follower_began_is_followed", a_table_founded_after_its_follower_began_is_followed),
-    ("followers_go_on_under_the_one_that_takes", followers_go_on_under_the_one_that_takes),
+    (
+        "followers_have_the_groups_between_them_once_the_holder_dies",
+        followers_have_the_groups_between_them_once_the_holder_dies,
+    ),
     (
         "an_open_in_the_middle_of_a_take_is_answered_once_it_is_done",
         an_open_in_the_middle_of_a_take_is_answered_once_it_is_done,
@@ -79,18 +82,18 @@ fn answered((kind, body): &(u8, Vec<u8>)) -> Option<(u64, u8)> {
 
 /// Write `k` of `u`'s app, a row of its own, to `TABLE`, whose id is `id`,
 /// handed in again until it is answered `done`: whether it is by `ms`.
-fn own(u: &Up, id: [u8; 16], k: u64, ms: u64) -> bool {
+fn own(u: &Up, id: [u8; 16], (stream, g): (u64, u16), k: u64, ms: u64) -> bool {
     let (mut room, end) = (Room::new(TAKE_ROOM), Instant::now() + Duration::from_millis(ms));
     let mut copy = 0;
     while Instant::now() < end {
         let ask = k << 16 | copy;
-        let h = head(ask, AskKind::Write, OWN, k, NO_PATH, 1);
+        let h = head(ask, AskKind::Write, stream, k, NO_PATH, 1);
         let mut m = 0u32.to_le_bytes().to_vec();
-        let value = Value::Text(load::token(OWN, k));
+        let value = Value::Text(load::token(stream, k));
         write_under(
             &mut m,
             &AskHead { resource: id, check: None, copy, ..h },
-            &[&part(0), &format!("own-{k}")],
+            &[&part(g), &format!("own-{k}")],
             Some(&value),
             Guard::None,
         );
@@ -131,7 +134,7 @@ fn a_follower_has_each_row_and_takes_the_table_with_them() -> Result<(), String>
     check!(count(&b, nb) > 0, "no row to follow");
     let (id, had) = (founded(root.path(), "shop", TABLE), count(&b, nb));
     for k in 1..=8 {
-        check!(own(&b, id, k, 5_000), "the holder does not answer the follower's write {k}");
+        check!(own(&b, id, (OWN, 0), k, 5_000), "the holder does not answer the follower's write {k}");
         let (reached, now) = (point(&b, nb), count(&b, nb));
         check!(reached == Some(true), "a point of the follower's own app, asked after write {k}: {reached:?}");
         check!(now == had + k, "{now} rows at a point reached after write {k}, not {}", had + k);
@@ -142,7 +145,7 @@ fn a_follower_has_each_row_and_takes_the_table_with_them() -> Result<(), String>
     a.die(&world);
     check!(turn(&[&b], 5_000, || b.holds(nb)), "the follower never takes the table once its holder died");
     check!(rows(&b, nb) == had, "the rows changed with the take");
-    check!(own(&b, id, 9, 5_000), "it holds the table and does not answer its own write");
+    check!(own(&b, id, (OWN, 0), 9, 5_000), "it holds the table and does not answer its own write");
     let w = Writer::new(&b.host, TABLE, 0xb2, 0);
     check!(turn(&[&b], 10_000, || w.count() >= 20), "the new holder answers {} of 20 writes", w.count());
     let more = w.end();
@@ -171,10 +174,12 @@ fn a_table_founded_after_its_follower_began_is_followed() -> Result<(), String> 
     kept(root.path(), TABLE, &[(FIRST, answered)])
 }
 
-/// Two followers, which begin on the holder's saved rows. Once it dies one
-/// takes the table, and the other goes on under that one with every row,
-/// its writes sent on there, until it takes the table in its turn.
-fn followers_go_on_under_the_one_that_takes() -> Result<(), String> {
+/// Two followers, which begin on the holder's saved rows. Once it dies each
+/// takes one of its groups and goes on following the other (DISK 2.14), with
+/// every row: each answers its own app's writes of both groups, sent on for
+/// the one it does not hold, and the rest of the table with them. Then one
+/// dies in its turn, and the last holds both.
+fn followers_have_the_groups_between_them_once_the_holder_dies() -> Result<(), String> {
     const SAVE: u64 = 64 << 10;
     let (root, world) = (Scratch::new(), World::new());
     let da = FaultDisk::new(who(41), &world);
@@ -184,33 +189,37 @@ fn followers_go_on_under_the_one_that_takes() -> Result<(), String> {
     let w = Writer::new(&a.host, TABLE, FIRST, 1_000);
     let saved = || (0..2).all(|g| fs::read_dir(group(root.path(), TABLE, g).join("rows")).is_ok_and(|d| d.count() > 0));
     check!(turn(&[&a], 20_000, saved), "no rows saved after {} writes", w.count());
-    let mut ups = Vec::new();
-    for pid in [42, 43] {
-        let u = saving(root.path(), &FaultDisk::after(&da, who(pid)), pid, SAVE)?;
-        let n = open(&u.s, TABLE);
-        ups.push((u, n));
-    }
-    let (c, nc) = ups.pop().unwrap();
-    let (b, nb) = ups.pop().unwrap();
+    let (db, dc) = (FaultDisk::after(&da, who(42)), FaultDisk::after(&da, who(43)));
+    let (b, c) = (saving(root.path(), &db, 42, SAVE)?, saving(root.path(), &dc, 43, SAVE)?);
+    let (nb, nc) = (open(&b.s, TABLE), open(&c.s, TABLE));
     let so_far = w.count();
     check!(turn(&[&a, &b, &c], 10_000, || w.count() >= so_far + 50), "the holder stands still");
     let mut answered = vec![(FIRST, w.end())];
     let had = settled(&[(&a, na), (&b, nb), (&c, nc)])?;
+    // B comes to group 0 as C takes it, and C to group 1 as B does.
+    let (at_0, at_1) = (db.pause(&[Op::HardLink], "0/hold-*"), dc.pause(&[Op::HardLink], "1/hold-*"));
     a.die(&world);
-    check!(turn(&[&b, &c], 5_000, || b.holds(nb) || c.holds(nc)), "no follower takes the table");
-    let ((h, nh), (f, nf)) = if b.holds(nb) { ((b, nb), (c, nc)) } else { ((c, nc), (b, nb)) };
-    check!(rows(&f, nf) == had, "the rows of the one that did not take it changed");
+    check!(at_0.arrived() && at_1.arrived(), "a follower does not take the free groups");
+    at_0.go();
+    check!(turn(&[&b, &c], 5_000, || b.leads(1)), "B does not take the group that is left");
+    at_1.go();
+    let between = || b.leads(1) && !b.leads(0) && c.leads(0) && !c.leads(1);
+    check!(turn(&[&b, &c], 5_000, between), "the followers do not have the groups between them");
+    check!(rows(&b, nb) == had && rows(&c, nc) == had, "the rows changed as the holder died");
     let id = founded(root.path(), "shop", TABLE);
-    check!((1..=8).all(|k| own(&f, id, k, 5_000)), "the new holder does not answer the other's writes");
-    let w = Writer::new(&h.host, TABLE, 0xb2, 0);
-    check!(turn(&[&h, &f], 10_000, || w.count() >= 20), "the new holder answers {} of 20 writes", w.count());
-    answered.extend([(OWN, (1..=8).collect()), (0xb2, w.end())]);
-    let had = settled(&[(&h, nh), (&f, nf)])?;
-    check!(!f.holds(nf), "both hold it");
-    h.die(&world);
-    check!(turn(&[&f], 5_000, || f.holds(nf)), "the last server never takes the table");
-    check!(rows(&f, nf) == had, "the rows changed with the last take");
-    check!(f.stop(), "the last server's stop is not clean");
+    for (u, g, stream) in [(&b, 0, OWN), (&b, 1, OWN + 1), (&c, 0, OWN + 2), (&c, 1, OWN + 3)] {
+        check!((1..=8).all(|k| own(u, id, (stream, g), k, 5_000)), "an own write of group {g} is not answered");
+        answered.push((stream, (1..=8).collect()));
+    }
+    let w = Writer::among(&[b.host.clone(), c.host.clone()], TABLE, 0xb2, 0);
+    check!(turn(&[&b, &c], 10_000, || w.count() >= 20), "they answer {} of 20 writes", w.count());
+    answered.push((0xb2, w.end()));
+    let had = settled(&[(&b, nb), (&c, nc)])?;
+    check!(between(), "a group has two holders");
+    c.die(&world);
+    check!(turn(&[&b], 5_000, || b.holds(nb)), "the last server never takes what is left");
+    check!(rows(&b, nb) == had, "the rows changed with the last take");
+    check!(b.stop(), "the last server's stop is not clean");
     kept(root.path(), TABLE, &answered)
 }
 

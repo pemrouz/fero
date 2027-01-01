@@ -11,8 +11,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 use ::io::disk::{Disk, Hooked, Op, RealDisk};
-use ::io::hold::{hold_line, Taken, Takes};
+use ::io::hold::{hold_line, Taken, Takes, Waits};
 use ::io::lease::{Me, Record};
+use ::io::naps::Pace;
 use ::io::root;
 use ::io::saves::{self, SavedRows};
 use kernel::{Row as KRow, RowBody};
@@ -24,7 +25,7 @@ use wire::tape::Group;
 
 use super::fault::{FaultDisk, Keep, Who, World};
 use super::jr::{batch, taken_rows};
-use super::{who, Row, Scratch, DIALS};
+use super::{mark_table, take_table, who, Row, Scratch, DIALS};
 use crate::check;
 
 pub const TAKE_ROWS: &[(&str, Row)] = &[
@@ -56,8 +57,12 @@ pub const TAKE_ROWS: &[(&str, Row)] = &[
     ),
     ("a_hold_made_above_as_a_start_is_written_beats_the_take", a_hold_made_above_as_a_start_is_written_beats_the_take),
     (
-        "a_take_reads_nothing_before_its_hold_and_misses_no_line_written_while_it_waits",
-        a_take_reads_nothing_before_its_hold_and_misses_no_line_written_while_it_waits,
+        "a_free_group_waits_until_the_id_is_kept_and_is_then_taken_alone",
+        a_free_group_waits_until_the_id_is_kept_and_is_then_taken_alone,
+    ),
+    (
+        "a_take_reads_nothing_before_its_hold_and_misses_no_line_written_as_it_judges",
+        a_take_reads_nothing_before_its_hold_and_misses_no_line_written_as_it_judges,
     ),
     ("a_take_puts_nothing_in_a_folder_made_again_at_its_path", a_take_puts_nothing_in_a_folder_made_again_at_its_path),
     ("a_take_whose_folder_goes_begins_again", a_take_whose_folder_goes_begins_again),
@@ -117,7 +122,7 @@ fn takes(root: &Path, word: u64, disk: Arc<dyn Disk>) -> Takes {
         member: MEMBER,
         me,
         dials: DIALS,
-        follows: true,
+        apart: true,
         held: Arc::default(),
         noted: Arc::default(),
         naps: Arc::default(),
@@ -130,7 +135,7 @@ fn take(t: &Takes) -> Result<Taken, String> {
     if !log_file(&t.root, t.word, 1).exists() {
         segment(&t.root, t.word, 1, &[]);
     }
-    t.take(TABLE, &|| Some(1), &|_| {}).map_err(|e| format!("a take: {e}"))
+    take_table(t, TABLE, &|| Some(1), &|_| {}).map_err(|e| format!("a take: {e}"))
 }
 
 fn folder(root: &Path, g: u16) -> PathBuf {
@@ -292,7 +297,7 @@ fn a_live_holder_makes_the_take_wait_and_says_its_address_until_it_lets_go() -> 
     let b = takes(root.path(), 0xb, Arc::new(RealDisk));
     let told: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
     let t = Arc::clone(&told);
-    let waiter = thread::spawn(move || b.take(TABLE, &|| Some(1), &|w| lock(&t).push(w.map(|w| w.address))));
+    let waiter = thread::spawn(move || take_table(&b, TABLE, &|| Some(1), &|w| lock(&t).push(w.map(|w| w.address))));
     while lock(&told).is_empty() {
         thread::yield_now();
     }
@@ -306,31 +311,62 @@ fn a_live_holder_makes_the_take_wait_and_says_its_address_until_it_lets_go() -> 
     Ok(())
 }
 
-/// `.2`: a take reads nothing of a group before it holds it. A live
-/// holder A writes its lines while B's take waits, then lets go: B reads
-/// every one of them. Read before the take, B would miss them.
-fn a_take_reads_nothing_before_its_hold_and_misses_no_line_written_while_it_waits() -> Result<(), String> {
+/// `.2`: a take reads nothing of a group before it holds it. A writes its
+/// lines and ends just as B judges it: B reads every one of them. Read before
+/// the hold, B would miss them.
+fn a_take_reads_nothing_before_its_hold_and_misses_no_line_written_as_it_judges() -> Result<(), String> {
     let root = Scratch::new();
     let r = root.path().to_path_buf();
     let (g0, g1) = (Group { resource: ID, group: 0 }, Group { resource: ID, group: 1 });
     let a = takes(&r, 0xa, Arc::new(RealDisk));
     record(&r, 0xa, "127.0.0.1:4001");
     let mut ta = take(&a)?;
-    a.mark(TABLE, &mut ta.holds, Table::Kept(ID)).map_err(|e| e.to_string())?;
-    let b = takes(&r, 0xb, Arc::new(RealDisk));
-    let waits = Arc::new(AtomicBool::new(false));
-    let w = Arc::clone(&waits);
-    let waiter = thread::spawn(move || {
-        b.take(TABLE, &|| Some(1), &|h| w.store(h.is_some() || w.load(Ordering::Acquire), Ordering::Release))
-    });
-    while !waits.load(Ordering::Acquire) {
-        thread::yield_now();
-    }
-    segment(&r, 0xa, 1, &[(g0, Some(1)), (g1, None), (g0, Some(2))]);
-    let_go(&a, &ta, 3)?;
-    let tb = waiter.join().map_err(|_| "the take panicked".to_string())?.map_err(|e| format!("a take: {e}"))?;
+    mark_table(&a, TABLE, &mut ta.holds, Table::Kept(ID)).map_err(|e| e.to_string())?;
+    let (to, own) = (r.clone(), r.join("data/#log/000000000000000a"));
+    let hook = move |_: Op, path: &Path| -> io::Result<()> {
+        if path == own && own.exists() {
+            segment(&to, 0xa, 1, &[(g0, Some(1)), (g1, None), (g0, Some(2))]);
+            fs::remove_file(&own)?;
+        }
+        Ok(())
+    };
+    let tb = take(&takes(&r, 0xb, Arc::new(Hooked { hook, free: None })))?;
     // Each group's rows in chain order, group 0's first.
     check!(chains(&taken_rows(&tb)) == [(0, 1), (0, 3), (1, 2)], "the take read {:?}", chains(&taken_rows(&tb)));
+    Ok(())
+}
+
+/// DISK 2.10, 2.14: a group free while group 0's `start` does not keep the
+/// table's id waits for group 0's holder, and is taken alone once it does,
+/// with its rows, group 0 left to its holder.
+fn a_free_group_waits_until_the_id_is_kept_and_is_then_taken_alone() -> Result<(), String> {
+    let root = Scratch::new();
+    let r = root.path();
+    let (g0, g1) = (Group { resource: ID, group: 0 }, Group { resource: ID, group: 1 });
+    let a = takes(r, 0xa, Arc::new(RealDisk));
+    record(r, 0xa, "127.0.0.1:4001");
+    let mut ta = take(&a)?;
+    mark_table(&a, TABLE, &mut ta.holds, Table::Candidate(ID)).map_err(|e| e.to_string())?;
+    segment(r, 0xa, 1, &[(g0, Some(1)), (g1, Some(1))]);
+    a.let_go(&ta.holds[1], 2).map_err(|e| e.to_string())?;
+    let b = takes(r, 0xb, Arc::new(RealDisk));
+    segment(r, 0xb, 1, &[]);
+    let (told, mut pace) = (Mutex::new(Vec::new()), Pace::default());
+    let mut tries = || {
+        lock(&told).clear();
+        let waiting = |g, w: Option<Waits>| lock(&told).push((g, w.map(|w| w.address)));
+        b.take(TABLE, &[0, 1], &mut pace, &|| Some(1), &waiting).map_err(|e| format!("a take: {e}"))
+    };
+    let at = Some("127.0.0.1:4001".to_string());
+    check!(tries()?.is_none(), "a group is taken under an id that may not stand");
+    check!(*lock(&told) == [(0, at.clone()), (1, at.clone())], "the groups wait for {:?}", lock(&told));
+    mark_table(&a, TABLE, &mut ta.holds[..1], Table::Kept(ID)).map_err(|e| e.to_string())?;
+    let tb = tries()?.ok_or("the free group is not taken")?;
+    check!(*lock(&told) == [(0, at), (1, None)], "the groups wait for {:?}", lock(&told));
+    let held: Vec<_> = tb.holds.iter().map(|h| (h.group, h.n, h.start.table)).collect();
+    check!(held == [(1, 2, Table::Kept(ID))], "it holds {held:?}");
+    check!(chains(&taken_rows(&tb)) == [(1, 2)], "the take read {:?}", chains(&taken_rows(&tb)));
+    check!(a.looks([&ta.holds[0].eye]).unwrap_or(false), "group 0 is taken from its holder");
     Ok(())
 }
 
@@ -351,16 +387,15 @@ fn beaten(plant: u64, (op, at): (Op, &'static str)) -> Result<(Option<bool>, u64
     };
     let b = takes(&r, 0xb, Arc::new(Hooked { hook, free: None }));
     let started = Mutex::new(None);
-    let t = b
-        .take(TABLE, &|| Some(1), &|w| {
-            let mut s = lock(&started);
-            if w.is_some() && s.is_none() {
-                *s = Some(names(&r, 0).iter().any(|n| n.starts_with("start-")));
-                let line = format!("{}let-go 2 upto=0\n", hold_line(0xc, 1));
-                let _ = fs::write(folder(&r, 0).join(format!("hold-{plant}")), line);
-            }
-        })
-        .map_err(|e| format!("a take: {e}"))?;
+    let t = take_table(&b, TABLE, &|| Some(1), &|w| {
+        let mut s = lock(&started);
+        if w.is_some() && s.is_none() {
+            *s = Some(names(&r, 0).iter().any(|n| n.starts_with("start-")));
+            let line = format!("{}let-go 2 upto=0\n", hold_line(0xc, 1));
+            let _ = fs::write(folder(&r, 0).join(format!("hold-{plant}")), line);
+        }
+    })
+    .map_err(|e| format!("a take: {e}"))?;
     check!(planted.load(Ordering::Acquire), "no hold was planted");
     let n = t.holds[0].n;
     Ok((started.into_inner().unwrap_or_else(PoisonError::into_inner), n))
@@ -459,9 +494,9 @@ fn made_again(at: usize) -> Result<bool, String> {
     };
     let b = takes(&r, 0xd, Arc::new(Hooked { hook, free: None }));
     // Told that C holds the table, B has nothing more to do.
-    let mut tb = b.take(TABLE, &|| Some(1), &|w| told.store(w.is_some(), Ordering::Release)).ok();
+    let mut tb = take_table(&b, TABLE, &|| Some(1), &|w| told.store(w.is_some(), Ordering::Release)).ok();
     if let Some(tb) = &mut tb {
-        let _ = b.mark(TABLE, &mut tb.holds, Table::Candidate(ID));
+        let _ = mark_table(&b, TABLE, &mut tb.holds, Table::Candidate(ID));
     }
     let Some(tc) = lock(&taken).take() else { return Ok(false) };
     for g in 0..2 {
@@ -491,8 +526,9 @@ fn a_take_whose_folder_goes_begins_again() -> Result<(), String> {
             Ok(())
         };
         let b = takes(&r, 0xb, Arc::new(Hooked { hook, free: None }));
-        let mut tb = b.take(TABLE, &|| Some(1), &|_| {}).map_err(|e| format!("call {at}: the take: {e}"))?;
-        let marked = b.mark(TABLE, &mut tb.holds, Table::Candidate(ID)).map_err(|e| format!("call {at}: {e}"))?;
+        let mut tb = take_table(&b, TABLE, &|| Some(1), &|_| {}).map_err(|e| format!("call {at}: the take: {e}"))?;
+        let marked =
+            mark_table(&b, TABLE, &mut tb.holds, Table::Candidate(ID)).map_err(|e| format!("call {at}: {e}"))?;
         let stands = names(&r, 0).contains(&String::from("hold-1"));
         check!(marked || !stands, "call {at}: the id is not written beside a hold that stands");
         if calls.load(Ordering::Acquire) <= at {
@@ -507,7 +543,7 @@ fn a_take_whose_folder_goes_begins_again() -> Result<(), String> {
 fn kept_table(r: &Path) -> Result<(), String> {
     let a = takes(r, 0xa, Arc::new(RealDisk));
     let mut ta = take(&a)?;
-    check!(a.mark(TABLE, &mut ta.holds, Table::Kept(ID)).unwrap_or(false), "the id is not kept");
+    check!(mark_table(&a, TABLE, &mut ta.holds, Table::Kept(ID)).unwrap_or(false), "the id is not kept");
     let_go(&a, &ta, 0)
 }
 
@@ -546,9 +582,9 @@ fn a_mark_writes_nothing_beside_another_start_s_hold() -> Result<(), String> {
     let _b = take(&takes(r, 0xb, Arc::new(RealDisk)))?;
     let rows = saved_rows(r, 0xa, 1, 1, 1);
     let before = tree(r);
-    let marked = a.mark(TABLE, &mut ta.holds, Table::Candidate(ID)).map_err(|e| e.to_string())?;
+    let marked = mark_table(&a, TABLE, &mut ta.holds, Table::Candidate(ID)).map_err(|e| e.to_string())?;
     check!(!marked, "A marks a table it lost");
-    let named = a.saved(TABLE, &mut ta.holds, &rows, (1, 1)).map_err(|e| e.to_string())?;
+    let named = a.saved(TABLE, &mut ta.holds[0], &rows, (1, 1)).map_err(|e| e.to_string())?;
     check!(!named, "A names saved rows of a table it lost");
     check!(tree(r) == before, "A's mark left {:?}, not {before:?}", tree(r));
     Ok(())
@@ -584,7 +620,7 @@ fn a_table_whose_folder_was_deleted_is_refused_and_none_made() -> Result<(), Str
         }
         check!(!why.contains("broken"), "{gone:?} deleted: the line that calls the table broken says it again: {why}");
         check!(tree(r) == before, "{gone:?} deleted: the refused take left {:?}", tree(r));
-        b.take("people", &|| Some(1), &|_| {}).map_err(|e| format!("another table: {e}"))?;
+        take_table(&b, "people", &|| Some(1), &|_| {}).map_err(|e| format!("another table: {e}"))?;
         fs::remove_dir_all(r.join("data")).map_err(|e| e.to_string())?;
         let t = take(&takes(r, 0xc, Arc::new(RealDisk)))?;
         check!(numbers(&t) == [1, 1], "a data/ made anew: held at {:?}", numbers(&t));
@@ -654,7 +690,7 @@ fn a_hold_or_a_record_that_does_not_read_breaks_its_table_alone() -> Result<(), 
         let why = take(&b).err().ok_or_else(|| format!("{bad} does not read, and the table is held"))?;
         let named = why.contains("journal-unreadable") && why.contains(&*path.to_string_lossy());
         check!(named, "{bad} does not read: {why}");
-        b.take("people", &|| Some(1), &|_| {}).map_err(|e| format!("another table: {e}"))?;
+        take_table(&b, "people", &|| Some(1), &|_| {}).map_err(|e| format!("another table: {e}"))?;
     }
     Ok(())
 }
@@ -690,8 +726,8 @@ fn a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table() -> Re
     let (g0, g1) = (Group { resource: ID, group: 0 }, Group { resource: ID, group: 1 });
     let a = takes(r, 0xa, Arc::new(RealDisk));
     // A's own lines begin at chain 2: chain 1 was queued before its take.
-    let mut ta = a.take(TABLE, &|| Some(2), &|_| {}).map_err(|e| format!("a take: {e}"))?;
-    a.mark(TABLE, &mut ta.holds, Table::Kept(ID)).map_err(|e| e.to_string())?;
+    let mut ta = take_table(&a, TABLE, &|| Some(2), &|_| {}).map_err(|e| format!("a take: {e}"))?;
+    mark_table(&a, TABLE, &mut ta.holds, Table::Kept(ID)).map_err(|e| e.to_string())?;
     let other = Group { resource: [1; 16], group: 0 };
     segment(r, 0xa, 1, &[(g0, Some(1)), (g0, Some(1)), (other, Some(1)), (g1, None), (g0, Some(2))]);
     let_go(&a, &ta, 4)?;
@@ -719,7 +755,7 @@ fn a_take_reads_what_the_start_names_and_a_missing_file_breaks_the_table() -> Re
     );
     let_go(&c, &tc, 0)?;
     fs::remove_file(r.join("data").join("#log").join("000000000000000a-1")).map_err(|e| e.to_string())?;
-    let broken = takes(r, 0xd, Arc::new(RealDisk)).take(TABLE, &|| Some(1), &|_| {});
+    let broken = take_table(&takes(r, 0xd, Arc::new(RealDisk)), TABLE, &|| Some(1), &|_| {});
     check!(
         broken.as_ref().is_err_and(|e| e.to_string().contains("a-2 is not there")),
         "the table is not broken: {broken:?}"
@@ -738,18 +774,18 @@ fn a_start_names_saved_rows_of_its_own_hold_and_the_lines_they_stand_for() -> Re
     let r = root.path();
     let g0 = Group { resource: ID, group: 0 };
     let a = takes(r, 0xa, Arc::new(RealDisk));
-    let mut ta = a.take(TABLE, &|| Some(2), &|_| {}).map_err(|e| format!("a take: {e}"))?;
-    check!(a.mark(TABLE, &mut ta.holds, Table::Kept(ID)).unwrap_or(false), "the id is not kept");
+    let mut ta = take_table(&a, TABLE, &|| Some(2), &|_| {}).map_err(|e| format!("a take: {e}"))?;
+    check!(mark_table(&a, TABLE, &mut ta.holds, Table::Kept(ID)).unwrap_or(false), "the id is not kept");
     segment(r, 0xa, 1, &[(g0, Some(1)), (g0, Some(1)), (g0, None)]);
     let n = ta.holds[0].n;
     let before = ta.holds[0].start.clone();
     for (n, mark) in [(n, 1), (n + 1, 3)] {
-        let named = a.saved(TABLE, &mut ta.holds, &saved_rows(r, 0xa, n, 1, mark), (3, 1));
+        let named = a.saved(TABLE, &mut ta.holds[0], &saved_rows(r, 0xa, n, 1, mark), (3, 1));
         check!(!named.map_err(|e| e.to_string())?, "a save of hold {n} at line {mark} is named");
     }
     check!(ta.holds[0].start == before, "its start is {:?}", ta.holds[0].start);
     let rows = saved_rows(r, 0xa, n, 1, 3);
-    check!(a.saved(TABLE, &mut ta.holds, &rows, (3, 1)).unwrap_or(false), "its own save is not named");
+    check!(a.saved(TABLE, &mut ta.holds[0], &rows, (3, 1)).unwrap_or(false), "its own save is not named");
     let s = fs::read(folder(r, 0).join(start_of(n, 0xa))).ok().and_then(|b| read_start(&b).ok()).ok_or("its start")?;
     check!((s.saved, s.term, s.vote, s.commit) == (Some(rows.file), 3, 1, 1), "its start is {s:?}");
     let_go(&a, &ta, 3)?;
@@ -765,7 +801,7 @@ fn a_start_names_saved_rows_of_its_own_hold_and_the_lines_they_stand_for() -> Re
     check!(lines(&tb) == (vec![], vec![own], vec![own]), "a take at the mark: {:?}", lines(&tb));
     segment(r, 0xb, 1, &[(g0, Some(2)), (g0, None), (g0, Some(3))]);
     let rows = saved_rows(r, 0xb, tb.holds[0].n, 2, 2);
-    check!(b.saved(TABLE, &mut tb.holds, &rows, (3, 1)).unwrap_or(false), "B's save is not named");
+    check!(b.saved(TABLE, &mut tb.holds[0], &rows, (3, 1)).unwrap_or(false), "B's save is not named");
     let_go(&b, &tb, 3)?;
     let tc = take(&takes(r, 0xc, Arc::new(RealDisk)))?;
     let all = vec![own, Range { word: 0xb, lo: 1, hi: 3 }];
@@ -817,7 +853,7 @@ fn a_range_that_stops_short_of_its_end_is_missing_its_next_file() -> Result<(), 
         let r = root.path();
         let a = takes(r, 0xa, Arc::new(RealDisk));
         let mut ta = take(&a)?;
-        a.mark(TABLE, &mut ta.holds, Table::Kept(ID)).map_err(|e| e.to_string())?;
+        mark_table(&a, TABLE, &mut ta.holds, Table::Kept(ID)).map_err(|e| e.to_string())?;
         for first in [1, 3, 5] {
             segment(r, 0xa, first, &[(g, Some(first)), (g, Some(first + 1))]);
         }
@@ -840,7 +876,7 @@ fn a_condemned_start_s_lines_are_refused_whoever_held_after_it() -> Result<(), S
         let r = root.path();
         let a = takes(r, 0xa, Arc::new(RealDisk));
         let mut ta = take(&a)?;
-        a.mark(TABLE, &mut ta.holds, Table::Kept(ID)).map_err(|e| e.to_string())?;
+        mark_table(&a, TABLE, &mut ta.holds, Table::Kept(ID)).map_err(|e| e.to_string())?;
         batches(r, 0xa, 1, &[100], 0);
         let_go(&a, &ta, 1)?;
         if wrote {
@@ -879,7 +915,7 @@ fn a_take_that_reads_its_candidate_s_first_entry_keeps_the_id() -> Result<(), St
         let r = root.path();
         let a = takes(r, 0xa, Arc::new(RealDisk));
         let mut ta = take(&a)?;
-        a.mark(TABLE, &mut ta.holds, Table::Candidate(ID)).map_err(|e| e.to_string())?;
+        mark_table(&a, TABLE, &mut ta.holds, Table::Candidate(ID)).map_err(|e| e.to_string())?;
         batches(r, 0xa, 1, &[100], 0);
         let_go(&a, &ta, upto)?;
         let tb = take(&takes(r, 0xb, Arc::new(RealDisk)))?;
@@ -899,7 +935,7 @@ fn a_value_of_zeros_as_long_as_a_read_is_read_whole() -> Result<(), String> {
         let r = root.path();
         let a = takes(r, 0xa, Arc::new(RealDisk));
         let mut ta = take(&a)?;
-        a.mark(TABLE, &mut ta.holds, Table::Kept(ID)).map_err(|e| e.to_string())?;
+        mark_table(&a, TABLE, &mut ta.holds, Table::Kept(ID)).map_err(|e| e.to_string())?;
         let len = |n| if n == long { 1 << 20 } else { 100 };
         batches(r, 0xa, 1, &[len(1)], 2 << 20);
         batches(r, 0xa, 2, &[len(2), len(3)], 2 << 20);
@@ -927,7 +963,7 @@ pub fn timed_take_of_64_mib(rounds: u64) -> (Vec<u64>, Vec<u64>) {
     let r = root.path();
     let a = takes(r, 0xa, Arc::new(RealDisk));
     let mut ta = take(&a).expect("a take");
-    a.mark(TABLE, &mut ta.holds, Table::Kept(ID)).expect("a mark");
+    mark_table(&a, TABLE, &mut ta.holds, Table::Kept(ID)).expect("a mark");
     let mut out = Vec::new();
     put_segment(&mut out, &Segment { header: Header { epoch: 0xa, member: MEMBER }, first: 1, reserve: false });
     let (mut chain, mut index) = (1u64, [0u64; 2]);
@@ -977,7 +1013,7 @@ fn a_folder_two_names_share_is_refused_config_naming_both() -> Result<(), String
         let s = e.to_string();
         s.contains("config") && s.contains("orders") && s.contains("Orders")
     };
-    match a.take("Orders", &|| Some(1), &|_| {}) {
+    match take_table(&a, "Orders", &|| Some(1), &|_| {}) {
         Err(e) if both(&e) => {}
         other => return Err(format!("the second name's take by the holder came to {:?}", other.map(|t| numbers(&t)))),
     }
@@ -990,7 +1026,7 @@ fn a_folder_two_names_share_is_refused_config_naming_both() -> Result<(), String
     let_go(&a, &ta, 0)?;
     a.forget(TABLE);
     let b = takes(root.path(), 0xb, Arc::new(RealDisk));
-    match b.take("Orders", &|| Some(1), &|_| {}) {
+    match take_table(&b, "Orders", &|| Some(1), &|_| {}) {
         Err(e) if both(&e) => {}
         other => return Err(format!("a take of the second name came to {:?}", other.map(|t| numbers(&t)))),
     }
@@ -1010,7 +1046,7 @@ fn a_folder_deleted_since_leaves_its_id_to_another_table() -> Result<(), String>
     let id = RealDisk.file_id_of(&of("people")).map_err(|e| e.to_string())?;
     // The file system gives the id again when it likes: here it does.
     lock(&a.held).iter_mut().for_each(|(f, _)| *f = id);
-    a.take("people", &|| Some(1), &|_| {}).map(|_| ()).map_err(|e| format!("another table's take: {e}"))
+    take_table(&a, "people", &|| Some(1), &|_| {}).map(|_| ()).map_err(|e| format!("another table's take: {e}"))
 }
 
 /// Names and their folders (DISK 2.1).

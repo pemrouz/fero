@@ -84,7 +84,7 @@ impl Life {
 
     fn held(&self) {
         let end = Instant::now() + Duration::from_secs(10);
-        while self.tables.held(TABLES[0].0).is_none() {
+        while (0..2).any(|g| self.tables.held(TABLES[0].0, g).is_none()) {
             assert!(Instant::now() < end, "the take never ended: {:?}", self.tables.why(TABLES[0].0));
             thread::sleep(Duration::from_micros(200));
         }
@@ -181,8 +181,8 @@ fn one(seed: u64) {
     let (mut d, mut m) = (Draws::of(seed), Machine::new());
     {
         let (_d, o) = m.life().unwrap();
-        let mut t = o.takes.take(TABLES[0].0, &|| o.own_from(), &|_| {}).unwrap();
-        o.takes.mark(TABLES[0].0, &mut t.holds, Table::Kept(GA.resource)).unwrap();
+        let mut t = common::take_table(&o.takes, TABLES[0].0, &|| o.own_from(), &|_| {}).unwrap();
+        common::mark_table(&o.takes, TABLES[0].0, &mut t.holds, Table::Kept(GA.resource)).unwrap();
     }
     let mut all = Model { term: 1, ..Model::default() };
     for _ in 0..=d.below(3) {
@@ -203,7 +203,7 @@ fn one(seed: u64) {
             }
             let read = l.r.back(&Back { group: GA, voter: 1, first: 1, last: 1 }, l.next - 1);
             assert!(read.is_ok(), "a read at a loss stops the server: {read:?}");
-            l.tables.retake(TABLES[0].0).unwrap();
+            (0..2).for_each(|g| l.tables.retake(TABLES[0].0, g).unwrap());
             l.held();
             l.run(&mut d, &mut all, 8, 8);
         }

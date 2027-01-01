@@ -28,6 +28,11 @@ fn a_live_holder_makes_the_take_wait_and_says_its_address_until_it_lets_go() {
 }
 
 #[test]
+fn a_free_group_waits_until_the_id_is_kept_and_is_then_taken_alone() {
+    row("a_free_group_waits_until_the_id_is_kept_and_is_then_taken_alone");
+}
+
+#[test]
 fn a_dead_start_s_side_files_go_with_the_old_holds() {
     row("a_dead_start_s_side_files_go_with_the_old_holds");
 }

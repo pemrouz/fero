@@ -46,7 +46,7 @@ impl Taker {
             member,
             me,
             dials: DIALS,
-            follows: true,
+            apart: true,
             held: Arc::default(),
             noted: Arc::default(),
             naps: Arc::default(),
@@ -58,7 +58,7 @@ impl Taker {
         };
         // Its root stays open as long as it is looked at, its record touched.
         let thread = thread::spawn(move || {
-            let taken = takes.take(TABLE, &|| first_file(&life.files(), 1), &waiting);
+            let taken = take_table(&takes, TABLE, &|| first_file(&life.files(), 1), &waiting);
             (life, taken)
         });
         Ok(Taker { disk: Arc::clone(disk), waits, thread })

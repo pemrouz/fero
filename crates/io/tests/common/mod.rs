@@ -28,13 +28,19 @@ pub mod trows;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, SystemTime};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
 
 use ::io::dir::{self, Files, Life, Opts};
+use ::io::hold::{Hold, Taken, Takes, Waits};
 use ::io::lease::{Dials, Error, OnLost};
+use ::io::naps::Pace;
+use ::io::reader::{JournalReader, Step};
 use ::io::Refused;
+use kernel::Restore;
 use wire::file::Header;
 use wire::journal::{put_segment, Segment};
+use wire::start::Table;
 
 use fault::{FaultDisk, Who, World};
 pub use scratch::{Scratch, DIALS};
@@ -56,6 +62,62 @@ macro_rules! check {
             return Err(format!($($why)+));
         }
     };
+}
+
+/// Takes both groups of `table`, each as it comes free; what each waits for
+/// is told.
+///
+/// # Errors
+/// The first take's that gives one.
+pub fn take_table(
+    t: &Takes,
+    table: &str,
+    own_from: &dyn Fn() -> Option<u64>,
+    waiting: &dyn Fn(Option<Waits>),
+) -> Result<Taken, Error> {
+    let (mut all, mut pace) = (Taken { holds: Vec::new(), logs: Vec::new() }, Pace::default());
+    loop {
+        let left: Vec<u16> = (0..2).filter(|g| all.holds.iter().all(|h| h.group != *g)).collect();
+        let Some(more) = t.take(table, &left, &mut pace, own_from, &|_, w| waiting(w))? else { continue };
+        for (h, l) in more.holds.into_iter().zip(more.logs) {
+            let i = all.holds.partition_point(|o| o.group < h.group);
+            all.holds.insert(i, h);
+            all.logs.insert(i, l);
+        }
+        if all.holds.len() == 2 {
+            return Ok(all);
+        }
+    }
+}
+
+/// The first steps of each of `asks`, restores of one table: each is asked
+/// until its own group's take ends.
+///
+/// # Errors
+/// The first refusal.
+pub fn restores(reader: &JournalReader, asks: &[(&Restore, u64)]) -> Result<Vec<Vec<Step>>, Refused> {
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut got = vec![None; asks.len()];
+    loop {
+        let left: Vec<usize> = (0..asks.len()).filter(|i| got[*i].is_none()).collect();
+        if left.is_empty() {
+            return Ok(got.into_iter().flatten().collect());
+        }
+        assert!(Instant::now() < end, "the table's take never ended");
+        let now: Vec<_> = left.iter().map(|i| asks[*i]).collect();
+        for (i, steps) in left.into_iter().zip(reader.restores(&now)) {
+            got[i] = steps?;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Marks the `start` of each of `holds`, of `table`: false when one is lost.
+///
+/// # Errors
+/// The disk's.
+pub fn mark_table(t: &Takes, table: &str, holds: &mut [Hold], mark: Table) -> std::io::Result<bool> {
+    holds.iter_mut().try_fold(true, |all, h| Ok(t.mark(table, h, mark)? && all))
 }
 
 /// The boot id of this machine in the tests, and its machine id.

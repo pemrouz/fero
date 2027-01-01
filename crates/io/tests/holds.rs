@@ -28,8 +28,8 @@ fn a_table_founded_after_its_follower_began_is_followed() {
 }
 
 #[test]
-fn followers_go_on_under_the_one_that_takes() {
-    row("followers_go_on_under_the_one_that_takes");
+fn followers_have_the_groups_between_them_once_the_holder_dies() {
+    row("followers_have_the_groups_between_them_once_the_holder_dies");
 }
 
 #[test]

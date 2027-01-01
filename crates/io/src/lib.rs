@@ -57,6 +57,8 @@ pub mod meter;
 #[cfg(target_os = "linux")]
 pub mod names;
 #[cfg(target_os = "linux")]
+pub mod naps;
+#[cfg(target_os = "linux")]
 pub mod offsets;
 #[cfg(target_os = "linux")]
 pub mod parts;

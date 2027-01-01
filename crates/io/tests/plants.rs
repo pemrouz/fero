@@ -10,7 +10,7 @@ use rule::plants::Plants;
 /// id listed twice must turn both red.
 const PLANTS: &[(&str, &str)] = &[
     ("dir-lease.1", "a_hold_made_at_the_same_number_stands_and_the_take_waits"),
-    ("dir-lease.2", "a_take_reads_nothing_before_its_hold_and_misses_no_line_written_while_it_waits"),
+    ("dir-lease.2", "a_take_reads_nothing_before_its_hold_and_misses_no_line_written_as_it_judges"),
     ("dir-lease.3", "foreign_machine_is_live_however_old"),
     ("dir-lease.3", "two_machines_with_no_id_are_never_one"),
     ("dir-lease.4", "pid_reused_is_gone"),

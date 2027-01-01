@@ -25,7 +25,7 @@ use wire::start::Table;
 use wire::tape::Group;
 
 use super::fault::{FaultDisk, World};
-use super::{first_file, log_of, named, open_as, who, Scratch, ADDRESS, DIALS};
+use super::{first_file, log_of, mark_table, named, open_as, take_table, who, Scratch, ADDRESS, DIALS};
 
 /// The tables' dials: segments of 64 KiB, a margin of 16 KiB, rounds of
 /// 4 KiB, rows of 8 KiB at most, pieces of 4 KiB.
@@ -92,7 +92,7 @@ impl Opened {
             member: life.member(),
             me,
             dials: DIALS,
-            follows: true,
+            apart: true,
             held: Arc::default(),
             noted: Arc::default(),
             naps: Arc::default(),
@@ -220,9 +220,9 @@ pub fn boot_of(o: &Opened) -> Result<Booted, Error> {
     assert!(taken.is_empty(), "a life takes its tables once");
     let mut rows = Vec::new();
     for (name, id) in TABLES {
-        let mut t = o.takes.take(name, &|| o.own_from(), &|_| {})?;
+        let mut t = take_table(&o.takes, name, &|| o.own_from(), &|_| {})?;
         if t.holds[0].start.table == Table::None {
-            o.takes.mark(name, &mut t.holds, Table::Kept(id))?;
+            mark_table(&o.takes, name, &mut t.holds, Table::Kept(id))?;
         }
         rows.extend(taken_rows(&t));
         taken.push(t);
@@ -265,7 +265,7 @@ pub fn refused(o: &Opened) -> Result<Refused, String> {
 pub fn refusals(o: &Opened) -> Result<Vec<Option<Refused>>, String> {
     let mut out = Vec::new();
     for (name, _) in TABLES {
-        match o.takes.take(name, &|| o.own_from(), &|_| {}) {
+        match take_table(&o.takes, name, &|| o.own_from(), &|_| {}) {
             Ok(_) => out.push(None),
             Err(Error::Refused(r)) => out.push(Some(r)),
             Err(Error::Disk(e)) => return Err(format!("the take of {name} failed on the disk: {e}")),

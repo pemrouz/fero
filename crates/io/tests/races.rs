@@ -1,13 +1,14 @@
-//! Random races for one table against a plain model (spec/DISK.md 2.3 to
-//! 2.6): four starters at a time, each a `FaultDisk` with an identity of
-//! its own, each with a pause of a few ms or a crash at a random call. The
-//! model is the list of lives so far: each start that took the table. At
-//! each take both groups' holds are above every earlier life's
-//! (`dir-lease.13`), the take reads every entry the earlier lives wrote,
-//! in order (`.17`), the root keeps the first life's member id, and no
-//! other life holds the table. Once every process is gone, a last start
-//! takes it. Each starter is of this boot and pid namespace, so a dead
-//! one's hold is taken at once (`dir-lease.4`).
+//! Random races for one table's groups against a plain model (spec/DISK.md
+//! 2.3 to 2.6, 2.14): four starters at a time, each a `FaultDisk` with an
+//! identity of its own, each with a pause of a few ms or a crash at a random
+//! call. Each takes what is free: both groups, or the one that another left.
+//! The model is, for each group, the list of its lives so far: each start
+//! that took it. At each take the group's hold is above every earlier life's
+//! (`dir-lease.13`), the take reads every entry the earlier lives wrote, in
+//! order (`.17`), the root keeps the first life's member id, and no other
+//! life holds the group. Once every process is gone, a last start takes
+//! both. Each starter is of this boot and pid namespace, so a dead one's
+//! hold is taken at once (`dir-lease.4`).
 
 mod common;
 
@@ -16,12 +17,14 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use ::io::dir::Life;
 use ::io::disk::Disk;
-use ::io::hold::{Taken, Takes};
+use ::io::hold::{Log, Taken, Takes};
+use ::io::lease::Error;
+use ::io::naps::Pace;
 use common::fault::{Op, World};
-use common::jr::taken_rows;
 use common::{process, who, Scratch, DIALS};
-use kernel::RowBody;
+use kernel::{Row, RowBody};
 use wire::file::Header;
 use wire::journal::{put_entry, put_segment, Entry, Segment};
 use wire::start::Table;
@@ -44,59 +47,70 @@ impl Draw {
     }
 }
 
-/// The lives so far, in order: each one's holds and member id; the
-/// entries they wrote; and whether one holds the table now.
+/// A group's lives so far, in order: each one's hold and member id; the
+/// entries they wrote; and whether one holds the group now.
 #[derive(Default)]
 struct Lives {
-    ended: Vec<([u64; 2], [u8; 16])>,
+    ended: Vec<(u64, [u8; 16])>,
     entries: u64,
     held: bool,
 }
 
-/// The holds of a take.
-fn holds(t: &Taken) -> [u64; 2] {
-    [t.holds[0].n, t.holds[1].n]
-}
-
-/// The entry indexes a take read.
-fn entries(t: &Taken) -> Vec<u64> {
-    taken_rows(t)
-        .iter()
-        .filter_map(|r| match r.body {
-            RowBody::Entry { index, .. } => Some(index),
-            _ => None,
-        })
-        .collect()
+/// Each group taken: its number, its hold's, and the entry indexes the take
+/// read.
+fn groups(t: &Taken) -> Vec<(usize, u64, Vec<u64>)> {
+    let index = |r: &Row| match r.body {
+        RowBody::Entry { index, .. } => Some(index),
+        _ => None,
+    };
+    let rows = |l: &Log| l.rows.iter().flatten().filter_map(index).collect();
+    t.holds.iter().zip(&t.logs).map(|(h, l)| (usize::from(h.group), h.n, rows(l))).collect()
 }
 
 /// Checks a take against the lives before it.
-fn check(t: &Taken, member: [u8; 16], lives: &Lives, seed: u64) {
-    let n = holds(t);
-    assert!(!lives.held, "seed {seed}: holds {n:?} were taken while another life held the table");
-    for (before, m) in &lives.ended {
-        assert!(n[0] > before[0] && n[1] > before[1], "seed {seed}: holds {n:?} were taken after {before:?}");
-        assert_eq!(member, *m, "seed {seed}: holds {n:?} have another member id than {before:?}");
+fn check(t: &Taken, member: [u8; 16], lives: &[Lives; 2], seed: u64) {
+    for (g, n, entries) in groups(t) {
+        let lives = &lives[g];
+        assert!(!lives.held, "seed {seed}: hold {n} of group {g} was taken while another life held it");
+        for (before, m) in &lives.ended {
+            assert!(n > *before, "seed {seed}: hold {n} of group {g} was taken after {before}");
+            assert_eq!(member, *m, "seed {seed}: hold {n} of group {g} has another member id than {before}");
+        }
+        let want: Vec<u64> = (1..=lives.entries).collect();
+        assert_eq!(entries, want, "seed {seed}: hold {n} of group {g} read other entries than the lives wrote");
     }
-    let want: Vec<u64> = (1..=lives.entries).collect();
-    assert_eq!(entries(t), want, "seed {seed}: holds {n:?} read other entries than the lives wrote");
 }
 
-/// `count` entries of group 0 from index `from`, as start `word`'s
-/// segment from chain 1.
-fn segment(root: &std::path::Path, word: u64, member: [u8; 16], from: u64, count: u64) {
+/// Entries of `groups`, each its number, the first index and how many, as
+/// start `word`'s segment from chain 1: the last one's chain.
+fn segment(root: &std::path::Path, word: u64, member: [u8; 16], groups: &[(u16, u64, u64)]) -> u64 {
     let mut out = Vec::new();
     put_segment(&mut out, &Segment { header: Header { epoch: word, member }, first: 1, reserve: false });
-    let group = Group { resource: ID, group: 0 };
-    for (chain, index) in (1..).zip(from..from + count) {
-        put_entry(&mut out, chain, &group, &Entry { index, term: 1, batch: None });
+    let lines = groups.iter().flat_map(|&(g, from, count)| (from..from + count).map(move |i| (g, i)));
+    let mut last = 0;
+    for (chain, (group, index)) in (1..).zip(lines) {
+        put_entry(&mut out, chain, &Group { resource: ID, group }, &Entry { index, term: 1, batch: None });
+        last = chain;
     }
     fs::write(root.join("data/#log").join(format!("{word:016x}-1")), out).unwrap();
+    last
 }
 
-/// One starter: opens the root and takes the table under its fault, and
+/// Takes what is free of the table, one group at least.
+fn take(takes: &Takes, life: &Life) -> Result<Taken, Error> {
+    let mut pace = Pace::default();
+    loop {
+        let place = || common::first_file(&life.files(), 1);
+        if let Some(t) = takes.take(TABLE, &[0, 1], &mut pace, &place, &|_, _| {})? {
+            return Ok(t);
+        }
+    }
+}
+
+/// One starter: opens the root and takes what is free under its fault, and
 /// as a life writes its entries, stays a moment, and ends by a clean stop
 /// or a crash.
-fn starter(w: &Arc<World>, dir: &Scratch, lives: &Mutex<Lives>, pid: u32, seed: u64) {
+fn starter(w: &Arc<World>, dir: &Scratch, lives: &Mutex<[Lives; 2]>, pid: u32, seed: u64) {
     const OPS: [Op; 12] = [
         Op::CreateNew,
         Op::WriteAllAt,
@@ -136,13 +150,12 @@ fn starter(w: &Arc<World>, dir: &Scratch, lives: &Mutex<Lives>, pid: u32, seed: 
                 member: life.member(),
                 me,
                 dials: DIALS,
-                follows: true,
+                apart: true,
                 held: Arc::default(),
                 noted: Arc::default(),
                 naps: Arc::default(),
             };
-            let taken =
-                takes.take(TABLE, &|| common::first_file(&life.files(), 1), &|_| {}).map_err(|e| e.to_string())?;
+            let taken = take(&takes, &life).map_err(|e| e.to_string())?;
             Ok::<_, String>((life, takes, taken))
         });
         if let Some((p, long)) = pause {
@@ -159,26 +172,35 @@ fn starter(w: &Arc<World>, dir: &Scratch, lives: &Mutex<Lives>, pid: u32, seed: 
         {
             let mut l = lives.lock().unwrap();
             check(&taken, member, &l, seed);
-            l.held = true;
+            taken.holds.iter().for_each(|h| l[usize::from(h.group)].held = true);
         }
-        let marked =
-            taken.holds[0].start.table != Table::None || takes.mark(TABLE, &mut taken.holds, Table::Kept(ID)).is_ok();
-        let count = if marked { 1 + draw.below(3) } else { 0 };
-        let from = lives.lock().unwrap().entries + 1;
-        if count > 0 {
-            segment(dir.path(), word, member, from, count);
-        }
+        let marked = taken.holds[0].start.table != Table::None
+            || common::mark_table(&takes, TABLE, &mut taken.holds, Table::Kept(ID)).is_ok();
+        let writes: Vec<(u16, u64, u64)> = {
+            let l = lives.lock().unwrap();
+            let mut count = || if marked { 1 + draw.below(3) } else { 0 };
+            taken.holds.iter().map(|h| (h.group, l[usize::from(h.group)].entries + 1, count())).collect()
+        };
+        let upto = if marked { segment(dir.path(), word, member, &writes) } else { 0 };
         thread::sleep(Duration::from_micros(draw.below(3000)));
         let mut l = lives.lock().unwrap();
-        l.held = false;
-        l.ended.push((holds(&taken), member));
-        l.entries += count;
+        for (h, (_, _, count)) in taken.holds.iter().zip(&writes) {
+            let l = &mut l[usize::from(h.group)];
+            l.held = false;
+            l.ended.push((h.n, member));
+            l.entries += count;
+        }
         if draw.below(2) == 0 {
             w.kill(pid);
         }
         drop(l);
         if draw.below(2) == 0 {
-            let _ = taken.holds.iter().try_for_each(|h| takes.let_go(h, count));
+            // One group a moment before the other: another start may take
+            // that one alone.
+            for h in &taken.holds {
+                let _ = takes.let_go(h, upto);
+                thread::sleep(Duration::from_micros(draw.below(2000)));
+            }
             let _ = life.release();
         }
     }
@@ -189,9 +211,9 @@ fn starter(w: &Arc<World>, dir: &Scratch, lives: &Mutex<Lives>, pid: u32, seed: 
 fn random_races_keep_every_life_in_order() {
     let rounds = std::env::var("ROUNDS").ok().and_then(|n| n.parse().ok()).unwrap_or(20);
     let from = std::env::var("SEED").ok().and_then(|n| n.parse().ok()).unwrap_or(1);
-    let mut opens = 0;
+    let (mut opens, mut alone) = (0, 0);
     for seed in from..from + rounds {
-        let (dir, w, lives) = (Scratch::new(), World::new(), Mutex::new(Lives::default()));
+        let (dir, w, lives) = (Scratch::new(), World::new(), Mutex::new(<[Lives; 2]>::default()));
         thread::scope(|s| {
             for k in 0..4 {
                 let (dir, w, lives) = (&dir, &w, &lives);
@@ -209,17 +231,18 @@ fn random_races_keep_every_life_in_order() {
             member: life.member(),
             me,
             dials: DIALS,
-            follows: true,
+            apart: true,
             held: Arc::default(),
             noted: Arc::default(),
             naps: Arc::default(),
         };
-        let taken = takes
-            .take(TABLE, &|| common::first_file(&life.files(), 1), &|_| {})
+        let taken = common::take_table(&takes, TABLE, &|| common::first_file(&life.files(), 1), &|_| {})
             .unwrap_or_else(|e| panic!("seed {seed}: the last take: {e}"));
         let lives = lives.into_inner().unwrap();
         check(&taken, life.member(), &lives, seed);
-        opens += lives.ended.len();
+        opens += lives.iter().map(|l| l.ended.len()).sum::<usize>();
+        alone += lives[0].ended.len().abs_diff(lives[1].ended.len());
     }
-    assert!(opens > usize::try_from(rounds).unwrap() * 2, "only {opens} lives in {rounds} rounds");
+    let rounds = usize::try_from(rounds).unwrap();
+    assert!(opens > rounds * 4 && alone > 0, "only {opens} lives in {rounds} rounds, {alone} of a group alone");
 }

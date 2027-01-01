@@ -710,11 +710,11 @@ fn n_wake_an_open_gives_one_number_a_name_and_a_close_forgets_it() {
     let mut t = T::cluster();
     assert_eq!(t.open(NAME), 1, "the same name, the same number");
     assert_eq!(t.open("other"), 2);
-    assert_eq!((t.node.resource(NAME), t.node.resource("none")), (Some(1), None));
+    assert_eq!((t.node.resource(NAME, 0), t.node.resource("none", 0)), (Some(1), None));
     let (g, _) = t.node.group(1, 1).unwrap();
     assert_eq!((g.opts().resource, g.opts().slots, g.opts().held), (id(), 4096, (2048, 2048)));
     t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
-    assert!(t.node.resource(NAME).is_none() && t.node.group(1, 0).is_none());
+    assert!(t.node.resource(NAME, 0).is_none() && t.node.group(1, 0).is_none());
     assert_eq!(t.open(NAME), 3, "a number is never used again");
     // A close of a resource not open and a listen to one are the
     // caller's faults; the rows after this one hold the rest.

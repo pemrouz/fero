@@ -1,25 +1,27 @@
-//! The tables this server start holds (spec/DISK.md 2.3, 2.9, 2.10): each
-//! taken once, whole, group 0 first, on a thread of its own, so a take
-//! that waits for a live holder holds up no other. The store's thread and
-//! the reader's ask for a table by its name and are woken at each change:
-//! its holder named, its take done, or failed. A take's rows wait here,
-//! each group's, for the restore that takes them; the offsets of its
-//! groups go to the journal's thread, for a cut row's field 1, and so do
-//! its looks (`look.rs`), by the table's id.
+//! The tables this server start opened (spec/DISK.md 2.3, 2.9, 2.10, 2.14),
+//! each group of each as this start has it: a table's groups are taken on a
+//! thread of its own, each as it comes free, so one that waits for a live
+//! holder holds up no other. The store's thread and the reader's ask for a
+//! group by its table's name and are woken at each change: its holder named,
+//! its take done, or failed. A take's rows wait here, each group's, for the
+//! restore that takes them; the offsets of its groups go to the journal's
+//! thread, for a cut row's field 1, and so do its looks (`look.rs`), by the
+//! table's id.
 //!
-//! A table the journal's thread lost (2.6) is let go of as it stands, its
-//! holds closed. It is taken again once the threads that hold it ask, each
-//! when every row it wrote is flushed (2.4, `store.rs`).
+//! A group the journal's thread lost (2.6) is let go of as it stands, its
+//! hold closed. It is taken again once its thread asks, when every row it
+//! wrote is flushed (2.4, `store.rs`). Under the test setting `one` a table
+//! is held whole: its groups are lost, and taken again, together.
 //!
-//! A table whose take is refused, or whose lines do not read while it is
-//! held, is broken (2.3): it stays so for the life of this start, every
-//! thread that holds it is told it is lost, and the other tables go on. A
-//! take that finds no room on the disk begins again once a second.
+//! A group whose take is refused, or whose lines do not read while it is
+//! held, is broken (2.3): it stays so for the life of this start, its thread
+//! is told it is lost, and the others go on. A take that finds no room on
+//! the disk begins again once a second.
 //!
 //! **No disk call is made under the tables' lock** (2.5): the lease's
 //! thread takes it at each touch, and the main thread to say why an open
 //! waits, so one slow flush there would make this start look hung. What the
-//! disk calls of a table held need is in [`Held`], under locks of its own,
+//! disk calls of a group held need is in [`Held`], under locks of its own,
 //! which only the store's, the reader's and the saver's threads wait for.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,17 +30,21 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
-use crate::hold::{id_of, Hold, Log, Takes, Waits};
+use crate::hold::{id_of, Hold, Log, Taken, Takes, Waits};
 use crate::journal::Feed;
 use crate::lease::Error;
 use crate::look::Watch;
+use crate::naps::Pace;
 use crate::offsets::Offsets;
 use crate::port::Taker;
 use crate::saves::SavedRows;
 use crate::segment::{full, AGAIN};
 use crate::Refused;
 
-/// A table as this start has it.
+use wire::start::Table as Mark;
+use wire::tape::Group;
+
+/// A group of a table as this start has it.
 #[derive(Debug)]
 pub enum Table {
     /// Its take runs, and what it waits for: a live holder, once one is
@@ -54,38 +60,48 @@ pub enum Table {
     Stopped(Refused),
 }
 
-/// A table this start holds.
+/// A group this start holds.
 #[derive(Debug)]
 pub struct Held {
-    holds: Mutex<Vec<Hold>>,
-    logs: Mutex<Vec<Log>>,
-    /// The looks at it.
+    hold: Mutex<Hold>,
+    log: Mutex<Log>,
+    /// The looks at it, one for both groups of a table held whole.
     pub watch: Arc<Watch>,
 }
 
 impl Held {
-    /// Each group's hold: the store's thread's and the saver's, and the
-    /// stop's after them.
-    pub fn holds(&self) -> MutexGuard<'_, Vec<Hold>> {
-        self.holds.lock().unwrap_or_else(PoisonError::into_inner)
+    /// Its hold: the store's thread's and the saver's, and the stop's after
+    /// them.
+    pub fn hold(&self) -> MutexGuard<'_, Hold> {
+        self.hold.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Each group's log: the reader's thread's.
-    pub fn logs(&self) -> MutexGuard<'_, Vec<Log>> {
-        self.logs.lock().unwrap_or_else(PoisonError::into_inner)
+    /// Its log: the reader's thread's.
+    pub fn log(&self) -> MutexGuard<'_, Log> {
+        self.log.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// Each group of a table.
+type Groups = [Table; 2];
+
+/// Group `g`'s of two.
+pub(crate) fn of(g: u16) -> usize {
+    usize::from(g.min(1))
 }
 
 #[derive(Debug, Default)]
 struct State {
-    tables: BTreeMap<String, Table>,
+    tables: BTreeMap<String, Groups>,
+    /// The tables whose thread runs, which takes each group that waits.
+    takers: BTreeSet<String>,
     /// Each table's id, as its `start` or the store names it.
     ids: BTreeMap<[u8; 16], String>,
     /// The tables that wait for room on the disk, and the system's words.
     full: BTreeMap<String, String>,
-    /// The tables whose holder's lines did not read here: their takes wait,
+    /// The groups whose holder's lines did not read here: their takes wait,
     /// and nothing follows them.
-    unread: BTreeSet<String>,
+    unread: BTreeSet<(String, u16)>,
     /// The threads woken at each change.
     bells: Vec<Taker>,
 }
@@ -138,6 +154,16 @@ impl Tables {
         self.state().bells.push(t);
     }
 
+    /// Of group `g` and its table's other, those that are taken and lost with
+    /// it: itself, or both where a table is held whole.
+    fn with_it(&self, g: u16) -> Vec<u16> {
+        if self.takes.apart {
+            vec![g]
+        } else {
+            vec![0, 1]
+        }
+    }
+
     /// The table whose id is `id`, if known.
     #[must_use]
     pub fn name_of(&self, id: [u8; 16]) -> Option<String> {
@@ -146,24 +172,22 @@ impl Tables {
 
     /// Notes that `name`'s id is `id`.
     pub fn note(&self, id: [u8; 16], name: &str) {
-        match self.held(name) {
-            Some(h) => self.watched(name, Some(id), &h.watch),
-            None => _ = self.state().ids.insert(id, String::from(name)),
+        self.state().ids.insert(id, String::from(name));
+        for held in (0..2).filter_map(|g| self.held(name, g)) {
+            self.watched(name, &held.watch);
         }
     }
 
-    /// Has the journal's thread look at `name`, which this start holds, by
-    /// `w` for every id it is known by and for `id`: before a row of it is
-    /// written.
-    fn watched(&self, name: &str, id: Option<[u8; 16]>, w: &Arc<Watch>) {
-        let mut st = self.state();
-        st.ids.extend(id.map(|id| (id, String::from(name))));
-        for (id, _) in st.ids.iter().filter(|(_, n)| *n == name) {
-            self.feed.watch(*id, Arc::clone(w));
+    /// Has the journal's thread look at the groups of `name` this start
+    /// holds by `w`, for every id the table is known by: before a row of them
+    /// is written.
+    fn watched(&self, name: &str, w: &Arc<Watch>) {
+        for (&resource, _) in self.state().ids.iter().filter(|(_, n)| *n == name) {
+            w.groups().for_each(|group| self.feed.watch(Group { resource, group }, Arc::clone(w)));
         }
     }
 
-    /// Starts `name`'s take, unless it is under way, held or broken.
+    /// Starts the take of `name`'s groups, unless they are wanted already.
     ///
     /// # Errors
     /// The system's error when its thread cannot start.
@@ -172,87 +196,102 @@ impl Tables {
         if st.tables.contains_key(name) {
             return Ok(());
         }
-        st.tables.insert(String::from(name), Table::Taking(None));
+        st.tables.insert(String::from(name), [Table::Taking(None), Table::Taking(None)]);
+        self.taker(st, name)
+    }
+
+    /// Takes group `g` of `name` again, once lost.
+    ///
+    /// # Errors
+    /// As [`Tables::want`].
+    pub fn retake(self: &Arc<Self>, name: &str, g: u16) -> io::Result<()> {
+        let mut st = self.state();
+        let Some(t) = st.tables.get_mut(name) else { return Ok(()) };
+        self.with_it(g).into_iter().for_each(|g| t[of(g)] = Table::Taking(None));
+        self.taker(st, name)
+    }
+
+    /// Starts the thread that takes `name`'s groups, unless it runs: then it
+    /// looks at once.
+    fn taker(self: &Arc<Self>, mut st: MutexGuard<'_, State>, name: &str) -> io::Result<()> {
+        if !st.takers.insert(String::from(name)) {
+            drop(st);
+            self.takes.naps.wake();
+            return Ok(());
+        }
         drop(st);
         let (me, n) = (Arc::clone(self), String::from(name));
         thread::Builder::new().name("fero-take".into()).spawn(move || me.take(&n))?;
         Ok(())
     }
 
-    /// Takes `name`'s table again, once lost.
-    ///
-    /// # Errors
-    /// As [`Tables::want`].
-    pub fn retake(self: &Arc<Self>, name: &str) -> io::Result<()> {
-        self.state().tables.remove(name);
-        self.takes.forget(name);
-        self.want(name)
-    }
-
-    /// A read of `name`'s lines failed with `why` while it was held. A look
-    /// says whether it is broken, `true`, or lost, which the journal's
-    /// thread then finds and tells ([`Feed::suspect`]).
-    pub fn unread(&self, name: &str, why: Error) -> bool {
+    /// A read of the lines of group `g` of `name` failed with `why` while it
+    /// was held. A look says whether it is broken, `true`, or lost, which the
+    /// journal's thread then finds and tells ([`Feed::suspect`]).
+    pub fn unread(&self, name: &str, g: u16, why: Error) -> bool {
         let why = match why {
             Error::Refused(r) => r,
             Error::Disk(e) => Refused::journal_unreadable(format!("the table {name} does not read: {e}")),
         };
-        let held = self.held(name);
-        let stands = held.as_ref().is_some_and(|h| h.watch.holds(0) && h.watch.holds(1));
-        let broken = self.with(name, |t| match (&*t, held) {
-            (Table::Held(now), Some(h)) if Arc::ptr_eq(now, &h) => {
-                if stands {
-                    *t = Table::Broken(why);
-                } else {
+        let held = self.held(name, g);
+        let stands = held.as_ref().is_some_and(|h| h.watch.groups().all(|g| h.watch.holds(g)));
+        let broken = self.with(name, g, |t| match (&*t, &held) {
+            (Table::Held(now), Some(h)) if Arc::ptr_eq(now, h) => {
+                if !stands {
                     self.feed.suspect(Arc::clone(&h.watch));
                 }
                 stands
             }
             _ => matches!(t, Table::Broken(_)),
         });
+        if broken == Some(true) && held.is_some() {
+            self.put(name, self.with_it(g).into_iter().map(|g| (g, Table::Broken(why.clone()))));
+        }
         broken.unwrap_or(false)
     }
 
-    /// The live start that `name`'s take waits for, by its address; `""` when
-    /// none is seen.
-    pub(crate) fn holder(&self, name: &str) -> String {
-        match self.state().tables.get(name) {
+    /// The live start that the take of group `g` of `name` waits for, by its
+    /// address; `""` when none is seen.
+    pub(crate) fn holder(&self, name: &str, g: u16) -> String {
+        match self.state().tables.get(name).map(|t| &t[of(g)]) {
             Some(Table::Taking(Some(w))) => w.address.clone(),
             _ => String::new(),
         }
     }
 
-    /// The lines of the live start that holds `name` do not read here: its
-    /// take goes on waiting, and judges them once it holds the table. That
-    /// start's address.
-    pub(crate) fn unfollow(&self, name: &str) -> String {
+    /// The lines of the live start that holds group `g` of `name` do not
+    /// read here: its take goes on waiting, and judges them once it holds
+    /// the group. That start's address.
+    pub(crate) fn unfollow(&self, name: &str, g: u16) -> String {
         let State { tables, unread, .. } = &mut *self.state();
         // A take done meanwhile has judged them.
-        let Some(Table::Taking(Some(w))) = tables.get_mut(name) else { return String::new() };
-        unread.insert(String::from(name));
+        let Some(Table::Taking(Some(w))) = tables.get_mut(name).map(|t| &mut t[of(g)]) else { return String::new() };
+        unread.insert((String::from(name), g));
         w.follows = None;
         w.address.clone()
     }
 
-    /// One look at group 0's hold, which a taker makes first, of each table
-    /// held. The journal's thread looks again at one that fails, and tells.
+    /// One look at the hold of each group held, group 0's alone of a table
+    /// held whole, which a taker makes first. The journal's thread looks
+    /// again at one that fails, and tells.
     pub fn look(&self) {
-        self.all_held().iter().filter(|h| !h.watch.holds(0)).for_each(|h| self.feed.suspect(Arc::clone(&h.watch)));
+        let first = |w: &Watch| w.groups().next().is_some_and(|g| w.holds(g));
+        self.all_held().iter().filter(|h| !first(&h.watch)).for_each(|h| self.feed.suspect(Arc::clone(&h.watch)));
     }
 
-    /// Each table held and not lost.
+    /// Each group held and not lost.
     fn all_held(&self) -> Vec<Arc<Held>> {
         let held = |t: &Table| match t {
             Table::Held(h) if !h.watch.lost() => Some(Arc::clone(h)),
             _ => None,
         };
-        self.state().tables.values().filter_map(held).collect()
+        self.state().tables.values().flatten().filter_map(held).collect()
     }
 
-    /// `name`'s table, if this start holds it.
+    /// Group `g` of `name`, if this start holds it.
     #[must_use]
-    pub fn held(&self, name: &str) -> Option<Arc<Held>> {
-        self.with(name, |t| match t {
+    pub fn held(&self, name: &str, g: u16) -> Option<Arc<Held>> {
+        self.with(name, g, |t| match t {
             Table::Held(h) => Some(Arc::clone(h)),
             _ => None,
         })?
@@ -270,18 +309,20 @@ impl Tables {
         if let Some(why) = self.state().full.get(name) {
             return Some(said("full", "disk-full", why));
         }
-        let taking = self.with(name, |t| match t {
-            Table::Taking(_) => Ok(()),
-            Table::Broken(r) => Err(Some(said("broken", r.name, &r.why))),
-            _ => Err(None),
-        })?;
-        if let Err(broken) = taking {
-            return broken;
-        }
-        let h = self.takes.holder(name)?;
-        let follows = !self.state().unread.contains(name) && self.takes.beside(&h.record);
-        let state = if follows { "followed" } else { "held" };
-        Some(format!("{state}\n{}\n{}\n{}", h.address, h.machine, h.record.display()))
+        (0..2).find_map(|g| {
+            let taking = self.with(name, g, |t| match t {
+                Table::Taking(_) => Ok(()),
+                Table::Broken(r) => Err(Some(said("broken", r.name, &r.why))),
+                _ => Err(None),
+            })?;
+            if let Err(broken) = taking {
+                return broken;
+            }
+            let h = self.takes.holder(name, g)?;
+            let follows = !self.state().unread.contains(&(String::from(name), g)) && self.takes.beside(&h.record);
+            let state = if follows { "followed" } else { "held" };
+            Some(format!("{state}\n{}\n{}\n{}", h.address, h.machine, h.record.display()))
+        })
     }
 
     /// Notes whether `name` waits for room on the disk: `why`, the disk's
@@ -294,87 +335,147 @@ impl Tables {
         }
     }
 
-    /// Runs `f` on `name`'s table, if this start has it, under the tables'
-    /// lock: `f` calls no disk.
-    pub fn with<T>(&self, name: &str, f: impl FnOnce(&mut Table) -> T) -> Option<T> {
+    /// Runs `f` on group `g` of `name`, if this start opened the table, under
+    /// the tables' lock: `f` calls no disk.
+    pub fn with<T>(&self, name: &str, g: u16, f: impl FnOnce(&mut Table) -> T) -> Option<T> {
         let mut st = self.state();
-        let t = st.tables.get_mut(name)?;
+        let t = &mut st.tables.get_mut(name)?[of(g)];
         if matches!(t, Table::Held(h) if h.watch.lost()) {
             *t = Table::Lost;
         }
         Some(f(t))
     }
 
-    /// The take of `name`, on its own thread: its holder told while it
-    /// waits, or that it waits for room, then what it came to.
-    fn take(&self, name: &str) {
-        let place = || self.feed.place();
-        let waiting = |now: Option<Waits>| {
-            let mut st = self.state();
-            match &now {
-                // It waits for room until it is held, or a holder is met.
-                None if st.full.contains_key(name) => return,
-                Some(w) if !w.address.is_empty() => _ = st.full.remove(name),
-                _ => {}
-            }
-            let now = now.map(|w| Waits { follows: w.follows.filter(|_| !st.unread.contains(name)), ..w });
-            // Made since this start read the root's ids, it is known by its
-            // holder's `start` alone.
-            st.ids.extend(now.as_ref().and_then(|w| w.follows).map(|id| (id, String::from(name))));
-            if let Some(Table::Taking(was)) = st.tables.get_mut(name) {
-                if *was != now {
-                    *was = now;
-                    st.bells.iter().for_each(Taker::wake);
-                }
-            }
-        };
-        let taken = loop {
-            match self.takes.take(name, &place, &waiting) {
-                Err(Error::Disk(e)) if full(&e) => {
-                    self.full(name, Some(&e));
-                    waiting(Some(Waits::default()));
-                    thread::sleep(AGAIN);
-                }
-                done => break done,
-            }
-        };
-        let t = match taken {
-            Ok(taken) => {
-                self.read_once();
-                self.feed.add(Offsets::of(&taken.logs));
-                taken.logs.iter().filter_map(|log| log.saved.as_deref()).for_each(|rows| self.feed.sized(name, rows));
-                let eyes = taken.holds.iter().map(|h| h.eye.clone()).collect();
-                let watch = Arc::new(Watch::new(self.takes.clone(), name, eyes));
-                self.watched(name, taken.holds.first().and_then(|h| id_of(h.start.table)), &watch);
-                Table::Held(Arc::new(Held { holds: Mutex::new(taken.holds), logs: Mutex::new(taken.logs), watch }))
-            }
-            Err(Error::Refused(r)) => Table::Broken(r),
-            Err(Error::Disk(e)) => Table::Stopped(Refused::dir_condemned(format!("the take of the table {name}: {e}"))),
-        };
+    /// Notes what the takes of `name`'s groups came to, at once, and wakes
+    /// who waits.
+    fn put(&self, name: &str, groups: impl IntoIterator<Item = (u16, Table)>) {
         let mut st = self.state();
         st.full.remove(name);
-        st.unread.remove(name);
-        st.tables.insert(String::from(name), t);
+        for (g, t) in groups {
+            st.unread.remove(&(String::from(name), g));
+            if let Some(groups) = st.tables.get_mut(name) {
+                groups[of(g)] = t;
+            }
+        }
         st.bells.iter().for_each(Taker::wake);
     }
 
-    /// `name`'s `start` names the saved rows `rows`, which later reads of the
-    /// table then load; nothing for a save of a hold that is over.
+    /// The groups of `name` whose take runs; with none, its thread ends.
+    fn taking(&self, name: &str) -> Vec<u16> {
+        let State { tables, takers, .. } = &mut *self.state();
+        let taking = |g: &u16| tables.get(name).is_some_and(|t| matches!(t[of(*g)], Table::Taking(_)));
+        let groups: Vec<u16> = (0..2).filter(taking).collect();
+        if groups.is_empty() {
+            takers.remove(name);
+        }
+        groups
+    }
+
+    /// What the take of group `g` of `name` waits for now, told to who waits.
+    fn waits(&self, name: &str, g: u16, now: Option<Waits>) {
+        let mut st = self.state();
+        match &now {
+            // It waits for room until it is held, or a holder is met.
+            None if st.full.contains_key(name) => return,
+            Some(w) if !w.address.is_empty() => _ = st.full.remove(name),
+            _ => {}
+        }
+        let unread = st.unread.contains(&(String::from(name), g));
+        let now = now.map(|w| Waits { follows: w.follows.filter(|_| !unread), ..w });
+        // Made since this start read the root's ids, it is known by its
+        // holder's `start` alone.
+        st.ids.extend(now.as_ref().and_then(|w| w.follows).map(|id| (id, String::from(name))));
+        if let Some(Table::Taking(was)) = st.tables.get_mut(name).map(|t| &mut t[of(g)]) {
+            if *was != now {
+                *was = now;
+                st.bells.iter().for_each(Taker::wake);
+            }
+        }
+    }
+
+    /// The takes of `name`'s groups, on its own thread, until none waits:
+    /// each one's holder told while it waits, or that it waits for room, then
+    /// what it came to.
+    fn take(&self, name: &str) {
+        let place = || self.feed.place();
+        let waiting = |g: u16, now: Option<Waits>| self.waits(name, g, now);
+        let mut pace = Pace::default();
+        loop {
+            let groups = self.taking(name);
+            if groups.is_empty() {
+                return;
+            }
+            match self.takes.take(name, &groups, &mut pace, &place, &waiting) {
+                Ok(None) => {}
+                Ok(Some(taken)) => self.taken(name, taken),
+                Err(Error::Disk(e)) if full(&e) => {
+                    self.full(name, Some(&e));
+                    groups.iter().for_each(|&g| waiting(g, Some(Waits::default())));
+                    thread::sleep(AGAIN);
+                }
+                Err(Error::Refused(r)) => self.put(name, groups.iter().map(|&g| (g, Table::Broken(r.clone())))),
+                Err(Error::Disk(e)) => {
+                    let r = Refused::dir_condemned(format!("the take of the table {name}: {e}"));
+                    self.put(name, groups.iter().map(|&g| (g, Table::Stopped(r.clone()))));
+                }
+            }
+        }
+    }
+
+    /// The groups of `name` a take holds, each one's watch set before its
+    /// first row is written.
+    fn taken(&self, name: &str, Taken { holds, logs }: Taken) {
+        self.read_once();
+        self.feed.add(Offsets::of(&logs));
+        logs.iter().filter_map(|log| log.saved.as_deref()).for_each(|rows| self.feed.sized(name, rows));
+        let id = holds.first().and_then(|h| id_of(h.start.table));
+        self.state().ids.extend(id.map(|id| (id, String::from(name))));
+        let watch = |holds: &[&Hold]| {
+            let eyes = holds.iter().map(|h| (h.group, h.eye.clone())).collect();
+            Arc::new(Watch::new(self.takes.clone(), name, eyes))
+        };
+        let both = (!self.takes.apart).then(|| watch(&holds.iter().collect::<Vec<_>>()));
+        let held = |(hold, log): (Hold, Log)| {
+            let watch = both.clone().unwrap_or_else(|| watch(&[&hold]));
+            self.watched(name, &watch);
+            let g = hold.group;
+            (g, Table::Held(Arc::new(Held { hold: Mutex::new(hold), log: Mutex::new(log), watch })))
+        };
+        let held: Vec<(u16, Table)> = holds.into_iter().zip(logs).map(held).collect();
+        self.put(name, held);
+    }
+
+    /// Marks the table's id `t` in the `start` of each group of `name` held
+    /// here (DISK 2.9), group 0's first, which says it for the table; false
+    /// when a look finds group 0 lost.
     ///
     /// # Errors
-    /// The disk's error, on a table still held.
-    pub(crate) fn saved(&self, name: &str, rows: SavedRows, hard: (u64, u64)) -> io::Result<()> {
-        let Some(held) = self.held(name) else { return Ok(()) };
-        if self.takes.saved(name, &mut held.holds(), &rows, hard)? {
-            self.feed.sized(name, &rows);
-            if let Some(log) = held.logs().get_mut(usize::from(rows.group.group)) {
-                log.saved = Some(Arc::new(rows));
+    /// As [`Takes::mark`].
+    pub fn mark(&self, name: &str, t: Mark) -> io::Result<bool> {
+        for g in 0..2 {
+            let Some(held) = self.held(name, g) else { continue };
+            if !self.takes.mark(name, &mut held.hold(), t)? && g == 0 {
+                return Ok(false);
             }
+        }
+        Ok(true)
+    }
+
+    /// `name`'s `start` names the saved rows `rows`, which later reads of the
+    /// group then load; nothing for a save of a hold that is over.
+    ///
+    /// # Errors
+    /// The disk's error, on a group still held.
+    pub(crate) fn saved(&self, name: &str, rows: SavedRows, hard: (u64, u64)) -> io::Result<()> {
+        let Some(held) = self.held(name, rows.group.group) else { return Ok(()) };
+        if self.takes.saved(name, &mut held.hold(), &rows, hard)? {
+            self.feed.sized(name, &rows);
+            held.log().saved = Some(Arc::new(rows));
         }
         Ok(())
     }
 
-    /// Lets every table go (DISK 2.6): each hold's `let-go` line, with
+    /// Lets every group go (DISK 2.6): each hold's `let-go` line, with
     /// `upto` the chain number where this start's own lines stop, each
     /// flushed. The first error is given, once each hold was tried.
     ///
@@ -383,11 +484,9 @@ impl Tables {
     pub fn let_go(&self, upto: u64) -> io::Result<()> {
         let mut first = Ok(());
         for held in self.all_held() {
-            for h in held.holds().iter() {
-                let r = self.takes.let_go(h, upto);
-                if first.is_ok() {
-                    first = r;
-                }
+            let r = self.takes.let_go(&held.hold(), upto);
+            if first.is_ok() {
+                first = r;
             }
         }
         first

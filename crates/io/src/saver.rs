@@ -299,13 +299,12 @@ impl Writing {
     /// this start does not hold it.
     fn begin(tables: &Tables, group: Group, mark: u64, head: &SaveHead) -> io::Result<Option<Writing>> {
         let Some(table) = tables.name_of(group.resource) else { return Ok(None) };
-        let Some(held) = tables.held(&table) else { return Ok(None) };
+        let Some(held) = tables.held(&table, group.group) else { return Ok(None) };
         let takes = tables.takes().clone();
         let d = &*takes.disk;
         let (hold, folder) = {
-            let holds = held.holds();
-            let Some(h) = holds.get(usize::from(group.group)) else { return Ok(None) };
-            (h.n, takes.stands(&table, group.group, h)?)
+            let h = held.hold();
+            (h.n, takes.stands(&table, &h)?)
         };
         let file = Saved { hold, word: takes.word, index: head.index, term: head.term };
         let named = at(&folder).join(FOLDER);

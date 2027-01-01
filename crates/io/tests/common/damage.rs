@@ -642,7 +642,7 @@ fn the_reader_keeps_up_with_the_segments() -> Result<(), String> {
     let tables = Tables::new(o.takes.clone(), j.feed(), &[(TABLES[0].0.to_string(), GA.resource)]);
     tables.want(TABLES[0].0).map_err(|e| e.to_string())?;
     let end = Instant::now() + Duration::from_secs(3);
-    while tables.held(TABLES[0].0).is_none() {
+    while (0..2).any(|g| tables.held(TABLES[0].0, g).is_none()) {
         check!(Instant::now() < end, "the take of table a never ended");
         thread::sleep(Duration::from_millis(1));
     }

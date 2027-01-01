@@ -32,7 +32,7 @@ use super::bare::{logs, tokens};
 use super::calls::takes;
 use super::fault::{FaultDisk, Keep, Pause, Who, World};
 use super::server::{halted, leads, open, ports, Halts};
-use super::{who, who_ns2, Row, Scratch, DIALS};
+use super::{take_table, who, who_ns2, Row, Scratch, DIALS};
 use crate::check;
 
 pub mod follow;
@@ -246,6 +246,11 @@ impl Up {
         self.s.is_open(n) && catch_unwind(AssertUnwindSafe(|| leads(&self.s))).unwrap_or(false)
     }
 
+    /// Whether it leads group `g`.
+    fn leads(&self, g: usize) -> bool {
+        self.s.stats().leads[g].load(Ordering::Acquire)
+    }
+
     fn stopped(&self) -> Vec<String> {
         halted(&self.halts)
     }
@@ -387,7 +392,12 @@ struct Writer {
 impl Writer {
     /// Writes of `bytes` each (0: the load's own) into group 0's half.
     fn new(host: &str, table: &str, stream: u64, bytes: usize) -> Writer {
-        let mut o = load::Opts::new("shop", &[host.to_string()], table, stream);
+        Writer::among(&[host.to_string()], table, stream, bytes)
+    }
+
+    /// The same, sent on among `hosts` as they say.
+    fn among(hosts: &[String], table: &str, stream: u64, bytes: usize) -> Writer {
+        let mut o = load::Opts::new("shop", hosts, table, stream);
         o.window = 32;
         o.bytes = bytes;
         let (answered, stop) = (Arc::<Mutex<Vec<u64>>>::default(), Arc::new(AtomicBool::new(false)));

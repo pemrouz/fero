@@ -338,7 +338,7 @@ impl Server {
             member: life.member(),
             me: life.lease().record().who.clone(),
             dials: o.lease,
-            follows: o.threads != Threads::One,
+            apart: o.threads != Threads::One,
             held: Arc::default(),
             noted: Arc::default(),
             naps: Arc::default(),
@@ -364,7 +364,7 @@ impl Server {
         *tables = Some(Arc::clone(&t));
         life.lease().looks_at(&t);
         let store = crate::store::Store::open(Arc::clone(&t), life.files(), &o.objects, &o.project)?;
-        let store = crate::store::StoreThread::start(store, if o.threads == Threads::One { 1 } else { 2 })?;
+        let store = crate::store::StoreThread::start(store)?;
         let saver = Saver::start(Arc::clone(&t))?;
         let bell = Bell::new();
         journal.tell(bell.clone());

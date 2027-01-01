@@ -39,8 +39,8 @@ impl Run {
                 let load = NodeIn::Load { group: rows.group, file, part: run.part, at: run.at, bytes: &run.bytes };
                 self.step(Input::Read, load);
             }
-            Some(Step::Follows((name, address))) => {
-                if let Some(resource) = self.node.resource(&name) {
+            Some(Step::Follows((name, group, address))) => {
+                if let Some(resource) = self.node.resource(&name, group) {
                     self.step(Input::Read, NodeIn::Hand(Hand::Follows { resource, address: &address }));
                 }
             }

@@ -82,9 +82,9 @@ fn tables() -> Vec<(String, [u8; 16])> {
 fn before(m: &mut Machine, dials: JDials) -> (Opened, Journal, Rows) {
     let (_d, o) = m.life().unwrap();
     for (name, id) in tables() {
-        let mut t = o.takes.take(&name, &|| o.own_from(), &|_| {}).unwrap();
+        let mut t = common::take_table(&o.takes, &name, &|| o.own_from(), &|_| {}).unwrap();
         if t.holds[0].start.table == Table::None {
-            o.takes.mark(&name, &mut t.holds, Table::Kept(id)).unwrap();
+            common::mark_table(&o.takes, &name, &mut t.holds, Table::Kept(id)).unwrap();
         }
     }
     let j = Journal::start(o.files(), Start { next: o.next, ..Start::default() }, dials).unwrap();
@@ -117,7 +117,7 @@ fn waited<T>(mut f: impl FnMut() -> Result<Option<T>, Refused>) -> Result<T, Ref
 /// Restores asked together, answered once their table is taken.
 fn restored(reader: &JournalReader, asks: &[(Restore, u64)]) -> Result<Vec<Vec<Piece>>, Refused> {
     let asks: Vec<(&Restore, u64)> = asks.iter().map(|(r, m)| (r, *m)).collect();
-    Ok(waited(|| reader.restores(&asks))?.into_iter().map(boots).collect())
+    Ok(common::restores(reader, &asks)?.into_iter().map(boots).collect())
 }
 
 /// One restore, answered once its table is taken.
@@ -534,7 +534,10 @@ fn checks_each_batch(read: &dyn Fn(&JournalReader, u64, u64) -> Option<()>) {
     bytes[at] ^= 0x5a;
     std::fs::write(&seg, bytes).unwrap();
     assert_eq!(read(&reader, rows[1].chain, mark), None, "a read over a batch that fails its checksum");
-    assert_eq!(reader.tells(), [("a".to_string(), String::new())]);
+    // Each group read over it is lost, group 0's first.
+    let told = reader.tells();
+    assert!(told.iter().enumerate().all(|(g, t)| *t == ("a".to_string(), u16::try_from(g).unwrap(), String::new())));
+    assert!(!told.is_empty(), "nothing is said to be lost");
     let why = tables.why("a").unwrap_or_default();
     assert!(why.starts_with("broken\ngroup-tainted\n"), "{why}");
     j.stop();
@@ -638,14 +641,14 @@ fn a_number_names_the_same_row_once_the_table_is_taken_again() {
         t.let_go(mark).unwrap();
         j.stop();
     }
-    t.retake("a").unwrap();
+    (0..2).for_each(|g| t.retake("a", g).unwrap());
     opened(&reader, &[GA]);
     r.next = own;
     let (_, mark) = three_resources(&j, &mut r, 6);
 
     let ranges: Vec<Range> = {
-        let held = t.held("a").unwrap();
-        let s = &held.holds()[0].start;
+        let held = t.held("a", 0).unwrap();
+        let s = &held.hold().start;
         let last = Range { word: s.word, lo: s.own_from, hi: u64::MAX };
         s.ranges.iter().copied().chain([last]).collect()
     };

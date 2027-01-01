@@ -592,7 +592,9 @@ impl Run {
                 // One asked before its table was lost went with the copy that
                 // asked, whether or not the table is held again.
                 ReadAnswer::Short(b, _) if !self.node.reads_back(&b) => {}
-                ReadAnswer::Lost((name, address)) => self.lost(Input::Read, self.node.resource(&name), &address),
+                ReadAnswer::Lost((name, group, address)) => {
+                    self.lost(Input::Read, self.node.resource(&name, group), &address);
+                }
                 ReadAnswer::Short(_, r) | ReadAnswer::Failed(r) => self.halt(Halt::Refused(r)),
             }
             self.line();
@@ -634,7 +636,7 @@ impl Run {
             // A look is told as the last mark again (SHAPES 10.4, kind 4).
             Said::Looked => self.step(Input::Mark, NodeIn::Durable { chain: self.mark }),
             Said::Save(group) => self.k.saves.ask(group),
-            Said::Lost(name, address) => self.lost(Input::Mark, self.node.resource(&name), &address),
+            Said::Lost((name, group, address)) => self.lost(Input::Mark, self.node.resource(&name, group), &address),
             // A post rides with the marks, and is timed as one.
             Said::Free(f) => self.step(
                 Input::Mark,
@@ -677,7 +679,7 @@ impl Run {
                 let chain = self.chain;
                 self.ask_reader(ReadAsk::Restore(r, chain));
             }
-            Held::Store(a) => self.ask_store(a, true),
+            Held::Store(a) => self.ask_store(a),
         }
     }
 
@@ -1074,7 +1076,7 @@ impl Run {
             let lost = a.form == WRITE && self.node.id(a.resource).is_some();
             match rule!("dir-lease.16/place", lost, off = false) {
                 true => self.once_flushed(Held::Store(a)),
-                false => self.ask_store(a, false),
+                false => self.ask_store(a),
             }
         }
         for r in std::mem::take(&mut self.out.restores) {
@@ -1158,10 +1160,11 @@ impl Run {
         false
     }
 
-    /// Asks the store thread; `again` for a table open here that was lost.
-    fn ask_store(&mut self, ask: StoreAsk, again: bool) {
-        let (store, bell) = (&self.k.store, &self.k.bell);
-        if !(if again { store.ask_again(ask, bell) } else { store.ask(ask, bell) }) {
+    /// Asks the store thread, for group 0 but where this thread's lost one
+    /// is asked for again.
+    fn ask_store(&mut self, ask: StoreAsk) {
+        let group = u16::from(self.node.resource(&ask.name, 0).is_none() && self.node.resource(&ask.name, 1).is_some());
+        if !self.k.store.ask(ask, group, &self.k.bell) {
             self.gone();
         }
     }

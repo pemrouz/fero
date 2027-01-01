@@ -2,25 +2,28 @@
 //! server (2.11): `dir-lease.2`, `.13`, `.16`, `.17`, and `.18`'s order of
 //! the deletes.
 //!
-//! A table is taken whole, group 0 first, then group 1 (2.10). For each
-//! group, in its folder `data/<table>/<g>/`, the table's name written as
+//! Each group is taken by itself (2.14), and the free ones of a table in
+//! one pass, group 0 first. A table whose id group 0's newest `start` does
+//! not keep yet is taken whole, by who takes group 0: nobody else knows the
+//! id. So is every table under the test setting `one`. For each group, in
+//! its folder `data/<table>/<g>/`, the table's name written as
 //! [`folder_name`] writes it:
 //!
 //! 1. **Take.** Judge the highest hold: none, let go, its maker's line
-//!    torn, or its server start gone, and the group is free; a live start
-//!    makes the take wait, its address told, and judge again. Then make
+//!    torn, or its server start gone, and the group is free; one a live
+//!    start holds waits, its address told, and is judged again. Then make
 //!    `hold-<n+1>` with this start's word, whole or not at all
 //!    ([`make_file`]), flush the folder, and list it again: a hold above it
 //!    means this take is beaten (`.13`). The folders are made and flushed
 //!    before ([`Takes::make`]), and the group's is opened once: from the
 //!    first list to the deletes of step 5 each file is named under the open
 //!    folder ([`at`]). A take beaten at any step, or refused, lets go every
-//!    hold it made, and a beaten one begins again.
+//!    hold it made.
 //! 2. **Read.** The newest `start` below the hold, the saved rows it names
 //!    (2.7), by their head alone, the ranges it names and the lines of its
 //!    holder from where they begin to its let-go line or to where its chain
-//!    stops (`.17`), each past the saved rows' mark and read once for both
-//!    groups.
+//!    stops (`.17`), each past the saved rows' mark and read once for every
+//!    group taken.
 //! 3. **Flush what was read**: each log file read, by its read-only handle.
 //! 4. **Write `start-<n+1>-<word>`** whole (`.16`), naming every range
 //!    read, and where this start's own lines will begin.
@@ -44,8 +47,7 @@
 use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use kernel::{Row, RowBody};
 use rule::rule;
@@ -57,6 +59,7 @@ use crate::dir::{chain_of, segments};
 use crate::disk::{found, read_pieces, shown, Disk, FileId, Handle};
 use crate::lease::{judge_start, live_now, Dials, Error, Holder, Judged, Me, Record};
 use crate::look::Eye;
+use crate::naps::{Naps, Pace};
 use crate::offsets::Offsets;
 use crate::parts::{by_file, File};
 use crate::read::{head_of, read_segment, Found, Head, Read, Refusal};
@@ -138,6 +141,7 @@ impl<E: Into<Error>> From<E> for Lack {
 /// goes, and the look at it.
 #[derive(Debug)]
 struct Made {
+    group: u16,
     n: u64,
     folder: Handle,
     handle: Handle,
@@ -145,9 +149,19 @@ struct Made {
     eye: Eye,
 }
 
-/// What a take read of each group: its newest `start`, the ranges to name
-/// again, and its log.
-type Groups = Vec<(Option<Start>, Vec<Range>, Log)>;
+/// What came of step 1 for a group.
+enum Tried {
+    Made,
+    /// A hold came above it or above one made before it, or the folder went.
+    Beaten,
+    /// A live start holds it; whether this one follows it.
+    Waits(bool),
+}
+
+/// What a take read: the table's id as group 0's newest `start` marks it,
+/// and of each group its newest `start`, the ranges to name again, and its
+/// log.
+type Groups = (Table, Vec<(Option<Start>, Vec<Range>, Log)>);
 
 /// Where a group's rows are read from.
 #[derive(Debug, Default)]
@@ -195,6 +209,8 @@ pub(crate) type Place = (u64, u64);
 /// let-go line goes, the look at it, and the `start` it wrote.
 #[derive(Debug)]
 pub struct Hold {
+    /// The group.
+    pub group: u16,
     /// The hold's number.
     pub n: u64,
     handle: Handle,
@@ -205,7 +221,7 @@ pub struct Hold {
     pub start: Start,
 }
 
-/// A table taken: both groups held, group 0's first, and each one's log.
+/// The groups of a table taken, group 0's first, and each one's log.
 #[derive(Debug)]
 pub struct Taken {
     /// The holds.
@@ -249,9 +265,9 @@ pub struct Takes {
     pub me: Me,
     /// The lease's dials, by which a start is judged.
     pub dials: Dials,
-    /// Whether it follows a table a live start holds (DISK 2.13): not under
-    /// the test setting `one`.
-    pub follows: bool,
+    /// Whether it takes each group by itself, and follows one a live start
+    /// holds (DISK 2.13, 2.14): not under the test setting `one`.
+    pub apart: bool,
     /// The tables this start holds, by their folder's id: a folder is
     /// never taken for two (DISK 2.1).
     pub held: Arc<Mutex<Vec<(FileId, String)>>>,
@@ -259,35 +275,6 @@ pub struct Takes {
     pub noted: Arc<Mutex<BTreeSet<String>>>,
     /// What its takes that wait are woken by.
     pub naps: Arc<Naps>,
-}
-
-/// How a take waits: a poll at a time, or less once a holder ends.
-#[derive(Debug, Default)]
-pub struct Naps {
-    /// Until when a take looks again after a millisecond.
-    soon: Mutex<u64>,
-    ends: Condvar,
-}
-
-impl Naps {
-    /// How long after its record closed a holder may still look live, at
-    /// most: a process that ends closes its files first.
-    const SOON_NS: u64 = 100_000_000;
-    /// The shortest nap.
-    const LEAST_NS: u64 = 1_000_000;
-
-    /// The record of a start followed closed (DISK 2.13): the takes look now.
-    pub(crate) fn ended(&self) {
-        *self.soon.lock().unwrap_or_else(PoisonError::into_inner) = clock::steady_ns() + Self::SOON_NS;
-        self.ends.notify_all();
-    }
-
-    /// For `ns` at most.
-    fn nap(&self, ns: u64) {
-        let soon = self.soon.lock().unwrap_or_else(PoisonError::into_inner);
-        let ns = if clock::steady_ns() < *soon { ns.min(Self::LEAST_NS) } else { ns };
-        drop(self.ends.wait_timeout(soon, Duration::from_nanos(ns)));
-    }
 }
 
 /// The path under which the open folder `folder` names its files
@@ -384,13 +371,15 @@ impl Takes {
         self.held.lock().unwrap_or_else(PoisonError::into_inner).retain(|(_, t)| t != table);
     }
 
-    /// Takes `table` whole (the module's page): waits while a live start
-    /// holds it, telling `waiting` what for, and `None` once it is
-    /// free. `own_from` gives where this start's own lines will begin,
-    /// asked once the groups are held ([`crate::journal::Feed::place`]).
+    /// Takes those of `groups` of `table` that are free (the module's page),
+    /// one call a try: `None` when none was, after a wait at `pace`, which is
+    /// kept from call to call, or when the take was beaten. `waiting` is told
+    /// what each group waits for, and `None` once it is free. `own_from` gives
+    /// where this start's own lines will begin, asked once the groups are held
+    /// ([`crate::journal::Feed::place`]).
     ///
     /// # Errors
-    /// A refusal breaks this table alone (DISK 2.3): `journal-unreadable`
+    /// A refusal breaks these groups alone (DISK 2.3): `journal-unreadable`
     /// for a file its `start` names gone, or a hold, a `start`, a log or the
     /// record of a start that does not read; `group-tainted`, `dir-version`
     /// or `dir-condemned` for a log file read as boot judges it; `config`
@@ -398,14 +387,16 @@ impl Takes {
     pub fn take(
         &self,
         table: &str,
+        groups: &[u16],
+        pace: &mut Pace,
         own_from: &dyn Fn() -> Option<u64>,
-        waiting: &dyn Fn(Option<Waits>),
-    ) -> Result<Taken, Error> {
+        waiting: &dyn Fn(u16, Option<Waits>),
+    ) -> Result<Option<Taken>, Error> {
         if own(table) {
             let why = format!("no table is named {table}: data/{table} is fero's own (DISK 2.1)");
             return Err(Refused::config(why).into());
         }
-        let taken = self.taking(table, own_from, waiting);
+        let taken = self.taking(table, groups, pace, own_from, waiting);
         if taken.is_err() {
             self.forget(table);
         }
@@ -415,53 +406,92 @@ impl Takes {
     fn taking(
         &self,
         table: &str,
+        groups: &[u16],
+        pace: &mut Pace,
         own_from: &dyn Fn() -> Option<u64>,
-        waiting: &dyn Fn(Option<Waits>),
-    ) -> Result<Taken, Error> {
-        loop {
-            // Again each time: a table's folder may be deleted under a wait,
-            // or under these.
-            if !self.make(table)? || !self.claim(table)? {
-                self.naps.nap(self.dials.poll_ns);
-                continue;
-            }
-            // `dir-lease.2`: every group held before anything of it is
-            // read. Off, the groups are read first and held after, so the
-            // lines a holder writes while the take waits count for nothing.
-            let early = rule!(
-                "dir-lease.2",
-                None,
-                off = Some(self.read_groups(table, &[0, 1].map(|g| (self.folder(table, g), u64::MAX))))
-            );
-            let (mut made, mut place) = (Vec::new(), 1);
-            let stood = self.both(table, &mut made, waiting).and_then(|both| {
-                if !both {
-                    return Ok(None);
-                }
-                waiting(None);
-                place = own_from().ok_or_else(|| io::Error::other("the journal stopped"))?;
-                self.stand(table, &made, place, early)
-            });
-            if let Ok(Some(stood)) = stood {
-                let hold = |(m, (start, log)): (Made, _)| {
-                    (Hold { n: m.n, handle: m.handle, end: m.end, eye: m.eye, start }, log)
-                };
-                let (holds, logs) = made.into_iter().zip(stood).map(hold).unzip();
-                return Ok(Taken { holds, logs });
-            }
-            // Beaten or refused, it keeps no hold another take would wait
-            // for; it wrote no line of the table from `place` on.
-            for m in &made {
-                self.end(&m.handle, m.end, place - 1)?;
-            }
-            stood?;
+        waiting: &dyn Fn(u16, Option<Waits>),
+    ) -> Result<Option<Taken>, Error> {
+        // Again once beaten: a table's folder may be deleted under a wait,
+        // which the try after it finds, or under these.
+        if !std::mem::take(&mut pace.waited) && !(self.make(table)? && self.claim(table)?) {
+            self.naps.nap(pace, self.dials.poll_ns);
+            return Ok(None);
         }
+        // `dir-lease.2`: every group held before anything of it is read.
+        // Off, the groups are read first and held after, so the lines a
+        // holder writes while the take waits count for nothing.
+        let early = rule!(
+            "dir-lease.2",
+            None,
+            off = {
+                let all: Vec<_> = groups.iter().map(|&g| (g, self.folder(table, g), u64::MAX)).collect();
+                Some(self.read_groups(table, &all))
+            }
+        );
+        let (mut made, mut place) = (Vec::new(), 1);
+        let tried = self.hold_free(table, groups, &mut made, waiting);
+        let stood = match tried {
+            Ok(Tried::Made) => own_from().ok_or_else(|| io::Error::other("the journal stopped").into()).and_then(|p| {
+                place = p;
+                self.stand(table, &made, place, early)
+            }),
+            _ => Ok(None),
+        };
+        if let Ok(Some(stood)) = stood {
+            let hold = |(m, (start, log)): (Made, _)| {
+                (Hold { group: m.group, n: m.n, handle: m.handle, end: m.end, eye: m.eye, start }, log)
+            };
+            let (holds, logs) = made.into_iter().zip(stood).map(hold).unzip();
+            return Ok(Some(Taken { holds, logs }));
+        }
+        // Beaten or refused, it keeps no hold another take would wait for; it
+        // wrote no line of the table from `place` on.
+        for m in &made {
+            self.end(&m.handle, m.end, place - 1)?;
+        }
+        stood?;
+        if let Tried::Waits(followed) = tried? {
+            self.naps.wait(pace, followed, self.dials.poll_ns);
+        }
+        Ok(None)
     }
 
-    /// Step 1 for both groups, group 0 first, each hold made put in `made`:
-    /// false when the take is beaten.
-    fn both(&self, table: &str, made: &mut Vec<Made>, waiting: &dyn Fn(Option<Waits>)) -> Result<bool, Error> {
-        Ok(self.hold(table, 0, made, waiting)? && self.hold(table, 1, made, waiting)?)
+    /// Step 1 for each of `groups` that is free, each hold made put in
+    /// `made`: made, beaten, or, with none free, whether each is followed.
+    fn hold_free(
+        &self,
+        table: &str,
+        groups: &[u16],
+        made: &mut Vec<Made>,
+        waiting: &dyn Fn(u16, Option<Waits>),
+    ) -> Result<Tried, Error> {
+        // Whether the table is taken whole (DISK 2.14): then group 1's holder
+        // waits for nobody.
+        let (mut whole, mut followed) = (!self.apart, true);
+        for &g in groups {
+            if g > 0 && !whole {
+                whole = self.kept(table).is_none();
+            }
+            if whole && g > 0 && made.is_empty() {
+                // Who holds group 0 takes this one.
+                let w = self.holder(table, 0).map(|h| Waits { address: h.address, follows: None });
+                waiting(g, Some(w.unwrap_or_default()));
+                followed = false;
+                continue;
+            }
+            match self.hold(table, g, whole, made, waiting)? {
+                Tried::Made => waiting(g, None),
+                Tried::Beaten => return Ok(Tried::Beaten),
+                Tried::Waits(f) => followed &= f,
+            }
+        }
+        Ok(if made.is_empty() { Tried::Waits(followed) } else { Tried::Made })
+    }
+
+    /// The id of `table`, once group 0's newest `start` keeps it. What does
+    /// not read is found by the take.
+    fn kept(&self, table: &str) -> Option<[u8; 16]> {
+        kept(self.newest(table, &self.folder(table, 0), u64::MAX).ok()??.table)
     }
 
     /// The file that says this root holds a copy of `table` (DISK 2.9).
@@ -542,38 +572,39 @@ impl Takes {
         Ok(found(under())?.is_some())
     }
 
-    /// Step 1 for group `g`: its new hold, put in `made`. False when a hold
-    /// came above it or above one made before it, or the folder went.
-    fn hold(&self, table: &str, g: u16, made: &mut Vec<Made>, waiting: &dyn Fn(Option<Waits>)) -> Result<bool, Error> {
+    /// Step 1 for group `g`: its new hold, put in `made`. One of a table
+    /// taken `whole` after group 0's waits for no holder (DISK 2.14).
+    fn hold(
+        &self,
+        table: &str,
+        g: u16,
+        whole: bool,
+        made: &mut Vec<Made>,
+        waiting: &dyn Fn(u16, Option<Waits>),
+    ) -> Result<Tried, Error> {
         let named = self.folder(table, g);
-        // A holder that cannot be followed yet may be making its first
-        // `start`: the next look is soon, and each after it twice as late.
-        let mut soon = Naps::LEAST_NS;
         loop {
-            let Some(open) = found(self.disk.open_read(&named))? else { return Ok(false) };
+            let Some(open) = found(self.disk.open_read(&named))? else { return Ok(Tried::Beaten) };
             let folder = at(&open);
-            let Some(names) = found(self.disk.list(&folder))? else { return Ok(false) };
+            let Some(names) = found(self.disk.list(&folder))? else { return Ok(Tried::Beaten) };
             let n = holds(&names).last().copied().unwrap_or(0);
             if n > 0 {
                 match self.judge(&folder, n, &names)? {
                     Judged::Changed => continue,
-                    // Group 0's holder waits for nobody (DISK 2.10).
-                    Judged::Live(address) if made.is_empty() => {
+                    Judged::Live(address) if !whole || made.is_empty() => {
                         // What does not read is found by the take.
                         let s = self.standing(table, g).ok().flatten();
-                        let follows = s.and_then(|s| kept(s.start.table));
-                        waiting(Some(Waits { address, follows }));
-                        let poll = self.dials.poll_ns;
-                        self.naps.nap(if follows.is_some() { poll } else { soon.min(poll) });
-                        soon = if follows.is_some() { Naps::LEAST_NS } else { soon.saturating_mul(2) };
-                        continue;
+                        let follows = s.and_then(|_| self.kept(table));
+                        let followed = follows.is_some();
+                        waiting(g, Some(Waits { address, follows }));
+                        return Ok(Tried::Waits(followed));
                     }
                     Judged::Live(_) | Judged::Gone => {}
                 }
             }
             // Beaten at group 0, it takes nothing from its new holder.
             if !self.looks(made.iter().map(|m| &m.eye))? {
-                return Ok(false);
+                return Ok(Tried::Beaten);
             }
             let (own, above) = (format!("hold-{}", n + 1), format!("hold-{}", n + 2));
             let line = hold_line(self.word, clock::wall_ns());
@@ -585,7 +616,7 @@ impl Takes {
             let handle = match found(make_file(&*self.disk, &folder.join(&own), self.word, line.as_bytes(), over))? {
                 Some(Some(h)) => h,
                 Some(None) => continue,
-                None => return Ok(false),
+                None => return Ok(Tried::Beaten),
             };
             self.disk.sync_dir(&folder)?;
             // By path: a look sees a folder deleted, moved or made again.
@@ -595,8 +626,9 @@ impl Takes {
             // is beaten, as by a delete of the folder. Off, it holds
             // whatever came above it.
             let highest = holds(&self.disk.list(&folder)?).last() == Some(&(n + 1));
-            made.push(Made { n: n + 1, folder: open, handle, end: wire::num::len64(line.as_bytes()), eye });
-            return Ok(rule!("dir-lease.13", highest, off = true));
+            let end = wire::num::len64(line.as_bytes());
+            made.push(Made { group: g, n: n + 1, folder: open, handle, end, eye });
+            return Ok(if rule!("dir-lease.13", highest, off = true) { Tried::Made } else { Tried::Beaten });
         }
     }
 
@@ -636,7 +668,7 @@ impl Takes {
     ) -> Result<Option<Vec<(Start, Log)>>, Error> {
         let mut missed = None;
         loop {
-            let groups: Vec<(PathBuf, u64)> = made.iter().map(|m| (at(&m.folder), m.n)).collect();
+            let groups: Vec<_> = made.iter().map(|m| (m.group, at(&m.folder), m.n)).collect();
             match early.take().unwrap_or_else(|| self.read_groups(table, &groups)) {
                 Ok(read) => return self.write(table, made, read, own_from),
                 Err(Lack::Stop(e)) => return Err(e),
@@ -668,40 +700,44 @@ impl Takes {
         Ok(true)
     }
 
-    /// Steps 2 and 3 for every group, each its folder and its hold: its
-    /// newest `start` below the hold, the head of the saved rows it names,
-    /// and of the ranges it names with its holder's lines, the rows of those
-    /// past the saved rows' mark; each log file read flushed.
-    fn read_groups(&self, table: &str, groups: &[(PathBuf, u64)]) -> Result<Groups, Lack> {
-        let mut heads: Vec<(Option<Start>, Option<SavedRows>, Vec<Range>)> = Vec::new();
-        let mut id = None;
-        for (g, (folder, top)) in (0u16..).zip(groups) {
-            let s = self.newest(table, folder, *top)?;
+    /// Steps 2 and 3 for `groups`, each its number, its folder and its hold:
+    /// its newest `start` below the hold, the head of the saved rows it
+    /// names, and of the ranges it names with its holder's lines, the rows of
+    /// those past the saved rows' mark; each log file read flushed.
+    fn read_groups(&self, table: &str, groups: &[(u16, PathBuf, u64)]) -> Result<Groups, Lack> {
+        let mut heads = Vec::new();
+        // The table's id is group 0's to say, which another start may hold.
+        let mut mark = match groups.first() {
+            Some((1.., ..)) => self.newest(table, &self.folder(table, 0), u64::MAX)?.map_or(Table::None, |s| s.table),
+            _ => Table::None,
+        };
+        for &(g, ref folder, top) in groups {
+            let s = self.newest(table, folder, top)?;
             // Deleted since this take's makes: by the holder above it, or by
             // an `rm -rf` under way.
             if s.is_none() && self.noted(table)? {
                 return Err(Lack::missing(&self.folder(table, g).join("start-*")));
             }
             if g == 0 {
-                id = s.as_ref().and_then(|s| id_of(s.table));
+                mark = s.as_ref().map_or(Table::None, |s| s.table);
             }
             // With no id yet the table has no row to read.
             let (mut saved, mut lines) = (None, Vec::new());
-            if let (Some(s), Some(resource)) = (s.as_ref(), id) {
+            if let (Some(s), Some(resource)) = (s.as_ref(), id_of(mark)) {
                 let group = wire::tape::Group { resource, group: g };
                 let find = |f| SavedRows::find(&*self.disk, folder, f, group, self.member);
                 saved = s.saved.map(find).transpose()?;
                 lines = ranges_of(s, let_go_of(&*self.disk, folder, s.hold)?);
             }
-            heads.push((s, saved, lines));
+            heads.push((g, s, saved, lines));
         }
         let past = |saved: &Option<SavedRows>, lines: &Vec<Range>| {
             saved.as_ref().and_then(|s| after(lines, s.place())).unwrap_or_else(|| lines.clone())
         };
-        let mut reads = Reads::of(heads.iter().flat_map(|(_, saved, lines)| past(saved, lines)).collect());
+        let mut reads = Reads::of(heads.iter().flat_map(|(_, _, saved, lines)| past(saved, lines)).collect());
         let mut out = Vec::new();
-        for (g, (s, saved, lines)) in (0u16..).zip(heads) {
-            let (Some(id), read) = (id, past(&saved, &lines)) else {
+        for (g, s, saved, lines) in heads {
+            let (Some(id), read) = (id_of(mark), past(&saved, &lines)) else {
                 out.push((s, Vec::new(), Log { rows: Some(Vec::new()), ..Log::default() }));
                 continue;
             };
@@ -732,7 +768,7 @@ impl Takes {
         for h in &reads.files {
             self.disk.sync_data(h).map_err(|e| self.condemn(&format!("a flush of a log file read failed: {e}")))?;
         }
-        Ok(out)
+        Ok((mark, out))
     }
 
     /// The newest `start` of `folder` at or below hold `n`, read; `None`
@@ -759,10 +795,9 @@ impl Takes {
         &self,
         table: &str,
         made: &[Made],
-        read: Groups,
+        (mut mark, read): Groups,
         own_from: u64,
     ) -> Result<Option<Vec<(Start, Log)>>, Error> {
-        let mut mark = read.first().and_then(|(s, ..)| s.as_ref()).map_or(Table::None, |s| s.table);
         // A take that reads its candidate's first entry keeps the id
         // (DISK 2.9).
         if let (Table::Candidate(c), Some((.., log))) = (mark, read.first()) {
@@ -931,7 +966,7 @@ impl Takes {
     /// in this boot, dead or alive, so what it wrote and has not flushed is
     /// there to read until both are gone.
     pub(crate) fn beside(&self, path: &Path) -> bool {
-        self.follows
+        self.apart
             && self
                 .disk
                 .read_small(path)
@@ -945,7 +980,7 @@ impl Takes {
     /// # Errors
     /// As [`Takes::take`]'s read.
     pub(crate) fn standing(&self, table: &str, g: u16) -> Result<Option<Standing>, Lack> {
-        if !self.follows {
+        if !self.apart {
             return Ok(None);
         }
         let folder = self.folder(table, g);
@@ -966,20 +1001,18 @@ impl Takes {
         Ok(holder.map(|h| Standing { address: h.address, eye, start }))
     }
 
-    /// Another server start that holds a group of `table` and looks live
+    /// Another server start that holds group `g` of `table` and looks live
     /// now; none seen for a folder that does not read.
     #[must_use]
-    pub fn holder(&self, table: &str) -> Option<Holder> {
-        (0..2).find_map(|g| {
-            let folder = self.folder(table, g);
-            let top = *holds(&self.disk.list(&folder).ok()?).last()?;
-            match read_hold(&hold_of(&*self.disk, &folder, top).ok()??)? {
-                (w, None) if w != self.word => {
-                    live_now(&*self.disk, &self.me, self.dials, &self.log().join(word_name(w))).ok()?
-                }
-                _ => None,
+    pub fn holder(&self, table: &str, g: u16) -> Option<Holder> {
+        let folder = self.folder(table, g);
+        let top = *holds(&self.disk.list(&folder).ok()?).last()?;
+        match read_hold(&hold_of(&*self.disk, &folder, top).ok()??)? {
+            (w, None) if w != self.word => {
+                live_now(&*self.disk, &self.me, self.dials, &self.log().join(word_name(w))).ok()?
             }
-        })
+            _ => None,
+        }
     }
 
     /// Notes that this root holds a copy of `table`, whose id is `id` (DISK
@@ -987,41 +1020,43 @@ impl Takes {
     ///
     /// # Errors
     /// As [`Takes::mark`].
-    pub fn note_copy(&self, table: &str, holds: &[Hold], id: [u8; 16]) -> io::Result<bool> {
-        self.unless_lost(holds, self.remember(table, id))
+    pub fn note_copy(&self, table: &str, h: &Hold, id: [u8; 16]) -> io::Result<bool> {
+        self.unless_lost(h, self.remember(table, id))
     }
 
-    /// `done`, or false when it failed and a look finds the table lost, as
-    /// one whose folder was deleted: that failure is the table's alone.
-    fn unless_lost(&self, holds: &[Hold], done: io::Result<()>) -> io::Result<bool> {
+    /// `done`, or false when it failed and a look finds `h` lost, as one
+    /// whose folder was deleted: that failure is the group's alone.
+    fn unless_lost(&self, h: &Hold, done: io::Result<()>) -> io::Result<bool> {
         match done {
-            Err(e) if self.looks(holds.iter().map(|h| &h.eye))? => Err(e),
+            Err(e) if h.eye.holds(&*self.disk)? => Err(e),
             done => Ok(done.is_ok()),
         }
     }
 
-    /// Writes the table's id `t` into each group's `start` (DISK 2.9), in
-    /// the folder its hold stands in, a kept one noted first; false when
-    /// that failed and a look finds the table lost.
+    /// Writes the table's id `t` into the `start` of the group `h` holds
+    /// (DISK 2.9), a kept one noted first; false when that failed and a look
+    /// finds the group lost.
     ///
     /// # Errors
-    /// The disk's error, on a table still held.
-    pub fn mark(&self, table: &str, holds: &mut [Hold], t: Table) -> io::Result<bool> {
-        let write = || {
-            if let Table::Kept(id) = t {
-                self.remember(table, id)?;
-            }
-            for (g, h) in (0u16..).zip(holds.iter()) {
-                self.put(&at(&self.stands(table, g, h)?), &Start { table: t, ..h.start.clone() })?;
-            }
-            Ok(())
+    /// The disk's error, on a group still held.
+    pub fn mark(&self, table: &str, h: &mut Hold, t: Table) -> io::Result<bool> {
+        let noted = match t {
+            Table::Kept(id) => self.remember(table, id),
+            _ => Ok(()),
         };
-        let done = write();
-        // Only once each group's says so: one that failed is asked again.
-        if done.is_ok() {
-            holds.iter_mut().for_each(|h| h.start.table = t);
-        }
-        self.unless_lost(holds, done)
+        let start = Start { table: t, ..h.start.clone() };
+        self.rewrite(table, h, noted.map(|()| start))
+    }
+
+    /// `h`'s `start` written again as `start`, in the folder its hold stands
+    /// in; false as [`Takes::mark`].
+    fn rewrite(&self, table: &str, h: &mut Hold, start: io::Result<Start>) -> io::Result<bool> {
+        let done = start.and_then(|start| {
+            self.put(&at(&self.stands(table, h)?), &start)?;
+            h.start = start;
+            Ok(())
+        });
+        self.unless_lost(h, done)
     }
 
     /// Has a group's `start` name its saved rows `rows`, whole on the disk
@@ -1031,30 +1066,21 @@ impl Takes {
     ///
     /// # Errors
     /// As [`Takes::mark`].
-    pub fn saved(
-        &self,
-        table: &str,
-        holds: &mut [Hold],
-        rows: &SavedRows,
-        (term, vote): (u64, u64),
-    ) -> io::Result<bool> {
-        let own = |h: &&mut Hold| h.n == rows.file.hold && rows.mark >= h.start.own_from;
-        let Some(h) = holds.get_mut(usize::from(rows.group.group)).filter(own) else { return Ok(false) };
+    pub fn saved(&self, table: &str, h: &mut Hold, rows: &SavedRows, (term, vote): (u64, u64)) -> io::Result<bool> {
+        if h.n != rows.file.hold || rows.mark < h.start.own_from {
+            return Ok(false);
+        }
         let commit = h.start.commit.max(rows.file.index);
         let start = Start { saved: Some(rows.file), term, vote, commit, ..h.start.clone() };
-        let done = self.stands(table, rows.group.group, h).and_then(|folder| self.put(&at(&folder), &start));
-        if done.is_ok() {
-            h.start = start;
-        }
-        self.unless_lost(holds, done)
+        self.rewrite(table, h, Ok(start))
     }
 
-    /// Group `g`'s folder, open, in which its hold `h` still stands.
+    /// The folder of `h`'s group, open, in which the hold still stands.
     ///
     /// # Errors
     /// `NotFound` when it does not; the disk's error.
-    pub(crate) fn stands(&self, table: &str, g: u16, h: &Hold) -> io::Result<Handle> {
-        let open = self.disk.open_read(&self.folder(table, g))?;
+    pub(crate) fn stands(&self, table: &str, h: &Hold) -> io::Result<Handle> {
+        let open = self.disk.open_read(&self.folder(table, h.group))?;
         if self.disk.file_id_of(&at(&open).join(format!("hold-{}", h.n)))? != h.eye.id {
             return Err(io::ErrorKind::NotFound.into());
         }
