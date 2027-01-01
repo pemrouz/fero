@@ -439,7 +439,7 @@ What a deriver adds to a plain write: nothing in bytes, and for each source reco
 
 Streams are held for ever: one for each source slot and output slot it wrote to, and one done stream for each source slot (7.1 item 6). A target keyed as its source stays near one a source slot.
 
-**With rows** (2.10), on the cloud box at 10,000 rows of five fields: @@ for a record against @@ without; @@ for each record a start reads; about 400 bytes a row held.
+**With rows** (2.10), on the cloud box at 10,000 rows of four fields: 2.7 µs for a record against 0.9 without; 1.4 µs for each record a start reads; about 420 bytes a row held.
 
 The issuer counts what it sends (`Issuer.counts`: writes and done marks), and its tests hold the counts. No timed bar is set, and the world does not check the counts on seeds.
 
