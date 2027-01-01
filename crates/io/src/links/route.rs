@@ -112,7 +112,7 @@ impl Worker {
                     r.threads.insert(thread, ups);
                 }
                 Ctl::Open { number, id, name, threads } => r.router.open(number, id, &name, threads),
-                Ctl::Close { number } => r.router.close(number),
+                Ctl::Close { number } => _ = r.router.close(number),
                 Ctl::Quiet => {}
             }
             let _ = t.back.send(answer);

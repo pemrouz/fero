@@ -321,7 +321,12 @@ impl Line {
             Event::Close { resource } | Event::Dropped { resource } => {
                 self.founding.remove(&resource);
                 let threads = self.of(resource, "close of");
-                self.router.close(resource);
+                let name = self.router.close(resource);
+                // The dir holds a dropped table's id no more: its name's
+                // next open waits for an id of its own.
+                if let (Event::Dropped { .. }, Some(name)) = (e, name) {
+                    self.held.remove(&name);
+                }
                 door.unplace(resource);
                 door.routed(&self.router);
                 let ask = Ask::hand(&Hand::Close { resource });

@@ -70,7 +70,7 @@ pub fn rank(kind: u8) -> u8 {
         item::ANSWERS => 2,
         item::FRESH => 3,
         item::BATCHES | item::ENDED => 4,
-        item::OPENED | item::WAITS => 5,
+        item::OPENED | item::WAITS | item::DROPPED => 5,
         item::CALL | item::CHECK => 6,
         k => panic!("kernel: a gathered item of kind {k} is not in pick 16's order (SHAPES 10.3)"),
     }
@@ -414,17 +414,17 @@ impl Router {
     }
 
     /// Resource `number` closes: out of the table first, with its root
-    /// calls.
-    pub fn close(&mut self, number: u64) {
-        if let Some(o) = self.open.remove(&number) {
-            self.ids.remove(&o.id);
-            self.names.remove(&o.name);
-            self.held.retain(|_, groups| {
-                groups.retain(|&(n, _)| n != number);
-                !groups.is_empty()
-            });
-        }
+    /// calls. Its name, if it was open.
+    pub fn close(&mut self, number: u64) -> Option<String> {
         self.calls.retain(|_, c| c.1 != number);
+        let o = self.open.remove(&number)?;
+        self.ids.remove(&o.id);
+        self.names.remove(&o.name);
+        self.held.retain(|_, groups| {
+            groups.retain(|&(n, _)| n != number);
+            !groups.is_empty()
+        });
+        Some(o.name)
     }
 
     /// [`merge`] with each root call kept under the resource its own `ASK`

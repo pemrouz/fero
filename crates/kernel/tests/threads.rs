@@ -2689,6 +2689,22 @@ fn the_hub_holds_an_open_until_the_front_names_its_id() {
     assert_eq!(opens(&door), [(t[0], 0, c, true), (t[1], 1, c, false)], "form 10: the home founds on it again");
 }
 
+/// A table that was dropped (spec/DROP.md 2): the next open of its name
+/// waits for an id of its own, which the front's opener draws, where that of
+/// a name closed opens at once. Red on a hub that keeps the name's id: each
+/// open is then of the dropped table once more.
+#[test]
+fn a_dropped_name_opens_with_an_id_of_its_own() {
+    for (close, waits) in [(2, false), (3, true)] {
+        let (mut line, mut door) = hubbed(1);
+        line.call(8, &[close, 1], &mut [], &mut door);
+        assert_eq!(line.call(8, &open_input(ORDERS), &mut [], &mut door), 2);
+        assert_eq!(line.waits(2), waits, "close {close}");
+        let asks: Vec<u8> = door.w.ts[0].out.stores.iter().map(|a| a.form).collect();
+        assert_eq!(asks, vec![kernel::opens::WRITE; usize::from(waits)], "close {close}");
+    }
+}
+
 #[cfg(feature = "switch")]
 #[test]
 fn stream_rows_1_off_at_the_hub_s_open_bites() {

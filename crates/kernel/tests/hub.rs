@@ -59,6 +59,7 @@ fn gathers(with_call: bool) -> [(Vec<u8>, Vec<u64>); 3] {
     notices(&mut g1, &mut c1, 7, 1, &[b"n1a", b"n1b", b"n1c"]);
     g1.extend_from_slice(&item(12, b"point"));
     g1.extend_from_slice(&item(11, b"end"));
+    g1.extend_from_slice(&item(17, b"dropped"));
     let front = item(9, b"answer-f");
     [(g0, c0), (g1, c1), (front, Vec::new())]
 }
@@ -122,6 +123,7 @@ fn row_12_the_merge_lays_every_kind_out_in_pick_16_s_order_both_groups_side_by_s
         (12, b"point"),
         (11, b"end"),
         (10, b"opened"),
+        (17, b"dropped"),
     ];
     assert_eq!(&names[..want.len()], &want[..], "the merged list is in pick 16's order");
     assert_eq!(names.len(), want.len() + 1);

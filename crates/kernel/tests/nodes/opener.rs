@@ -39,13 +39,15 @@
 //! - O17: an open that waits for a table a live server holds says so each
 //!   time `io` names the holder, and sends a client's check there
 //!   (spec/DISK.md 2.10).
+//! - O18: the candidate the dir held was founded since, and dropped
+//!   (spec/DROP.md 4): the open begins again with one of its own.
 
 use super::*;
 use wire::tape::Hand;
 
 use crate::common::peers::{append, appended, timeout_now, LINK};
 use kernel::found::{Dir, Held};
-use kernel::opens::{StoreAsk, CREATE, KEEP, WRITE};
+use kernel::opens::{StoreAsk, CREATE, KEEP, LOOK, WRITE};
 use wire::raft::{self as rv, Appended, Voted};
 use wire::record::{Body, KIND_SYSTEM};
 
@@ -760,5 +762,24 @@ fn o17_an_open_that_waits_on_a_holder_says_so_and_sends_checks_there() {
     answer(&mut t, n, KEEP, x);
     assert_eq!(t.node.id(n), Some(x), "the open goes on");
     assert_eq!(t.send(1, &[w(2, 0, 1)])[0], a(1, 2, NO_LEADER).hints(NONE).sent());
+    t.done();
+}
+
+/// O18: the store says that the candidate asked with is gone: the open
+/// draws another, and founds on it.
+#[test]
+fn o18_a_candidate_dropped_since_is_drawn_again() {
+    let old = [0x31; 16];
+    let held = kernel::Known { name: NAME, dir: Dir::Candidate(old), home: Held::Nothing };
+    let mut t = booted(&[held], [7; 16]);
+    let n = t.open(NAME);
+    assert_eq!(asks(&mut t), [(n, CREATE, old)], "it asks with the candidate held");
+    answer(&mut t, n, LOOK, old);
+    let [(_, WRITE, c)] = asks(&mut t)[..] else { panic!("it begins again") };
+    assert_ne!(c, old, "with a candidate of its own");
+    answer(&mut t, n, WRITE, c);
+    assert_eq!(asks(&mut t), [(n, CREATE, c)]);
+    answer(&mut t, n, CREATE, c);
+    assert_eq!(t.node.id(n), Some(c), "it opens with that one");
     t.done();
 }

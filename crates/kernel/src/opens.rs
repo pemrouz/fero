@@ -274,6 +274,14 @@ impl Node {
     /// Tape kind 5: a store's answer to resource `number`'s ask of `form`,
     /// with the id it names.
     pub(crate) fn stored(&mut self, number: u64, form: u8, id: [u8; 16], out: &mut NodeOut) {
+        // The candidate this dir held was founded since, and dropped: the
+        // open begins again with one of its own.
+        let gone = if form == LOOK { self.opens.waiting.remove(&number) } else { None };
+        if let Some(w) = gone {
+            self.opens.forget(&w.name);
+            self.open_name(number, &w.name, &w.options, out);
+            return;
+        }
         if let Some(w) = self.opens.waiting.get_mut(&number) {
             let input = match form {
                 WRITE => In::Written(id),
