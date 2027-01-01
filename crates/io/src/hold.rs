@@ -140,6 +140,9 @@ enum Tried {
 /// and each group.
 type Groups = (Table, Vec<Stood>);
 
+/// Those, or the group that could not be read, where one is at fault, and why.
+type GroupsRead = Result<Groups, (Option<u16>, Lack)>;
+
 /// Of one group: its newest `start`, the ranges to name again, and its log.
 type Stood = (Option<Start>, Vec<Range>, Log);
 
@@ -649,7 +652,7 @@ impl Takes {
         &self,
         table: &str,
         made: &[Made],
-        (own_from, mut early): (u64, Option<Result<Groups, (Option<u16>, Lack)>>),
+        (own_from, mut early): (u64, Option<GroupsRead>),
         says: Says<'_>,
     ) -> Result<Option<Vec<(Start, Log)>>, Error> {
         let mut missed = None;
@@ -691,12 +694,7 @@ impl Takes {
     /// lines past the saved rows' mark, or its follower's line; each log file
     /// past the mark flushed. Why not comes with the one group whose read says
     /// so.
-    fn read_groups(
-        &self,
-        table: &str,
-        groups: &[(u16, PathBuf, u64)],
-        says: Says<'_>,
-    ) -> Result<Groups, (Option<u16>, Lack)> {
+    fn read_groups(&self, table: &str, groups: &[(u16, PathBuf, u64)], says: Says<'_>) -> GroupsRead {
         let one = |g: u16| move |lack: Lack| (Some(g), lack);
         // The table's id is group 0's to say, which another start may hold.
         let mut mark = Table::None;
