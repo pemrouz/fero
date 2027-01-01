@@ -64,13 +64,17 @@ orders o12 at v12
 
 ```
 > run 4
-pay, run again: the same. It read, wrote and answered what it did then.
+#4  pay() on orders o12, again with server.ts: the same
+No row was changed, and nothing outside was reached.
 
-> run 4 --with ./app.ts
-pay, run again with ./app.ts: different
-  then   orders o12 paid true
-  now    orders o12 paid true, points 4
-Nothing was written, and nothing outside was reached.
+> run 4 --with app.ts
+#4  pay() on orders o12, again with app.ts: not the same
+  then  set paid true
+        done
+  now   set paid true
+        set points 4
+        done
+No row was changed, and nothing outside was reached.
 ```
 
 `run pay --with ./app.ts` runs every recorded `pay`, and lists only those that differ.

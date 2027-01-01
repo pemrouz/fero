@@ -1,9 +1,10 @@
 // What `fero debug` prints (cli/DESIGN.md 2.7), over answers written by hand: no run, no recording.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import type { Change, Op } from '../../debug/tries.ts'
+import type { Ran } from '../../debug/calls.ts'
+import type { Change, Did, Op } from '../../debug/tries.ts'
 import type { Entry, Happened } from '../../debug/words.ts'
-import { entries, rowText, story } from '../story.ts'
+import { entries, ranText, rowText, story } from '../story.ts'
 
 const T = new Date().setHours(14, 31, 40, 0)
 const change = (c: Partial<Change>): Change => ({ row: ['o-1'], type: 'update', path: [], value: undefined, op: null, version: '1', ...c })
@@ -172,4 +173,45 @@ test('a row right after an entry, with the entry each field is from', () => {
   const n = numbers('orders/0/0.0', SOLD.at)
   assert.deepEqual(rowText(row, n), ['orders o-1 right after #2', '{ "item": "tea", "qty": 1 }', 'item by #1, qty by #2', 'before it: no row'])
   assert.deepEqual(rowText({ ...row, value: undefined, before: 3, fields: {} }, n), ['orders o-1 right after #2', 'no row', 'before it: 3'])
+})
+
+test('a call run again says what it did then and does now, and nothing twice', () => {
+  const did = (d: Partial<Did>): Did => ({ changes: [], made: [], code: null, reason: null, returned: undefined, ...d })
+  const ran = (r: Partial<Ran>): Ran => ({ same: true, differs: null, then: did({}), now: null, repeats: true, lacks: [], reached: [], threw: null, ...r })
+  const again = (e: Entry, r: Partial<Ran>): string[] => ranText(e, ran(r), 'server.ts', numbers()), SAFE = 'No row was changed, and nothing outside was reached.'
+  const no = did({ code: 'threw', reason: 'only 1 left' }), sold = did({ changes: [change({ path: ['qty'], value: -4 })], returned: { left: -4 } })
+  assert.deepEqual(again(TOO_MANY, { then: no }), ['#1  sell(5) on orders o-1, again with server.ts: the same', SAFE])
+  assert.deepEqual(again(TOO_MANY, { same: false, differs: 'question 1: its end', then: no, now: sold }), [
+    '#1  sell(5) on orders o-1, again with server.ts: not the same',
+    '  then  refused: only 1 left',
+    '  now   set qty -4',
+    '        done, returned { "left": -4 }',
+    SAFE,
+  ])
+  assert.deepEqual(again(TOO_MANY, { same: false, then: no, now: no }).slice(1), [
+    '  then  refused: only 1 left', '  now   refused: only 1 left', 'It came to the same, and read or asked something else on the way.', SAFE,
+  ])
+
+  // What its code did beside its call.
+  assert.deepEqual(again(SOLD, { lacks: [['o-9', 'qty']], repeats: false, reached: ['connects to api.example.com:443'] }).slice(1), [
+    'It now reads o-9 qty, which it did not then. What was there is not known here, so it was told there is nothing.',
+    'Two runs of it differ: it reads the clock or draws a number itself, and not through ctx.',
+    'No row was changed. It was stopped where it', '  connects to api.example.com:443',
+  ])
+
+  // A call that ended its server came to no end then, and comes to one once it is mended.
+  const fatal = entry(3, { row: [], call: { method: 'pack', arg: undefined }, end: 'gone' }), asks = { ...did({}), row: ['o-1'], call: sell(1), end: 'done' as const }
+  const threw = 'Error: boom\n    at server.ts:3:9'
+  assert.deepEqual(again(fatal, { now: did({ made: [asks] }), threw }), [
+    '#1  pack() on orders, again with server.ts: the same', 'It threw where nothing caught it, which ends its server:', '  Error: boom', '      at server.ts:3:9', SAFE,
+  ])
+  assert.deepEqual(again(fatal, { now: did({ made: [asks], returned: 1 }) }), [
+    '#1  pack() on orders, again with server.ts: it comes to its end',
+    '  then  its server ended first',
+    '  now   asks o-1 sell(1): done',
+    '        done, returned 1',
+    SAFE,
+  ])
+  // New code that throws so comes to no end now.
+  assert.deepEqual(again(SOLD, { same: false, then: did({ returned: 1 }), now: did({ made: [asks] }), threw }).slice(1, 4), ['  then  done, returned 1', '  now   asks o-1 sell(1): done', 'It threw where nothing caught it, which ends its server:'])
 })

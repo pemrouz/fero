@@ -3,7 +3,7 @@
 // process. Exit codes: 0 done, 1 it failed, 2 it was asked wrongly (1.3).
 import { FeroError } from '../client/src/error.ts'
 import { nearest } from '../server/config.ts'
-import { Asked, COMMON, type Command, Failed, read, usage } from './ask.ts'
+import { Asked, COMMON, type Command, Failed, flagsOf, read, usage } from './ask.ts'
 import { debug } from './debug.ts'
 import { exec } from './exec.ts'
 import { init } from './init.ts'
@@ -40,7 +40,7 @@ const about = (c: Command): void => {
   say(`  ${c.about}`)
   if (c.more !== undefined) { say(''); for (const l of c.more) say(`  ${l}`) }
   say('')
-  for (const l of table(['', ''], Object.entries({ ...c.flags, ...COMMON }).map(([k, f]) => [`  --${k}${f.value === undefined ? '' : ` ${f.value}`}`, f.about])).slice(1)) say(l)
+  for (const l of table(['', ''], flagsOf({ ...c.flags, ...COMMON }).map(([typed, about]) => [`  ${typed}`, about])).slice(1)) say(l)
 }
 
 const named = (word: string): Command => {
