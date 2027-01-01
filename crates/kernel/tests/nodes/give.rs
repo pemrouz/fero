@@ -18,14 +18,14 @@ const C: &str = "10.0.0.3:4000";
 
 /// The table's holder `h`, and the start that follows it, `f`, each with its
 /// link 9 to the other up and the rows of the first 20 asks read.
-struct Pair {
-    h: T,
-    f: Follower,
-    x: [u8; 16],
+pub(super) struct Pair {
+    pub(super) h: T,
+    pub(super) f: Follower,
+    pub(super) x: [u8; 16],
 }
 
 impl Pair {
-    fn new() -> Pair {
+    pub(super) fn new() -> Pair {
         let (x, mut h) = lone();
         h.named = x;
         h.held();

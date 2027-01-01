@@ -19,6 +19,7 @@ use wire::system::{put_drop, put_system_ask_of, Body, DropStep, System};
 use wire::Reader;
 
 use super::call::call;
+use super::give::Pair;
 use super::lost::{ends, lost};
 use super::opener::answer;
 use super::quiet::{C, CLIENT};
@@ -238,6 +239,30 @@ fn n_drop_the_line_s_own_ask_is_answered_at_the_last_line() {
     t.commits(0);
     assert_eq!(t.own(), [a(0, 3, DONE).sent()]);
     t.done();
+}
+
+/// The app of a server that follows the table drops it: the ask goes to the
+/// start of this root that holds it (spec/DISK.md 2.13), again until its
+/// line is read here, and is answered once the last one is.
+#[test]
+fn n_drop_the_app_of_a_server_that_follows_the_table_asks_its_holder() {
+    let mut p = Pair::new();
+    let read = p.h.peers.journal.len();
+    p.f.t.step(NodeIn::Line(LineCall::HandIn(&[&0u32.to_le_bytes()[..], &drop_of(3, &p.x)].concat())));
+    let [(9, ask)] = &p.f.t.out.frames.clone()[..] else { panic!("one frame, to the holder") };
+    assert_eq!(p.h.frame(9, ask), []);
+    for _ in 0..8 {
+        p.h.durable();
+        if stores(&p.h) == [MARK] {
+            answer(&mut p.h, 1, MARK, p.x);
+        }
+    }
+    let rows: Vec<Row> = p.h.peers.journal.values().skip(read).cloned().collect();
+    p.f.piece(&rows[..rows.len() - 1], Ends::Now);
+    assert_eq!(p.f.t.own(), []);
+    p.f.piece(&rows[rows.len() - 1..], Ends::Now);
+    let took: Vec<u8> = items(&p.f.t.take(1 << 16)).iter().map(|i| i.0).collect();
+    assert_eq!(took, [wire::line::item::ANSWERS, GONE], "the app's answer, and that the table closes here too");
 }
 
 /// A table of fero's own is not dropped, one that is not open is asked for

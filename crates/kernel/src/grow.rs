@@ -378,7 +378,9 @@ impl Node {
         if self.put_records((id, 0), record, false) {
             return;
         }
-        let Some(to) = leader.and_then(|l| self.link_of(l)) else { return };
+        // A table followed here is led by the start of this root that holds it.
+        let to = leader.and_then(|l| self.link_of(l)).or_else(|| self.followed_on(number));
+        let Some(to) = to else { return };
         // Numbered as a forward is (`Node::forward`): the answer, which
         // the sender never needs (SHAPES 7.5), matches no relay and is
         // dropped.
