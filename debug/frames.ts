@@ -1,4 +1,4 @@
-// A frame as a tape holds it, read (SHAPES 10.4, kinds 1 and 25): what the viewer finds asks,
+// A frame as a tape holds it, read (SHAPES 10.4, kinds 1 and 25): what the debugger and the world's viewer find asks,
 // answers and pictures in, and what the pins sort by (trace.ts, pins.ts).
 
 import { type Message, HEAD, MESSAGE_HEAD, PING, REPAIRED, VOTE, readFrame } from '../client/src/codec/frame.ts'
