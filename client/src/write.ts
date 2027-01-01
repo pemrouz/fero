@@ -30,7 +30,7 @@ export const RECORD_HINT = 'Write less in one write: a write holds at most 1 MiB
 /** The hook a deriver's `e` carries (the deriver's page 2.1 step 7): only derive.ts sets it. */
 export const FROM = Symbol('fero.from')
 
-/** The reader a log entry came from, on the entry (log.ts): a write whose `from` is that entry waits in line beside it (`srchi-marks.13`). */
+/** The reader a log entry came from, on the entry (changes.ts): a write whose `from` is that entry waits in line beside it (`srchi-marks.13`). */
 export const READ = Symbol('fero.read')
 
 /**

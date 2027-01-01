@@ -501,7 +501,7 @@ export class Client {
   }
 
   /**
-   * `changes(opts)` on the root or at `steps` (log.ts; spec/LOG.md pick 9): its reader, opened at
+   * `changes(opts)` on the root or at `steps` (logs.ts; spec/LOG.md pick 9): its reader, opened at
    * the call. Its arguments and its key are checked at issue, and a refusal throws there.
    */
   changes(at: Resource | Holder, steps: readonly unknown[], args: readonly unknown[]): unknown {

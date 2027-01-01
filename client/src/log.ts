@@ -1,103 +1,57 @@
-// The log over a link, the client's half (client DESIGN 2.30; spec/LOG.md picks 9 to 13):
-// `changes(opts)` on a lens reads the resource's log from a start to an end, an async iterable
-// of entries.
+// The log over a link, the client's half (client DESIGN 2.30; spec/LOG.md picks 9 to 13): one read
+// of a resource's log on a lens, from a start to an end, and its parts. Who reads it takes what
+// its parts give: `changes(opts)`'s loop (changes.ts). logs.ts opens each read and keeps them.
 //
-// A reader opens at the call (`changes.1`): one `SUB` of selector 4 in mode 2 a group it covers,
-// each followed by the sub's own window, its `credit` (pick 8). Each `SUB` is answered by a
-// `SNAP` of no row, its place now; a start the server finds (a version, a count back, a time,
-// `'earliest'` past a cut) by a second, its place. Where a group's part starts or ends at now,
-// this process's later writes to the reader's selection in that group wait in the attempts
-// until its first `SNAP` is in (`Logs.holdOf`, V5-104); a fixed start or end holds none. Then
-// come `DELTA`s, whose records past the reader's place become entries, frozen, made once
-// (`changes.2`; `positions.4`), and an `END end` at its end.
+// A read opens one `SUB` of selector 4 in mode 2 a group it covers, each followed by the sub's own
+// window, its `credit` (pick 8). Each `SUB` is answered by a `SNAP` of no row, its place now; a
+// start the server finds (a version, a count back, a time, `'earliest'` past a cut) by a second,
+// its place. Where a group's part starts or ends at now, this process's later writes to the read's
+// selection in that group wait in the attempts until its first `SNAP` is in (`Logs.holdOf`, V5-104);
+// a fixed start or end holds none. Then come `DELTA`s, whose records past the part's place it gives
+// on, each of its own version (`positions.4`), and an `END end` at its end.
 //
-// A row's reader is at its slot's position; the root's at an entry of each group's log, and at how
+// A row's part is at its slot's position; the root's at an entry of each group's log, and at how
 // many of its records the loop took, where it stopped inside one (V5-110; spec/LOG.md "A whole
 // resource's place"). The entry comes whole again, and those are dropped. A whole's place given to a
-// row starts and ends it there, and its slot's place comes in a second `SNAP`.
-//
-// What the loop has not taken waits here, an entry for each record and, behind each message's
-// entries, its bytes: freed of the sub's credit once the loop has taken them all, so a slow loop
-// pauses its own reader, and the client holds at most its window and one message. A retry sends
-// the reader's place where it has one, else the start as given, a count back with now's place
-// (`log-reader.5`'s client half). Below a row the reader keeps the lens's value, from the first
-// `SNAP`'s row when it reads from now, else from the feed, and gives an entry only when that value
-// changed (`log-reader.7`). A reader whose entry is a lined write's `from` waits for the line to be
-// short before it gives another (`srchi-marks.13`).
+// row starts and ends it there, and its slot's place comes in a second `SNAP`. A retry sends the
+// part's place where it has one, else the start as given, a count back with now's place
+// (`log-reader.5`'s client half).
 import { rule } from './rule.ts'
 import { type Stop } from './world.ts'
 import { Refused } from './codec/num.ts'
 import { type Message, DELTA, MESSAGE_HEAD, SNAP } from './codec/frame.ts'
 import { BACKPRESSURE, BAD_CURSOR, END_CODE, EXPIRED, MOVED, RETRY } from './codec/code.ts'
-import { type Delta, type End, type LogRead, type Snap, putCredit, readDelta, readEnd, readSnap } from './codec/flow.ts'
+import { type Delta, type End, type LogRead as LogBody, type Snap, readDelta, readEnd, readSnap } from './codec/flow.ts'
 import { type EntryAt, type GroupAt, type Place as At, type SlotAt } from './codec/cursor.ts'
 import { type Change } from './codec/change.ts'
 import { type Reason } from './codec/record.ts'
 import { slotOfStep, slotOfText } from './codec/slot.ts'
-import { type Parts, versionText } from './codec/version.ts'
-import { type RowKey, store as newStore } from './data.ts'
-import { type LogPlan, type Pos as Parsed, ZERO, cursorOfOther, cursorText, logReadOf, past, placeIn, posOf } from './positions.ts'
-import { type Folder, foldIn, pictureWrite, recOf, runWrite, timeOf, versionNo } from './fold.ts'
-import { valueHere } from './get.ts'
+import { type Parts } from './codec/version.ts'
+import { type LogPlan, ZERO, cursorText, past, placeIn } from './positions.ts'
+import { timeOf } from './fold.ts'
 import { FeroError, fromWire, refused } from './error.ts'
 import { LinkFault } from './link.ts'
-import { type Net } from './net.ts'
 import { type Resource } from './opens.ts'
 import { type Routes } from './route.ts'
 import { Picture } from './picture.ts'
 import { type Sub, type Subs } from './subs.ts'
-import { READ } from './write.ts'
-import { sizeOf } from './opening.ts'
-import { type Target, listen, signalOf, untilOf } from './ends.ts'
-import { isPlainObject, optionsOf } from './lens.ts'
-import type { Changes, Cursor, Entry, Version } from './types.ts'
-
-// ---- Its options ----
-
-const ARGS = 'changes() takes from, to, credit, signal and until.'
-/** An entry's value at a row or wider: the whole row's a record wrote (`Reader.entry`). */
-const WHOLE = Symbol('whole')
-
-/** A reader's window in bytes: `credit`, a Size; 1 MiB unset, 64 KiB to 64 MiB. */
-export const creditOf = (resource: string, v: unknown): number | FeroError => {
-  if (v === undefined) return 2 ** 20
-  const n = sizeOf(v)
-  if (n !== null && n >= 2 ** 16 && n <= 2 ** 26) return n
-  return refused('bad-arg', resource, { detail: `a credit of ${typeof v === 'string' ? JSON.stringify(v.slice(0, 32)) : typeof v}`, hint: 'Give credit as a size from 64KB to 64MB, such as \'1MB\': 1KB is 1,024 bytes.' })
-}
-
-/** Whether two values of a lens are one: the same value, or bytes of the same bytes. */
-const same = (a: unknown, b: unknown): boolean =>
-  Object.is(a, b) || (a instanceof Uint8Array && b instanceof Uint8Array && a.length === b.length && a.every((x, i) => x === b[i]))
-
-/** The checks of a start and an end once read: a cursor of another resource, of another row, or a row's on the root, is `bad-cursor`. */
-const planOf = (res: Resource, rows: string[], from: Parsed | FeroError, to: Parsed | FeroError | null): LogPlan | FeroError => {
-  if (from instanceof FeroError) return from
-  if (to instanceof FeroError) return to
-  for (const p of [from, to]) {
-    const other = p === null ? null : cursorOfOther(p, res)
-    if (other !== null) return other
-    if (p?.kind !== 'cursor' || !('slot' in p.cursor.place)) continue
-    // A row's cursor says nothing of the other rows.
-    if (rows.length === 0) return refused('bad-cursor', res.name, { detail: 'a row\'s cursor on the root', hint: 'Pass a cursor the whole resource gave, c.cursor of a connect() or a changes() on it: a row\'s names that row alone.' })
-    if (p.cursor.place.slot !== slotOfText(rows[0] as string)) return refused('bad-cursor', res.name, { detail: 'a cursor that names no place of the row', hint: 'Pass a cursor this lens gave: it names no place of this row.' })
-  }
-  return logReadOf(from, to, res.name)
-}
+import { type Target, listen } from './ends.ts'
+import type { Logs } from './logs.ts'
+import type { Entry } from './types.ts'
 
 // ---- One group's part ----
 
 /** Where a part is: its row's slot, or its group's log, on the root. */
-type Spot = SlotAt | GroupAt
+export type Spot = SlotAt | GroupAt
 /** An entry waiting for the loop, with the place it moves the reader's cursor to. */
-interface Given { readonly entry: Entry, readonly part: LogPart, at: Spot }
+export interface Given { readonly entry: Entry, readonly part: LogPart, at: Spot }
 /** A message's bytes, freed of its sub's credit once the loop has taken the entries before them, and the place after it. */
-interface Free { readonly part: LogPart, readonly sub: Sub, readonly no: number, readonly bytes: number, readonly at: Spot }
+export interface Free { readonly part: LogPart, readonly sub: Sub, readonly no: number, readonly bytes: number, readonly at: Spot }
 
-/** One `SUB` of a reader: the reader of one group. It serves its subscription as a selection does (subs.ts). */
+/** One `SUB` of a read: its part in one group. It serves its subscription as a selection does (subs.ts). */
 export class LogPart {
   readonly kind = 'log'
-  readonly reader: Reader
+  readonly reader: LogRead
   readonly group: number
   /** The row's slot, or -1 on the root. */
   readonly slot: number
@@ -129,7 +83,7 @@ export class LogPart {
   /** Bytes freed of its sub's credit, not sent yet. */
   owed = 0
 
-  constructor(reader: Reader, group: number, slot: number, from: Spot | null, to: Spot | null) {
+  constructor(reader: LogRead, group: number, slot: number, from: Spot | null, to: Spot | null) {
     this.reader = reader
     this.group = group
     this.slot = slot
@@ -148,7 +102,7 @@ export class LogPart {
   covers(slot: number): boolean { return this.slot < 0 ? this.res.routes?.groupOf(slot) === this.group : slot === this.slot }
 
   /** Its `SUB`'s cursor and body: its place where it has one, else the start as given (pick 9, a retry), a count back with now's place. */
-  body(): { cursor: SlotAt[], at: EntryAt | null, log: LogRead, credit: number } {
+  body(): { cursor: SlotAt[], at: EntryAt | null, log: LogBody, credit: number } {
     const { rows, path, credit, plan } = this.reader
     const { start, end } = plan as LogPlan
     this.snaps = this.owed = 0
@@ -243,15 +197,14 @@ export class LogPart {
         // Each record its own version: its slot's epoch and its own sequence (`positions.4`). Off, the DELTA's listed one.
         const v = rule('positions.4', () => ({ epoch: top.epoch, seq: rec.seq }), top)
         if (root ? n <= had : !past(v, this.#slotAt())) {
-          // At or below its place: had, and dropped; below a row, from a place before now, folded into the lens's value.
-          if (r.deep && !this.fromSnap && b.kind === 'change' && r.mine(b.change)) r.below(b.change, v, time, rec.reason, false)
+          // At or below its place: had, or in a feed that begins before its start.
+          if (b.kind === 'change' && !this.fromSnap && r.mine(b.change)) r.before(b.change, v)
           continue
         }
         const at: Spot = root ? { group: this.group, epoch, index: run.index, count: n } : { slot, at: v }
         if (!root) this.at = at
         if (b.kind !== 'change' || !r.mine(b.change)) continue
-        const c = b.change
-        const e = r.deep ? r.below(c, v, time, rec.reason, true) : r.entry(c, v, time, rec.reason, WHOLE)
+        const e = r.gives(b.change, v, time, rec.reason)
         if (e !== null) r.push(last = { entry: e, part: this, at })
       }
       if (n <= had) continue
@@ -288,15 +241,11 @@ export class LogPart {
   }
 }
 
-// ---- A reader ----
+// ---- A read ----
 
-type Want = { ok: (r: IteratorResult<Entry>) => void, err: (e: unknown) => void }
-
-/** One `changes()`: its parts, what waits for its loop, its place, and how it ends. */
-export class Reader implements Changes<Entry> {
-  readonly #logs: Logs
-  /** Its number in the client, on each of its entries: a write from one names it so, and an entry printed shows no more. */
-  readonly id: number
+/** One read of a resource's log on a lens: its parts, its plan, and how it ends. */
+export abstract class LogRead {
+  readonly logs: Logs
   readonly res: Resource
   /** The lens's row key, of no step on the root; its first step is the partition's. */
   readonly rows: string[]
@@ -305,68 +254,42 @@ export class Reader implements Changes<Entry> {
   readonly second: string | undefined
   /** Below a row: the lens's field path. */
   readonly path: string[]
+  /** Below a row, a read that takes the lens's value from the first `SNAP`'s row. */
   readonly deep: boolean
   /** Its window: the sub's credit, in bytes. */
   readonly credit: number
   plan: LogPlan | null = null
   readonly parts: LogPart[] = []
-  readonly closed: Promise<void>
-  #closes: { ok: () => void, err: (e: unknown) => void } | null = null
-  readonly #buf: (Given | Free)[] = []
-  #head = 0
-  readonly #wants: Want[] = []
   /** No more frames come: its parts ended, or it failed. */
-  #ending = false
-  #done = false
-  #error: unknown = null
-  /** Its wait for the line to be short, while a lined write came from its last entry. */
-  #paused: Promise<void> | null = null
+  protected ending = false
+  protected done = false
+  protected error: unknown = null
   #unlisten: (() => void) | null = null
-  /** Below a row: the row, folded as a selection's is (fold.ts), and the lens's value. */
-  #folder: Folder | null = null
-  #value: unknown = undefined
-  /** The lens's steps below its partition: in groups its row's first, then its field path. */
-  readonly #lens: readonly string[]
 
   constructor(logs: Logs, res: Resource, rows: string[], path: string[], credit: number) {
-    this.#logs = logs
-    this.id = ++logs.made
+    this.logs = logs
     this.res = res
     this.rows = rows
     this.key = rows[0] ?? null
     this.second = rows[1]
     this.path = path
     this.deep = path.length > 0
-    this.#lens = [...rows.slice(1), ...path]
     this.credit = credit
-    this.closed = new Promise<void>((ok, err) => { this.#closes = { ok, err } })
-    // No one need read `closed`: its rejection is not left unhandled.
-    this.closed.catch(() => {})
   }
 
-  get subs(): Subs { return this.#logs.subs }
-  readonly disconnect = (): void => { this.end() }
+  get subs(): Subs { return this.logs.subs }
 
   /**
    * Whether it holds a write to `slot` made now (`changes.1`, V5-104): its part in the slot's group
    * starts or ends at now and its first `SNAP` is not in. A reader waiting for its promise holds them all.
    */
-  holds(slot: number): boolean { return !this.#ending && !this.#done && this.covers(slot) && (this.plan === null || this.parts.some((p) => p.holds && !p.open && !p.ended && p.covers(slot))) }
+  holds(slot: number): boolean { return !this.ending && !this.done && this.covers(slot) && (this.plan === null || this.parts.some((p) => p.holds && !p.open && !p.ended && p.covers(slot))) }
 
   /** Whether `c` is of its selection's rows: at depth 2, of its row in the partition. */
   mine(c: Change): boolean { return this.second === undefined || c.rows[1] === this.second }
 
   /** Whether `slot` is its selection's. */
   covers(slot: number): boolean { return this.key === null || slot === slotOfText(this.key) }
-
-  /** The place after the last entry given; a row's from a whole's place, that place until its own is known. */
-  get cursor(): Cursor {
-    const at = this.parts.map((p) => p.given)
-    const known = at.length > 0 && !at.includes(null)
-    const place = this.key === null ? known ? at as GroupAt[] : null : known ? at[0] as SlotAt : this.plan?.from ?? null
-    if (place === null) throw refused('not-ready', this.res.name, { detail: 'a reader\'s cursor before its start is placed', hint: 'Read cursor once the loop has an entry: before, the start\'s place is not known.' })
-    return cursorText(this.res.id, this.res.incarnation, place) as Cursor
-  }
 
   /**
    * The earliest place the log keeps, from `part`'s. A whole resource's has the other groups' too, where the loop is
@@ -380,7 +303,7 @@ export class Reader implements Changes<Entry> {
 
   /** Its `SUB`s go: one a group it covers, each from its cursor's places in it. */
   begin(plan: LogPlan): void {
-    if (this.#done) return
+    if (this.done) return
     const routes = this.res.routes as Routes
     this.plan = plan
     const [slot, start, end] = [this.key === null ? -1 : slotOfText(this.key), plan.start.kind, plan.end.kind]
@@ -393,256 +316,61 @@ export class Reader implements Changes<Entry> {
       this.parts.push(p)
       p.sub = this.subs.open(p, g)
     }
-    this.#logs.net.poke()
+    this.logs.net.poke()
   }
 
   /** A part's `SNAP` came: once the reader is open, the writes it held may go. */
   opened(p: LogPart): void {
-    if (!p.open && (p.open = true) && p.holds) this.#logs.net.poke()
+    if (!p.open && (p.open = true) && p.holds) this.logs.net.poke()
     this.settle()
   }
 
   /** A part's `END end` came: once every part's has, no frame comes. */
   partEnded(part: LogPart): void {
     part.ended = true
-    if (this.parts.every((p) => p.ended)) this.#ending = true
+    if (this.parts.every((p) => p.ended)) this.ending = true
     this.settle()
-  }
-
-  // ---- Entries ----
-
-  /**
-   * An entry of `c` of `value`, its record made here, once. At a row or wider (`WHOLE`) its value
-   * is the whole row a whole-row record wrote, never looked up (`changes.2`); off, a field write's too.
-   */
-  entry(c: Change, v: Parts, time: number, reason: Reason | undefined, value: unknown): Entry {
-    const rec = recOf(c)
-    if (value === WHOLE) value = rule('changes.2', () => (c.path.length === 0 && c.type !== 'remove' ? rec.value : undefined), rec.value)
-    const e = { rec, value, partition: c.rows[0] as string, version: versionText(v.epoch, v.seq) as Version, time, source: this.res.name, [READ]: this.id }
-    return Object.freeze(reason === undefined ? e : { ...e, reason })
-  }
-
-  /** A row's whole value at the first `SNAP` (null: none), or none: the lens's value from there. */
-  seed(row: { version: Parts, value: unknown } | null): void {
-    const net = this.#logs.net, fault = (e: unknown): void => { net.fault(-1, e) }
-    // Its own count: its lane() calls are no subscription's runs (CL3).
-    const f = (this.#folder ??= { store: newStore(net.rt, this.res.depth === 2, fault, false), tally: { lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0, parts: 0, versions: 0 }, fault })
-    const key = this.rows as unknown as RowKey
-    foldIn(f, row !== null ? pictureWrite([], [{ key, version: versionNo(row.version), value: row.value }]) : pictureWrite(f.store.row(key[0], key[1]) === undefined ? [] : [key], []))
-    this.#value = valueHere(f.store, key[0], this.#lens, false)
-  }
-
-  /**
-   * Below a row (`log-reader.7`): a record beside the lens gives nothing; one on its path is folded
-   * into the row, and with `give`, gives an entry of the lens's value after it: always at the lens,
-   * below it when the value moved, above it for an object, or a value not the one before. Off, an
-   * entry for each record on its path.
-   */
-  below(c: Change, v: Parts, time: number, reason: Reason | undefined, give: boolean): Entry | null {
-    const n = Math.min(c.path.length, this.path.length)
-    for (let i = 0; i < n; i++) if (c.path[i] !== this.path[i]) return null
-    if (!rule('log-reader.7', () => true, false)) return give ? this.entry(c, v, time, reason, WHOLE) : null
-    const f = this.#folder as Folder
-    const was = this.#value
-    // A feed from a place before now may begin at a write at or above the lens, on a row the store
-    // does not hold (LOG.md pick 6): the row is a clean object there, as the plain fold makes it.
-    const key = this.rows as unknown as RowKey
-    if (c.path.length > 0 && f.store.row(key[0], key[1]) === undefined) foldIn(f, pictureWrite([], [{ key, version: versionNo(v), value: {} }]))
-    foldIn(f, runWrite(f.store, [{ change: c, version: v }]))
-    const now = this.#value = valueHere(f.store, key[0], this.#lens, false)
-    if (!give) return null
-    const changed = c.path.length === this.path.length || (c.path.length > this.path.length ? !Object.is(was, now)
-      : (typeof now === 'object' && now !== null && !ArrayBuffer.isView(now)) || !same(was, now))
-    // Its record is made only for an entry.
-    return changed ? this.entry(c, v, time, reason, now) : null
-  }
-
-  push(x: Given | Free): void { this.#buf.push(x) }
-
-  // ---- The loop ----
-
-  [Symbol.asyncIterator](): AsyncIterator<Entry> {
-    return {
-      next: () => new Promise<IteratorResult<Entry>>((ok, err) => { this.#wants.push({ ok, err }); this.settle() }),
-      // `break` ends the reader.
-      return: () => { this.end(); return Promise.resolve({ done: true, value: undefined }) },
-    }
-  }
-
-  /** Gives what waits to the loop's `next()`s, and frees each message whose entries it took. */
-  settle(): void {
-    this.#frees()
-    while (this.#wants.length > 0) {
-      if (this.#done) {
-        for (const w of this.#wants.splice(0)) {
-          if (this.#error === null) w.ok({ done: true, value: undefined })
-          else { w.err(this.#error); this.#error = null }
-        }
-        return
-      }
-      // A lined write came from its last entry: it gives no more until the line is short (`srchi-marks.13`). Off, it goes on.
-      if (rule('srchi-marks.13', () => this.#logs.net.lined(this.id), false)) {
-        this.#paused ??= this.#logs.net.whenShort().then(() => { this.#paused = null; this.settle() })
-        return
-      }
-      const g = this.#buf[this.#head] as Given | undefined
-      if (g === undefined) { if (!this.#ending) return; this.#finish(); continue }
-      this.#take()
-      g.part.given = g.at
-      ;(this.#wants.shift() as Want).ok({ value: g.entry, done: false })
-      this.#frees()
-    }
-    if (this.#ending && this.#head === this.#buf.length) this.#finish()
-  }
-
-  #take(): void {
-    if (++this.#head >= 1024 && this.#head * 2 >= this.#buf.length) { this.#buf.splice(0, this.#head); this.#head = 0 }
-  }
-
-  /** Each message at the head, its entries taken: its bytes freed of its sub's credit, and the cursor past it. */
-  #frees(): void {
-    for (let x = this.#buf[this.#head]; x !== undefined && 'sub' in x; x = this.#buf[this.#head]) {
-      this.#take()
-      const p = x.part
-      p.given = x.at
-      // A message of a sub it left frees nothing: that sub's credit went with it.
-      if (p.sub !== x.sub || x.sub.no !== x.no || !x.sub.on) continue
-      p.owed += x.bytes
-      if (p.owed >= this.credit / 4) this.#logs.net.poke()
-    }
-  }
-
-  /** No frame comes and the loop took all: it ends, with its error if it failed. */
-  #finish(): void {
-    if (this.#done) return
-    this.#done = true
-    this.#unlisten?.()
-    this.#logs.remove(this)
-    if (this.#error === null) this.#closes?.ok()
-    else this.#closes?.err(this.#error)
-    this.#logs.net.poke()
   }
 
   /** It fails: no more frames, and once the loop takes what waits, `next()` rejects with `e`. */
   fail(e: unknown): void {
-    if (this.#ending || this.#done) return
-    this.#error = e
-    this.#ending = true
-    for (const p of this.parts) if (p.sub !== null && !p.sub.over) this.subs.close(p.sub, 'ended', true)
-    this.#logs.net.poke()
+    if (this.ending || this.done) return
+    this.error = e
+    this.stop()
+    this.logs.net.poke()
     this.settle()
   }
 
-  /** It ends now (`disconnect()`, `break`, `signal`, `until`, the resource's close): its SUBs ended, what waits dropped. */
-  end(): void {
-    if (this.#done) return
+  /** No more frames: its `SUB`s ended. */
+  protected stop(): void {
+    this.ending = true
     for (const p of this.parts) if (p.sub !== null && !p.sub.over) this.subs.close(p.sub, 'ended', true)
-    this.#buf.length = 0
-    this.#head = 0
-    this.#ending = true
-    this.#error = null
-    this.#finish()
-    this.settle()
+  }
+
+  /** It is over. */
+  protected over(): void {
+    this.done = true
+    this.#unlisten?.()
+    this.logs.remove(this)
+    this.logs.net.poke()
   }
 
   /** It ends when `signal` aborts or `until` closes, at once if either has (ends.ts, spec/READS.md pick 12). */
   listen(signal: Stop | null, until: Target | null): void {
     this.#unlisten = listen(signal, until, () => { this.end() })
   }
-}
 
-// ---- Every reader of a client ----
+  // ---- What its reader does ----
 
-export class Logs {
-  readonly net: Net
-  readonly subs: Subs
-  readonly #all = new Set<Reader>()
-  /** Readers made: each one's number. */
-  made = 0
-
-  constructor(net: Net, subs: Subs) {
-    this.net = net
-    this.subs = subs
-  }
-
-  /**
-   * `changes(opts)` on `rows` (none: the root) at `path`, its checks made at the call: a refusal
-   * throws there, but one of a promise's cursor, which the loop's first `next()` and `closed` give.
-   */
-  open(res: Resource, rows: string[], path: string[], opts: unknown): Changes<Entry> {
-    const name = res.name
-    if (opts !== undefined && !isPlainObject(opts)) throw refused('bad-arg', name, { detail: 'changes() options that are no plain object', hint: ARGS })
-    const o = opts === undefined ? {} : optionsOf(opts, ['from', 'to', 'credit', 'signal', 'until'])
-    if (typeof o === 'string') throw refused('bad-arg', name, { detail: `changes() option ${o}`, hint: ARGS })
-    const credit = creditOf(name, o.credit)
-    if (credit instanceof FeroError) throw credit
-    const signal = o.signal === undefined ? null : signalOf(name, o.signal)
-    if (signal instanceof FeroError) throw signal
-    const until = o.until === undefined ? null : untilOf(name, 'changes()', o.until)
-    if (until instanceof FeroError) throw until
-    const root = rows.length === 0
-    const from = posOf(o.from === undefined ? 'latest' : o.from, root, name, 'from')
-    const to = o.to === undefined ? null : posOf(o.to, root, name, 'to')
-    const r = new Reader(this, res, rows, path, credit)
-    // Before the layout is known (`open.4`) it waits for that, which its cursor is read against.
-    if (res.routes === null || from instanceof Promise || to instanceof Promise) {
-      void Promise.all([from, to, res.known]).then(([f, t]) => {
-        const plan = planOf(res, rows, f, t)
-        if (plan instanceof FeroError) r.fail(plan)
-        else r.begin(plan)
-      }, (e: unknown) => { r.fail(e) })
-    } else {
-      const plan = planOf(res, rows, from, to)
-      if (plan instanceof FeroError) throw plan
-      r.begin(plan)
-    }
-    this.#all.add(r)
-    r.listen(signal, until)
-    return r
-  }
-
-  remove(r: Reader): void { this.#all.delete(r) }
-
-  /**
-   * What holds a write of `res` in `slot` made now (`changes.1`, V5-104): each reader of it whose
-   * part in the slot's group starts or ends at now and is not open yet, until none is; null when none is.
-   */
-  holdOf(res: string, slot: number | null): (() => boolean) | null {
-    let held: Reader[] | null = null
-    if (slot !== null) for (const r of this.#all) if (r.res.name === res && r.holds(slot)) (held ??= []).push(r)
-    return held === null ? null : () => (held as Reader[]).some((r) => r.holds(slot as number))
-  }
-
-  /** Whether a reader is open: it holds the process as a live link does. */
-  get live(): boolean { return this.#all.size > 0 }
-
-  /** Whether a free waits to go: a quarter of its window at least. */
-  due(): boolean { return this.#owed().length > 0 }
-
-  /** The drain's part: each sub's frees, a quarter of its window at least, put on its link. */
-  send(): void {
-    for (const p of this.#owed()) {
-      const s = p.sub as Sub
-      const n = p.owed
-      p.owed = 0
-      s.link?.message((w) => { putCredit(w, s.no, n) })
-    }
-  }
-
-  /** The parts whose frees are a quarter of their window or more, their sub out on a link that is up. */
-  #owed(): LogPart[] {
-    const out: LogPart[] = []
-    for (const r of this.#all) {
-      for (const p of r.parts) {
-        const s = p.sub
-        if (s !== null && p.owed >= r.credit / 4 && s.on && s.link?.state === 'up') out.push(p)
-      }
-    }
-    return out
-  }
-
-  /** The resource ended: each of its readers ends, as at a disconnect, or, with `why`, fails with it. */
-  closed(res: Resource, why: FeroError | null): void {
-    for (const r of [...this.#all]) if (r.res === res) { if (why === null) r.end(); else r.fail(why) }
-  }
+  /** A record of its selection at or below its start, of a feed that begins before it. */
+  abstract before(c: Change, v: Parts): void
+  /** A record of its selection past its place: the entry it gives a loop, if any. */
+  abstract gives(c: Change, v: Parts, time: number, reason: Reason | undefined): Entry | null
+  /** Below a row (`deep`), the lens's value is that of its first `SNAP`'s row, or is the feed's to build. */
+  abstract seed(row: { version: Parts, value: unknown } | null): void
+  abstract push(x: Given | Free): void
+  /** What came is looked at: a message's, a part's `SNAP` or `END`, or its failure. */
+  abstract settle(): void
+  /** It ends now (`disconnect()`, `break`, `signal`, `until`, the resource's close): its SUBs ended, what waits dropped. */
+  abstract end(): void
 }

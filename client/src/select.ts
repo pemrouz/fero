@@ -12,13 +12,13 @@ import { type Positions } from './positions.ts'
 import { type GetOpts, PLAIN } from './get.ts'
 import { Reads } from './reads.ts'
 import { Subs } from './subs.ts'
-import { Logs } from './log.ts'
+import { Logs } from './logs.ts'
 
 export class Selections {
   readonly #net: Net
   readonly #subs: Subs
   readonly #reads = new Map<string, Reads>()
-  /** The log readers, `changes()` (log.ts). */
+  /** The log readers, `changes()` (logs.ts). */
   readonly logs: Logs
 
   constructor(net: Net) {
