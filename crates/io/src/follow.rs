@@ -293,10 +293,12 @@ impl Follower {
                     Ok(true)
                 }
                 Now::Theirs(met) => {
-                    // Its take met a later hold, so this one fell: the next
-                    // holder is known before it writes a line.
+                    // Its take met a later hold, so this one fell, and its
+                    // holder's others may have: the next holder is known
+                    // before it writes a line.
                     if f.at.as_ref().is_some_and(|at| at.hold < met) {
                         f.fell();
+                        self.looks = 0;
                     }
                     let next = || takes.standing(&f.name, f.group());
                     match if f.at.is_none() { next() } else { Ok(None) } {
