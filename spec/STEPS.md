@@ -75,6 +75,10 @@ It was to borrow the hold of app rules, which are built with no hold ([RULES.md]
 
 The hold is worth its machine if, with 1,000 rows and 500 writes a second by the root method, more than 1 call in 100 is refused; or if any call is refused while the others write by a method on the row. Else it stays unbuilt, and a refusal says that a writer whose writes are methods on the rows waits its turn.
 
+**As read:** no call was refused, and none was ever tried twice, up to 10,000 rows and 2,000 writes a second. The run could not have shown one. A root method on the server that leads the room runs on the thread the step's handler runs on, so nothing it writes comes between the step's read and its answer. What can is a write from another server.
+
+**So a second reading, written before its run.** As the first, but three servers, and the other writes come from a second client, by a root method that runs on a server that does not lead the room. The line past which the hold is built is the same.
+
 ## 5. What it takes away
 
 A handler with a group is always a step, so the form it replaced is gone: its writes handed in at each await and judged one by one, their answers on kind 9 items, and a read's wait for its own write's place in this server's copy. Call 1 keeps a server's own asks, the notes and a root call's end.
