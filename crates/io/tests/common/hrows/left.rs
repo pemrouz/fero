@@ -90,8 +90,7 @@ fn first_start_killed_at(k: u64) -> Result<(), String> {
     da.crash_at_call(k);
     match small(r, &da, 41) {
         Ok(a) => {
-            let n = open(&a.s, TABLE);
-            let _ = turn(&[&a], 2_000, || da.down() || a.holds(n));
+            till_down(&a);
             a.die(&world);
         }
         Err(_) => world.kill(41),

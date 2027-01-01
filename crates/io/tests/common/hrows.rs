@@ -312,6 +312,14 @@ fn start(root: &Path, disk: &Arc<FaultDisk>, pid: u32) -> Result<Up, String> {
     start_on(root, disk, pid, (journal::Dials::SHELL, Threads::One), thread::current())
 }
 
+/// Opens the table on `up`, whose disk goes at some call, until it went or
+/// the server holds the table. One may have ended before it is asked.
+fn till_down(up: &Up) {
+    if let Ok(n) = catch_unwind(AssertUnwindSafe(|| open(&up.s, TABLE))) {
+        let _ = turn(&[up], 2_000, || up.disk.down() || up.holds(n));
+    }
+}
+
 /// The same with segments of 1 MiB, for a disk that keeps what it was given
 /// (`track`), which reads each file whole at each flush.
 fn small(root: &Path, disk: &Arc<FaultDisk>, pid: u32) -> Result<Up, String> {
@@ -567,10 +575,7 @@ fn each_call(power: bool) -> Result<(), String> {
             d.crash_at_call(k);
         }
         if let Ok(b) = start(root.path(), &d, 43) {
-            // A server whose disk went may have ended before it is asked.
-            if let Ok(n) = catch_unwind(AssertUnwindSafe(|| open(&b.s, TABLE))) {
-                let _ = turn(&[&b], 2_000, || d.down() || b.holds(n));
-            }
+            till_down(&b);
             b.die(&w);
         }
         let before = records(root.path());
