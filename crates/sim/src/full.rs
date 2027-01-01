@@ -2378,17 +2378,13 @@ impl FullWorld {
                 continue;
             }
             let copies = self.copies_of(k);
-            let n = len64(&copies);
+            let n = copies.iter().filter(|c| self.can_open(c.0 .0)).count();
             if *opened.get_or_insert(n) != n {
                 return Some(format!("server {k} has not opened every resource"));
             }
             // A copy no config names, as a placed machine's before it is
             // added, holds nothing yet (spec/HEAL.md 5.1).
-            let peer = self.machines.peer_id(k);
-            let s = &self.servers[ix(k)];
-            let named =
-                |g: &([u8; 16], u16)| s.threads.iter().any(|t| t.node.config(*g).is_some_and(|c| c.names(peer)));
-            for (group, at, _) in copies.into_iter().filter(|c| named(&c.0)) {
+            for (group, at, _) in copies.into_iter().filter(|c| self.names_itself(k, c.0)) {
                 match last.get(&group) {
                     Some(&(other, a)) if a != at => {
                         return Some(format!("group {}: server {other} applied {a}, server {k} {at}", group.1));
