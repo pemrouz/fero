@@ -32,6 +32,7 @@ use wire::num::{ix, ix64, len64, put_varint};
 use wire::slot::SLOTS;
 use wire::Version;
 
+use crate::drops::Late;
 use crate::line::{item, put_group};
 use crate::link;
 use crate::lost::Lost;
@@ -297,17 +298,19 @@ impl Node {
             let held = number.filter(|_| s.fresh || group.res == 0).and_then(|n| self.holder_of(n));
             let to = held.and_then(|h| self.moved_to(h)).map(String::from);
             // One that is dropped is read nowhere (spec/DROP.md 2).
-            let dead = self.drops.dead(number, &s.resource);
+            let dead = self.drops.shut(number);
             if to.is_some() || dead {
-                self.feeds.remove(&(link, s.sub));
                 let (code, to) = if dead { (DROPPED, None) } else { (MOVED, to.as_deref()) };
-                self.flow.step(FlowIn::SubOver { link: remote(link), sub: s.sub, group, code, to }, &mut self.ffx);
-                self.flowed(None, false);
+                self.sub_over((link, s.sub), group, code, to);
+            } else if number.is_none() {
+                self.late(&s.resource, (link, s.sub, Late::Sub(s.group)), out);
             } else if !s.fresh || !self.fresh_sub(link, &s, body, out) {
                 self.serve(remote(link), s);
             }
         } else if verb == END {
-            self.end_sub(remote(link), wire::flow::end(flags, body).expect(KEPT).sub);
+            let sub = wire::flow::end(flags, body).expect(KEPT).sub;
+            self.drops.sub_ended(link, sub);
+            self.end_sub(remote(link), sub);
         } else if let (sub @ 1.., bytes) = wire::flow::sub_credit(body).expect(KEPT) {
             self.flows(FlowIn::Credit { link: remote(link), sub, bytes });
         }
@@ -331,6 +334,14 @@ impl Node {
         self.feeds.retain(|k, f| k.0 == LOCAL_LINK || f.resource != number);
         self.ffx.clear();
         self.rounds_over(number, None, to, out);
+    }
+
+    /// Sub `sub` on client link `link` ends with `code`, which no group's
+    /// record gave.
+    pub(crate) fn sub_over(&mut self, (link, sub): (u32, u64), group: GroupNo, code: u8, to: Option<&str>) {
+        self.feeds.remove(&(link, sub));
+        self.flow.step(FlowIn::SubOver { link: remote(link), sub, group, code, to }, &mut self.ffx);
+        self.flowed(None, false);
     }
 
     /// The `SUB` `s`, that came on `link`, to `flow`. It ends the feed its

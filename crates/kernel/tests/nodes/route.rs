@@ -61,8 +61,10 @@ fn n_route_a_check_that_fails_gets_wrong_cluster_alone() {
         W { resource: other, ..w(4, 0, 1).plain() },
         W { resource: [0; 16], ..w(5, 0, 1).plain() },
     ];
-    let want: Vec<Sent> = (0..6).map(|n| a(1, n, WRONG_CLUSTER).sent()).collect();
-    assert_eq!(t.send(1, &bad), want);
+    let want = |asks: &[u64]| -> Vec<Sent> { asks.iter().map(|n| a(1, *n, WRONG_CLUSTER).sent()).collect() };
+    assert_eq!(t.send(1, &bad), want(&[0, 1, 2, 5]));
+    // An id no table here has may be of one dropped: the store tells.
+    assert_eq!(t.store_says(false, T::sent), want(&[3, 4]));
     // A check whose field 3 is the id passes, and so does no check with
     // the id: no leader is known, and only the check's answer has field 12.
     let good = [W { resource: id(), ..w(6, 0, 1) }, w(7, 0, 1).plain()];
@@ -97,8 +99,9 @@ fn n_route_a_check_of_a_name_the_journal_held_but_not_open_gets_retry() {
         W { check: Some(("later", 1, 1)), ..w(6, 0, 1) },
         W { resource: id(), ..w(7, 0, 1).plain() },
     ];
-    let want: Vec<Sent> = (3..8).map(|n| a(1, n, WRONG_CLUSTER).sent()).collect();
-    assert_eq!(t.send(1, &bad), want);
+    let want = |asks: &[u64]| -> Vec<Sent> { asks.iter().map(|n| a(1, *n, WRONG_CLUSTER).sent()).collect() };
+    assert_eq!(t.send(1, &bad), want(&[3, 5, 6]));
+    assert_eq!(t.store_says(false, T::sent), want(&[4, 7]));
     // Once the name is open, its check passes.
     assert_eq!(t.open(NAME), 1);
     assert_eq!(t.send(1, &[w(8, 0, 1)]), [a(1, 8, NO_LEADER).hints(NONE).sent()]);
@@ -155,7 +158,8 @@ fn n_route_a_forward_of_a_name_the_journal_held_but_not_open_gets_retry() {
         assert_eq!(t.send(2, &[W { resource: id(), ..w(0, 0, 1).plain() }]), [early.clone().sent()]);
         // So it does whatever id a member names; a client's id alone may be of another cluster.
         assert_eq!(t.send(2, &[W { resource: other, ..w(1, 0, 1).plain() }]), [A { ask: 1, ..early }.sent()]);
-        assert_eq!(t.send(1, &[W { resource: id(), ..w(0, 0, 1).plain() }]), [a(1, 0, WRONG_CLUSTER).sent()]);
+        assert_eq!(t.send(1, &[W { resource: id(), ..w(0, 0, 1).plain() }]), []);
+        assert_eq!(t.store_says(false, T::sent), [a(1, 0, WRONG_CLUSTER).sent()]);
         t.done();
     }
 }

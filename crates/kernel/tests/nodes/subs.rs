@@ -276,7 +276,9 @@ fn n_flow_a_sub_waits_for_the_fold_then_gets_its_picture_and_its_deltas() {
     // picture, not `retry`.
     let other = sub_msg(5, [5; 16], wire::flow::WHOLE, wire::flow::STATE, 0, &[], None);
     t.frame(3, &framed(&[other, whole(6, 2)].concat(), 1));
-    assert_eq!(t.flows(3), [vec![F::End { sub: 5, code: RETRY }, F::End { sub: 6, code: RETRY }]]);
+    assert_eq!(t.flows(3), [vec![F::End { sub: 6, code: RETRY }]]);
+    let word = t.store_says(false, |t| t.flows(3));
+    assert_eq!(word, [vec![F::End { sub: 5, code: RETRY }]], "not dropped, by the store's word");
     t.done();
 }
 

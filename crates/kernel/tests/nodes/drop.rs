@@ -23,7 +23,7 @@ use super::give::Pair;
 use super::lost::{ends, lost};
 use super::opener::answer;
 use super::quiet::{C, CLIENT};
-use super::subs::whole;
+use super::subs::{end_msg, whole};
 use super::*;
 
 /// The item that says a table was dropped (SHAPES 10.3).
@@ -184,8 +184,10 @@ fn n_drop_each_line_waits_for_the_one_before_it() {
     assert_eq!(t.send(1, &[w(1, 0, 1).plain()]), [a(1, 1, DROPPED).sent()]);
     t.step(NodeIn::Line(LineCall::Dropped { resource: 1 }));
     assert_eq!(stores(&t), [LEAVE, FREE], "the close done, its files go");
-    assert_eq!(t.send(1, &[w(2, 1, 1).plain()]), [a(1, 2, DROPPED).sent()]);
-    assert_eq!(t.messages(1, &drop_ask(3)), [a(1, 3, DONE).sent()], "a drop of it again has nothing to do");
+    assert_eq!(t.send(1, &[w(2, 1, 1).plain()]), []);
+    assert_eq!(t.store_says(true, T::sent), [a(1, 2, DROPPED).sent()]);
+    assert_eq!(t.messages(1, &drop_ask(3)), []);
+    assert_eq!(t.store_says(true, T::sent), [a(1, 3, DONE).sent()], "a drop of it again has nothing to do");
     t.done();
 }
 
@@ -273,7 +275,8 @@ fn n_drop_an_ask_this_server_cannot_take_is_told_why() {
     t.open("#sessions");
     let own = name_hash("shop", "#sessions");
     assert_eq!(t.messages(1, &drop_of(0, &own)), [a(1, 0, code::BAD_NAME).sent()]);
-    assert_eq!(t.messages(1, &drop_of(1, &name_hash("shop", "none"))), [a(1, 1, RETRY).sent()]);
+    assert_eq!(t.messages(1, &drop_of(1, &name_hash("shop", "none"))), []);
+    assert_eq!(t.store_says(false, T::sent), [a(1, 1, RETRY).sent()]);
     let (mut t, _) = lost("peer:2");
     let there = A { retry: Some(kernel::EARLY_MS), ..a(1, 2, MOVED) }.to("peer:2");
     assert_eq!(t.messages(1, &drop_ask(2)), [there.sent()]);
@@ -291,6 +294,37 @@ fn n_drop_a_reader_hears_that_the_table_was_dropped() {
     assert_eq!(ends(&t, 1), [(1, DROPPED, None), (2, DROPPED, None)]);
     assert_eq!(t.frame(1, &framed(&whole(3, 1), 1)), []);
     assert_eq!(ends(&t, 1), [(3, DROPPED, None)]);
+}
+
+/// Who names a table that is not open here hears by the store's mark whether
+/// it was dropped, looked for once for all that wait: the check of an open
+/// or of a link, a write, a drop asked again and a reader.
+#[test]
+fn n_drop_who_comes_late_hears_it_by_the_stores_mark() {
+    let mut t = T::made(&NodeOpts { ids: &[], ..OPTS });
+    t.client(1);
+    let check = |ask| W { resource: id(), ..hint(ask) }.bytes();
+    for (n, dropped) in [(0, true), (10, false)] {
+        let (code, drop, end) = if dropped { (DROPPED, DONE, DROPPED) } else { (WRONG_CLUSTER, RETRY, RETRY) };
+        let word = if dropped { id() } else { [0; 16] };
+        assert_eq!(t.messages(1, &[check(n), w(n + 1, 0, 1).plain().bytes(), drop_ask(n + 2)].concat()), []);
+        assert_eq!(stores(&t), [LOOK], "one look for all");
+        // Meanwhile one more comes, and one whose link then goes.
+        assert_eq!(t.messages(1, &check(n + 3)), []);
+        t.client(2);
+        assert_eq!(t.messages(2, &check(0)), []);
+        assert_eq!(stores(&t), []);
+        t.step(NodeIn::LinkDown { link: 2 });
+        answer(&mut t, 0, LOOK, word);
+        let want = [(0, code), (1, code), (2, drop), (3, code)].map(|(ask, c)| a(1, n + ask, c).sent());
+        assert_eq!(t.sent(), want);
+        // Two readers, one of them gone before the word.
+        t.frame(1, &framed(&[whole(n + 1, 0), whole(n + 2, 1), end_msg(n + 1)].concat(), 1));
+        assert_eq!(stores(&t), [LOOK]);
+        answer(&mut t, 0, LOOK, word);
+        assert_eq!(ends(&t, 1), [(n + 2, end, None)]);
+    }
+    t.done();
 }
 
 /// A line a new leader cut is as if it never was: the door opens, and the

@@ -300,7 +300,7 @@ impl Node {
             return;
         }
         if matches!(form, MARK | LOOK) {
-            self.drop_stored(number, form, id);
+            self.drop_stored(number, form, id, out);
             return;
         }
         // The home group's Node kept the id it founded: the open may

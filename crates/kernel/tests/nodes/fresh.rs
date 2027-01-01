@@ -494,11 +494,11 @@ fn n_fresh_a_copy_that_does_not_lead_sends_a_client_on() {
     t.client(9);
     t.frame(9, &framed(&[fresh_of(1, 0), fresh_of(2, 1)].concat(), 1));
     assert_eq!(t.reads(9), ["moved 1 peer:2", "retry 2"], "server 1 leads group 0; no one group 1");
-    // A resource not open is `flow`'s to end.
+    // One of a resource not open waits for the store's word on it.
     let mut other = sub_msg(3, [5; 16], wire::flow::ONE_READ, wire::flow::STATE, 0, &[], Some("a"));
     other[1] = wire::flow::FRESH;
     t.frame(9, &framed(&other, 1));
-    assert_eq!(t.reads(9), ["retry 3"]);
+    assert_eq!(t.store_says(false, |t| t.reads(9)), ["retry 3"]);
     t.done();
 }
 

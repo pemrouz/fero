@@ -565,6 +565,20 @@ impl T {
         self.sent()
     }
 
+    /// The store's word on each id of no open table the last step asked
+    /// about, whether that table was dropped (spec/DROP.md 2), and what `read`
+    /// then finds.
+    fn store_says<S>(&mut self, dropped: bool, read: impl Fn(&T) -> Vec<S>) -> Vec<S> {
+        let asked: Vec<_> = self.out.stores.iter().filter(|s| s.resource == 0).map(|s| (s.form, s.id)).collect();
+        assert!(!asked.is_empty(), "the store is asked");
+        let mut got = Vec::new();
+        for (form, id) in asked {
+            self.step(NodeIn::Store { resource: 0, form, id: if dropped { id } else { [0; 16] } });
+            got.extend(read(self));
+        }
+        got
+    }
+
     /// A tick at `ms` on the steady clock, and what Node sent.
     fn tick(&mut self, ms: u64) -> Vec<Sent> {
         self.step(NodeIn::Tick { steady_ns: ms * 1_000_000, wall_ms: 1_700_000_000_000 + ms });
