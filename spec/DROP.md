@@ -37,7 +37,8 @@
 - **A name opened again** is a new table with a new id. A position kept from the old one is refused `bad-cursor`, since it carries the old id. A writer's first write to each slot of it names no number before it (`stream-numbers.3`), since its log has none of the writer's, and an answer that comes late from the old table says nothing of the new one. A client that opens the name while no server it knows by `hosts` has opened it again is refused `wrong-cluster`, as for any name no folder holds yet (V5-84).
 - **Servers that open the name again one after the other** look like one to a client. What a server that has not the table open refuses, a write, a link or its check, goes to another server of the table, and ends `wrong-cluster` once each of them has refused it. An open never takes a table that this client knows was removed from a server that is behind, and that answer, or a `retry`, has it ask each of `hosts` again, one that had none before too.
 - **A deriver** whose source or target is dropped stops for good, and its line says why ([server/derive/DESIGN.md](../server/derive/DESIGN.md) 2.1).
-- **The debugger** keeps reading what was recorded of it, in `runs/`, until that is tidied.
+- **What was recorded of it** stays in `runs/` until that is tidied. `fero debug <name>` looks for the table the name has now, so it finds it no more.
+- **Its bytes are on the disk for a while yet.** No read gives its rows any more, but they lie in the log that the tables of a server start share, and in `runs/`, until those files go (4). So do those of a row that was removed.
 
 ## 4. The files
 
