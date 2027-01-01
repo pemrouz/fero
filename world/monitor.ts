@@ -801,7 +801,7 @@ export const flowOf = (v: Pick<SeedView, 'folds' | 'nameOf'>, w: Watch): string 
     const log: GroupLog | undefined = fold.logs[s.group]
     if (log === undefined) throw new MonitorRed('M-flow', p, s.at, `${where}: a SUB of group ${s.group} of ${name}`)
     if (s.selector !== WHOLE && s.key === null) throw new MonitorRed('M-flow', p, s.at, `${where}: a selector ${s.selector} with no key`)
-    const mine = (row: string | null): boolean => (s.selector === WHOLE ? true : row !== null && partOf(row) === s.key)
+    const mine = (row: string | null): boolean => (s.selector === WHOLE ? true : row !== null && (row === s.key || partOf(row) === s.key))
     if (s.pictures.length > 1) throw new MonitorRed('M-flow', p, s.at, `${where}: ${s.pictures.length} pictures on one subscription`)
     const pic = s.pictures[0]
     for (const pi of s.pictures) picture(s, pi, fold, where, mine)
@@ -856,7 +856,7 @@ export const flowOf = (v: Pick<SeedView, 'folds' | 'nameOf'>, w: Watch): string 
   return lag
 }
 
-/** A picture's rows are the plain fold's at its place: the group's rows, or the key's row. */
+/** A picture's rows are the plain fold's at its place: the group's rows, or those its key names. */
 const picture = (s: Subscription, pic: NonNullable<Subscription['pictures'][number]>, fold: Fold, where: string, mine: (row: string | null) => boolean): void => {
   const p = s.process
   const want = new Map<string, Version>()

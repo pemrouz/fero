@@ -294,6 +294,10 @@ pub(crate) struct Sub {
     /// For a partition's link or a one-time read: the partition's step,
     /// as its bytes.
     pub(crate) key: Vec<u8>,
+    /// The key of the rows it reads, as a row-key list's bytes
+    /// (SHAPES 5.1, its count first): a partition's, of one step, or one
+    /// row's in a room, of two; empty for every row.
+    pub(crate) of: Vec<u8>,
     /// For a partition's link or a one-time read: the partition's slot.
     pub(crate) key_slot: u16,
     pub(crate) state: State,
@@ -815,14 +819,16 @@ impl Links {
         if wait {
             return self.retry(link, s.sub, no, fx);
         }
-        // The partition, as its key's first step: a reader's lens may name
-        // a row at depth 2.
+        let of = key.map_or_else(Vec::new, |k| k.bytes().to_vec());
+        // The partition, as its key's first step: a read or a reader's lens
+        // may name a row at depth 2.
         let key = key.and_then(|k| part::first_step(k.bytes())).map_or_else(Vec::new, <[u8]>::to_vec);
         let sub = Sub {
             group: no,
             mode: s.mode,
             selector,
             key,
+            of,
             key_slot,
             state: State::Live,
             last_time: None,

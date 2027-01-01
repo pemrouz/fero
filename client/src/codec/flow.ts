@@ -89,7 +89,7 @@ import { type EntryAt, type SlotAt, checkId16, putPlace, putSlots, readId16, rea
 export const WHOLE = 1
 /** Selector kind 2: one partition (slice 4). */
 export const PARTITION = 2
-/** Selector kind 3: a one-time read of one partition, in state mode. */
+/** Selector kind 3: a one-time read of one partition, or of one row of a room, in state mode. */
 export const ONE_READ = 3
 /** Selector kind 4: a log read over a link, in log mode (spec/LOG.md pick 1). */
 export const LOG_READ = 4
@@ -128,7 +128,7 @@ const END_CODES: readonly number[] = [MOVED, EXPIRED, RETRY, END_CODE, BACKPRESS
  * 3; `log` is kind 4's body, and there only.
  */
 export interface Sub {
-  sub: number, resource: Uint8Array, selector: number, mode: number, group: number, cursor: readonly SlotAt[], at?: EntryAt | null, key: Step[] | null, log?: LogRead, fresh?: boolean, word?: boolean, past?: boolean
+  sub: number, resource: Uint8Array, selector: number, mode: number, group: number, cursor: readonly SlotAt[], at?: EntryAt | null, key: readonly Step[] | null, log?: LogRead, fresh?: boolean, word?: boolean, past?: boolean
 }
 
 /** Where a log read starts (spec/LOG.md pick 1): after field 6's place (or now), all the log keeps, a version, a count back, a time. */
@@ -298,11 +298,9 @@ const readLogRead = (r: Reader, slots: number, at: boolean, past: boolean): LogR
 const wideLog = (l: LogRead): boolean =>
   ((l.start.kind === 'back' && !(l.start.count < SAFE_END)) || (l.start.kind === 'time' && !(l.start.ms < SAFE_END)) || (l.end.kind === 'time' && !(l.end.ms < SAFE_END)) || (l.end.kind === 'entry' && !(l.end.at.count < SAFE_END)))
 
-/** A partition's key: one step, the partition (`record-key.1`). No step is EmptyKey, two or more BadCount. */
-const readPartitionKey = (r: Reader): Step[] => {
-  const key = readRowKey(r)
-  if (key.length !== 1) throw new Refused('BadCount', `a partition's key of ${key.length} steps`)
-  return key
+/** A key beside its selector: a partition's is one step (`record-key.1`), and a one-time read's also two, one row of a room. */
+const checkKeyOf = (selector: number, key: readonly Step[]): void => {
+  if (key.length > (selector === ONE_READ ? 2 : 1)) throw new Refused('BadCount', `a key of ${key.length} steps beside selector ${selector}`)
 }
 
 /** A row key's list that names a row: at least one step. */
@@ -343,7 +341,7 @@ export const putSub = (w: Writer, s: Sub): void => message(w, SUB, (s.fresh ? FR
   } else {
     if (s.key === null) throw new Refused('Unencodable', `selector ${selector} with no key`)
     putRowKey(w, s.key)
-    if (s.key.length !== 1) throw new Refused('BadCount', `a partition's key of ${s.key.length} steps`)
+    checkKeyOf(selector, s.key)
   }
   if (selector === LOG_READ) {
     if (s.log == null) throw new Refused('Unencodable', 'a log read with no body')
@@ -371,7 +369,8 @@ export const readSub = (flags: number, body: Uint8Array): Sub => {
   const cursor = at === null ? readSlots(r, true) : []
   // Checked as it is read, before the key, as wire checks it.
   checkCursorOf(selector, whole, cursor.length, at, word)
-  const key = selector === PARTITION || selector === ONE_READ ? readPartitionKey(r) : null
+  const key = selector === PARTITION || selector === ONE_READ ? readRowKey(r) : null
+  if (key !== null) checkKeyOf(selector, key)
   const log = selector === LOG_READ ? readLogRead(r, cursor.length, at !== null, past) : null
   if (!r.done()) throw new Refused('Trailing')
   if (!(sub < SAFE_END)) throw new Refused('UnsafeNumber', 'a sub number of 2^53 or more')

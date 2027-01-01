@@ -244,6 +244,7 @@ mod tests {
             mode: STATE,
             selector: PARTITION,
             key,
+            of: Vec::new(),
             key_slot: 0,
             state: State::Live,
             last_time: None,

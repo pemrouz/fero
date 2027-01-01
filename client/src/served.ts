@@ -56,10 +56,10 @@ export interface Part extends Base {
 export interface Read {
   readonly kind: 'read'
   readonly reads: Reads
-  /** Its partition, which comes whole. */
+  /** Its partition. */
   readonly key: string
   readonly slot: number
-  /** What it reads there: a row, or in groups a room, its one step; and the path below. */
+  /** What it reads there, which its picture holds: a row, or in groups a room, its one step; and the path below. */
   readonly rows: readonly string[]
   readonly path: readonly Step[]
   /** Whether it answers `{ value, version }`, and whether its group's leader does (`get.3`). */

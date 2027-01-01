@@ -65,8 +65,8 @@ use crate::{Group, GroupNo, LinkId, Links, State, Sub, EPOCH};
 /// A log reader on a remote link.
 #[derive(Debug)]
 pub(crate) struct Read {
-    /// The lens's row key and field path, each a list of steps.
-    pub(crate) rows: Vec<u8>,
+    /// The lens's field path, a list of steps; its row key is its
+    /// subscription's `of`.
     path: Vec<u8>,
     /// Whether the feed begins at a whole value: of a lens below a row, or
     /// of a past's row.
@@ -187,9 +187,13 @@ enum Reach {
     Above,
 }
 
-/// The steps of a list as kept.
+/// The steps of a list as kept: none of an empty one.
 fn steps(list: &[u8]) -> Option<Steps<'_>> {
-    Reader::new(list).steps().ok()
+    if list.is_empty() {
+        Some(Steps::NONE)
+    } else {
+        Reader::new(list).steps().ok()
+    }
 }
 
 /// How `rec` stands to the lens `rows` and `path`: none beside it.
@@ -333,8 +337,8 @@ impl Links {
         let below = rule!("log-reader.7", body.path.left() > 0, off = false);
         // So does a past's, of a row or a room too. Off, at its start.
         let whole = below || rule!("past-reader.1", s.past, off = false);
-        let (rows, path) = (body.rows.bytes().to_vec(), body.path.bytes().to_vec());
-        let read = Read { rows, path, whole, past: s.past, from: 0, slot, end, window: None, out: 0, seek: None };
+        let path = body.path.bytes().to_vec();
+        let read = Read { path, whole, past: s.past, from: 0, slot, end, window: None, out: 0, seek: None };
         if let Some(me) = self.subs.get_mut(&(link, sub)) {
             me.read = Some(Box::new(read));
             self.readers += 1;
@@ -551,7 +555,7 @@ impl Links {
     fn look(&mut self, link: LinkId, sub: u64, index: u64, (batch, checked): Bytes<'_>, before: u64) -> Option<Found> {
         let s = self.subs.get_mut(&(link, sub))?;
         let mask = self.groups.get(&s.group)?.mask;
-        let (key, r) = (&s.key, s.read.as_mut()?);
+        let (key, rows, r) = (&s.key, &s.of, s.read.as_mut()?);
         let k = r.seek.as_mut()?;
         match k.find {
             // Below a place's entry: none of it is met.
@@ -562,14 +566,14 @@ impl Links {
         if let Find::Whole(most) = k.find {
             // A lens of one step is a room's where a record below it has two,
             // and no record gives a room whole.
-            let lens = steps(&r.rows)?.chain(steps(&r.path)?).count();
+            let lens = steps(rows)?.chain(steps(&r.path)?).count();
             let mut found = None;
             for (n, rec) in (0..).zip(b.records()) {
                 let held = n < before && most.is_none_or(|q| rec.seq <= q);
                 if held && r.from == 0 && slot_of(&rec, mask) == r.slot {
                     r.from = index + 1;
                 }
-                let (Some(on), Body::Change { change, .. }) = (reach(&r.rows, &r.path, &rec), rec.body) else {
+                let (Some(on), Body::Change { change, .. }) = (reach(rows, &r.path, &rec), rec.body) else {
                     continue;
                 };
                 if r.from > 0 && lens == 1 && change.rows().left() == 2 {
@@ -601,7 +605,7 @@ impl Links {
                 // partition's is taken.
                 holds = Some(rule!("positions.7", partition_of(&rec) == Some(&key[..]), off = true));
             }
-            let (Some(on), Body::Change { change, .. }) = (reach(&r.rows, &r.path, &rec), rec.body) else { continue };
+            let (Some(on), Body::Change { change, .. }) = (reach(rows, &r.path, &rec), rec.body) else { continue };
             if !field {
                 reached = true;
                 continue;

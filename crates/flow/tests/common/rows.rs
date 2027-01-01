@@ -63,6 +63,7 @@ pub const ROWS: Table = &[
     ("overflow_at_a_seal_ends_quiet_subs_in_that_seal", overflow_at_a_seal_ends_quiet_subs_in_that_seal),
     ("ring_drop_raises_every_touched_slot", ring_drop_raises_every_touched_slot),
     ("one_time_read_keeps_its_partition_only", one_time_read_keeps_its_partition_only),
+    ("one_time_read_of_a_row_keeps_that_row", one_time_read_of_a_row_keeps_that_row),
     ("local_batches_right_after_drops", local_batches_right_after_drops),
     ("applied_entry_again_is_skipped", applied_entry_again_is_skipped),
     ("picture_left_unended_ends_itself", picture_left_unended_ends_itself),
@@ -1116,6 +1117,31 @@ fn one_time_read_keeps_its_partition_only() -> Result<(), String> {
     picture(&mut l, L1, 1, &[("u1", 1, 1), (other.as_str(), 2, 2)])?;
     let got = sealed(&mut l, L1)?;
     hold(matches!(&got[0], Msg::Snap { rows, .. } if rows.len() == 1 && rows[0].0 == key("u1")), "only u1")
+}
+
+/// A one-time read of one row of a room: its picture is that row alone,
+/// not the room's others, a row its name begins, or another room's of its
+/// name.
+fn one_time_read_of_a_row_keeps_that_row() -> Result<(), String> {
+    let mut l = links();
+    load(&mut l, &[(slot("u1"), 3)]);
+    let mut msg = Vec::new();
+    put_sub(&mut msg, 1, &RES, ONE_READ, STATE, G.group, &[], Some(&[Step::Text("u1"), Step::Text("a")])).unwrap();
+    let sub = wire::flow::sub(msg[1], body(&msg)).unwrap();
+    step(&mut l, Input::Sub { link: L1, group: G, sub });
+    let key = |room, row| {
+        let mut out = Vec::new();
+        put_steps(&mut out, &[Step::Text(room), Step::Text(row)]);
+        out
+    };
+    same("its rows' key", l.one(L1, 1), Some(key("u1", "a")))?;
+    let mut p = l.picture(L1, 1).ok_or("no picture waits")?;
+    for k in [key("u1", "b"), key("u1", "ab"), key("u2", "a"), key("u1", "a")] {
+        p.row(&k, Version::new(0, 1).unwrap(), &int(1));
+    }
+    p.end();
+    let got = sealed(&mut l, L1)?;
+    hold(matches!(&got[0], Msg::Snap { rows, .. } if rows.len() == 1 && rows[0].0 == key("u1", "a")), "the row alone")
 }
 
 /// The local link's batches are the right bytes after the ring drops

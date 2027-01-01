@@ -46,7 +46,7 @@ export interface Subscription {
   readonly group: number
   readonly selector: number
   readonly mode: number
-  /** A partition's or a one-time read's key: its one step. */
+  /** A partition's or a one-time read's key, as the fold names a row: a partition, or one row of a room. */
   readonly key: string | null
   /** The place it carried, or null for none. */
   readonly cursor: Place | null
@@ -261,7 +261,7 @@ export class Watch {
       const id = `${link}/${s.sub}`
       const was = this.#open.get(id)
       if (was !== undefined) was.fault ??= `sub ${s.sub} on link ${link} named again by a SUB while it was open`
-      const key = s.key === null ? null : String(s.key[0])
+      const key = s.key === null ? null : s.key.join('/')
       const sub: Subscription = {
         process: this.process, link, sub: s.sub, resource: s.resource, group: s.group, selector: s.selector, mode: s.mode, key,
         cursor: placeOf(s.group, s.at, s.cursor), at: this.#now(), pictures: [], parts: null, partsSeen: 0, runs: [], end: null, fault: null,

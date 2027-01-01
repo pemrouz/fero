@@ -929,17 +929,16 @@ The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is th
 - **6. The one-box store's delete-if-equal** (2.13). Closes at A14's frame, with the store's table under the power-cut sweep.
 - **7. A replayed kernel that judges one ask without applying it** (2.14), so the debugger can say what a new write would have been answered. It is built as a test-only input under `sim`, or left to the hosted stage's forks. Closes at A15's frame.
 - **8. How a client hears `f.cluster`'s numbers** (2.8). Closes at A10's frame.
-- **19. A `get()` of one row in a room brings its whole room** over the wire ([GROUPED.md](GROUPED.md) 6).
 - **30. A take past 4 GiB stops the kernel thread.** While something listens, a take holds each changed row twice in one buffer with `u32` offsets, and its item's length is a `u32` too (SHAPES 10.3). So about 32 rows near 64 MiB, changed in one take, reach it. The window's saved copies have the same bound at about 64 such rows, listening or not. The thread panics, so no wrong answer goes out. Closes with `row-store.8` in slice 2 ([HEAL](HEAL.md) 2.16). A read-again item of more than 64 such rows would meet the same `u32`, and a wider item is a byte shape, the owner's.
 - **32. A hand edit in `data`'s built files is not caught.** `tools/data.mjs --check` compares build ids, so an edit inside `dist/` that still loads passes. It needs `data`'s build to write a list of its files' hashes.
 - **35. The fence table has no bound** (5.16): an applied fence stays (`fence-tokens.2`), and a cap that dropped one would let an older holder through. The bound is in how the lock library names locks, and closes with it (slice 6).
-- **37. The snapshot's fences, ends and ties** (SHAPES 9, field 8). Table 2 holds the fences, by slot and then name, rising; no table holds a row's end (5.13) or its tie (5.17) yet. The cut writes the applied layer and the load fills both. Until then a copy loaded from one has none of them, so its rows never expire nor go with their session; no running server loads one yet. Closes with the healing lane's next change to `snap.rs`.
 - **39. A server with no copy of a `#sessions` group** never knows that group's sessions, so it refuses their tied writes `retry`, and it is fed no lapse of them either. In slice 1 every server holds every group. Closes with slice 2's placement (`presence-rows.6`'s one follow a process).
 - **42. The cut's last time** (V5-105 item 1): slice 2's trim has `LogFrom` name the writer time of the last batch it took, so a time's start at the log's first kept entry goes on where nothing after the time was lost (LOG.md pick 6). Until then it ends `expired`.
 - **43. A reader below a row sent again** after a lost link asks at the row's field, so the server walks for the lens's whole value, though the reader holds it: twice the reading, and `expired` where a cut took that value (V5-105 item 7). Asked at the row, from its place, it would need no walk and no new byte (LOG.md pick 6).
 
 Closed, and still cited by number:
 - **1.** The log end is read by a walk (5.6 pick 1).
+- **19.** A `get()` of one row in a room brings that row alone ([GROUPED.md](GROUPED.md) pick 9).
 - **12.** The root's `get({ version: true })`: its place (V5-110).
 - **4.** A start by time before group segments: a search over the group's log (5.20 pick 6).
 - **2.** The grant's first rule (5.19 picks 7 and 11).

@@ -671,8 +671,7 @@ export class Reads {
   /** A one-time read's picture: its answer, and nothing kept (`get.1`). */
   #answer(s: Sub, read: Read, rows: readonly Row[]): void {
     if (keepsRow()) fold(this.#folder, pictureWrite([], rows.map(putOf)))
-    const { length } = read.rows
-    const row = rows.find((r) => length < 2 || r.key[1] === read.rows[1])
+    const row = rows[0]
     // Settled: the `END end` that follows it is dropped as a frame of an ended subscription.
     this.#subs.close(s, 'ended', false)
     this.#onetime.delete(read)
@@ -817,7 +816,7 @@ export class Reads {
     for (const r of rows) {
       checkKey(this.#store, r.key, [])
       const k = r.key[0] as string
-      if (sel.kind !== 'whole' && k !== sel.key) fault('a partition\'s picture holding another\'s row')
+      if (sel.kind !== 'whole' && (k !== sel.key || (sel.kind === 'read' && sel.rows.length > 1 && r.key[1] !== sel.rows[1]))) fault('a partition\'s or a row\'s picture holding another\'s')
       const slot = slotOfText(k)
       if (sel.kind === 'whole' && !inPlace(slot)) fault(`a picture's row of slot ${slot}, which its place does not name`)
     }

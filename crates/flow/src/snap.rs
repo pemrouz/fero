@@ -43,8 +43,8 @@
 //! from the piece it reached.
 //!
 //! A partition's link (selector kind 2) and a one-time read (kind 3) keep
-//! only the rows of their partition, a key whose first step is the
-//! partition's, and cover only its slot; a log reader below a row keeps
+//! only the rows their key names, those whose key begins with its steps,
+//! and cover only its partition's slot; a log reader below a row keeps
 //! that row alone (`reader.rs`). A one-time read ends `END end` after its
 //! picture (`subscribe.28`). Any other subscription then gets each batch
 //! from its place in its group's ring, and a reader still looking for its
@@ -56,11 +56,10 @@
 use alloc::vec::Vec;
 
 use rule::rule;
-use wire::change::put_step;
 use wire::code;
 use wire::cursor::put_slots;
-use wire::flow::{begin_snap, end_snap, put_cut_row, put_piece, put_row, CUT, FIRST, LAST, ONE_READ, PIECE, WHOLE};
-use wire::num::{ix64, len64, varint_len, Reader};
+use wire::flow::{begin_snap, end_snap, put_cut_row, put_piece, put_row, CUT, FIRST, LAST, ONE_READ, PIECE};
+use wire::num::{ix64, len64, varint_len};
 use wire::Version;
 
 use crate::queue::{Item, Link};
@@ -163,8 +162,6 @@ pub struct Picture<'l> {
     /// Paused: its state goes back to the subscription, and it does not
     /// end.
     paused: bool,
-    /// Scratch: a row key's first step, as bytes.
-    step: Vec<u8>,
 }
 
 impl Links {
@@ -221,13 +218,13 @@ impl Links {
             .is_some_and(|s| s.state == State::Picture && s.pic.as_ref().is_some_and(|p| !p.walked))
     }
 
-    /// The key of the partition a picture is of, one step, as a row-key
-    /// list's bytes (SHAPES 5.1, its count first): of a partition's link or
-    /// a one-time read, none for the whole group's. Where every key is one
-    /// step, it is the only row the picture takes.
+    /// The key of the rows a picture holds, as a row-key list's bytes
+    /// (SHAPES 5.1, its count first): a partition's, of one step, which
+    /// where every key is one step is one row's; one row's in a room, of
+    /// two; none for the whole group's.
     #[must_use]
     pub fn one(&self, link: LinkId, sub: u64) -> Option<Vec<u8>> {
-        self.subs.get(&(link, sub)).filter(|s| s.selector != WHOLE).map(|s| [&[1], s.key.as_slice()].concat())
+        self.subs.get(&(link, sub)).map(|s| s.of.clone())
     }
 
     /// The writer of a picture that waits, its state taken out of its
@@ -243,17 +240,7 @@ impl Links {
         if let Some(l) = self.links.get_mut(&link) {
             l.writing = l.writing.saturating_sub(pic.writing());
         }
-        Some(Picture {
-            links: self,
-            link,
-            sub,
-            group,
-            pic,
-            spent: 0,
-            budget: u64::MAX,
-            paused: false,
-            step: Vec::new(),
-        })
+        Some(Picture { links: self, link, sub, group, pic, spent: 0, budget: u64::MAX, paused: false })
     }
 
     /// Sends the part that one of `link`'s walking pictures is writing, as
@@ -316,18 +303,10 @@ impl Picture<'_> {
             return Took::Gone;
         }
         let Some(s) = self.links.subs.get(&(self.link, self.sub)) else { return Took::Gone };
-        if s.selector != WHOLE {
-            // Only the partition's rows: a key whose first step is the
-            // one the link or the read names.
-            let mut r = Reader::new(key);
-            let first = r.steps().ok().and_then(|mut k| k.next());
-            self.step.clear();
-            if let Some(step) = first {
-                put_step(&mut self.step, step);
-            }
-            if first.is_none() || self.step != s.key || s.read.as_ref().is_some_and(|r| r.rows[..] != *key) {
-                return Took::Row;
-            }
+        // Only the rows it names: a key that begins with its steps. A step's
+        // bytes say where they end, and a count is one byte.
+        if !key.get(1..).is_some_and(|steps| steps.starts_with(s.of.get(1..).unwrap_or_default())) {
+            return Took::Row;
         }
         let len = len64(key) + position_len(version) + bytes_len(len64(value));
         // A big picture goes in parts under the part cap, and a row larger

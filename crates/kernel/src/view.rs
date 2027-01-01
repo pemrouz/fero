@@ -218,13 +218,14 @@ impl Group {
     }
 
     /// The first place at `from` or past it, counted from 0 in the order
-    /// given, of the partition of `one`, a key of one step: its row's place
-    /// alone, or in groups each of its room's; of the whole group with
-    /// `one` empty. None past the last. [`Group::after`] goes on from it.
+    /// given, of the rows `one` names: a partition's key, of one step, its
+    /// row's place alone, or in groups each of its room's; a row's in a
+    /// room, of two, its place alone; of the whole group with `one` empty.
+    /// None past the last. [`Group::after`] goes on from it.
     pub(crate) fn from(&self, c: &Chunks, one: &[u8], from: u32) -> Option<u32> {
         match one {
             [] => Some(from).filter(|&k| k < self.share.given()),
-            _ if self.share.has_rooms() => self.share.room_from(c, &self.big, one, from),
+            [1, ..] if self.share.has_rooms() => self.share.room_from(c, &self.big, one, from),
             _ => self.place_of(c, one).filter(|&k| k >= from),
         }
     }
@@ -234,7 +235,7 @@ impl Group {
         if one.is_empty() {
             return Some(k + 1).filter(|&k| k < self.share.given());
         }
-        self.share.room_after(k)
+        self.share.room_after(k).filter(|_| one.first() == Some(&1))
     }
 
     /// How many places the group has given: a walk's end, past which a

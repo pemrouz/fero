@@ -190,6 +190,8 @@ fn corpus() -> Vec<Vec<u8>> {
     all.push(core::mem::take(&mut m));
     put_sub(&mut m, 3, &RES, flow::ONE_READ, flow::STATE, 0, &[], Some(&[Step::Text("u1")])).unwrap();
     all.push(core::mem::take(&mut m));
+    put_sub(&mut m, 7, &RES, flow::ONE_READ, flow::STATE, 0, &[], Some(&[Step::Text("u1"), Step::Text("m1")])).unwrap();
+    all.push(core::mem::take(&mut m));
     put_sub(&mut m, 4, &RES, flow::WHOLE, flow::LOG, 0, &[(7, v(0, 300))], None).unwrap();
     all.push(core::mem::take(&mut m));
     // A partition's link, from its slot and from now: "eu" is slot 655.
@@ -1151,8 +1153,10 @@ fn each_refusal_is_named() {
     cases.push((sub(1, 3, &[0], &[]), Refused::BadCode));
     cases.push((sub(3, 2, &[0], &[1, 1, 1, b'a']), Refused::BadCode));
     cases.push((sub(3, 1, &[0], &[0]), Refused::EmptyKey));
-    // A one-time read's key of two steps: a partition's key is one step.
-    cases.push((sub(3, 1, &[0], &[2, 1, 1, b'a', 1, 1, b'b']), Refused::BadCount));
+    // A partition's key is one step; a one-time read's also two, a row of a room.
+    assert!(again(&sub(3, 1, &[0], &[2, 1, 1, b'a', 1, 1, b'b'])).is_ok());
+    cases.push((sub(2, 1, &[0], &[2, 1, 1, b'a', 1, 1, b'b']), Refused::BadCount));
+    cases.push((sub(3, 1, &[0], &[3, 1, 1, b'a', 1, 1, b'b', 1, 1, b'c']), Refused::BadCount));
     cases.push((sub(1, 1, &[2, 9, 0, 0, 1, 3, 0, 0, 1], &[]), Refused::BadCursor));
     cases.push((sub(1, 1, &[2, 3, 0, 0, 1, 3, 0, 0, 1], &[]), Refused::BadCursor));
     cases.push((sub(1, 1, &[1, 0x00, 0x10, 0, 1], &[]), Refused::BadSlot));

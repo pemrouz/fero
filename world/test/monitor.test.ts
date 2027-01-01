@@ -14,7 +14,7 @@ import { slotOfStep } from '../../client/src/codec/slot.ts'
 import { type Parts, versionText } from '../../client/src/codec/version.ts'
 import { beginFrame, sealFrame } from '../../client/src/codec/frame.ts'
 import { BACKPRESSURE, END_CODE, RETRY, THREW } from '../../client/src/codec/code.ts'
-import { type Row, type Run, PARTITION, STATE, WHOLE, putEnd, putSub } from '../../client/src/codec/flow.ts'
+import { type Row, type Run, ONE_READ, PARTITION, STATE, WHOLE, putEnd, putSub } from '../../client/src/codec/flow.ts'
 import { putAsk } from '../../client/src/codec/ask.ts'
 import { Fold, LogFault, readLog, withField } from '../log.ts'
 import { type DiffEntry, History, placeOfCursor } from '../history.ts'
@@ -330,6 +330,16 @@ test('M-flow and M-time over the frames: each planted frame is red', () => {
   red(seed({ frames: (w, h) => pic(w, h, [row('p3', 1, 6)], [at(P3, 1)]) }), 'M-flow', /picture's row p3 is 6 at sequence 1, the fold's 5/)
   red(seed({ frames: (w, h) => pic(w, h, [], [at(P3, 1)]) }), 'M-flow', /picture lacks row p3/)
   red(seed({ frames: (w, h) => pic(w, h, [row('p0', 1, 2)], [at(P3, 1)]) }), 'M-flow', /picture holds row p0/)
+  // A one-time read's holds what its key names: a partition's rows, or one row of a room alone.
+  const once = (key: string[], rows: Row[]) => (w: Watch): void => {
+    w.sent(1, frame((o) => putSub(o, { sub: 1, resource: ID, selector: ONE_READ, mode: STATE, group: 0, cursor: [], key })))
+    w.handed(1, frame(snap(1, rows, [at(P3, 1)], true)))
+    w.handed(1, frame(end(1, 143)))
+  }
+  checkSeed(seed({ frames: once(['p3'], [row('p3', 1, 5)]) }))
+  checkSeed(seed({ frames: once(['p3', 'a'], []) }))
+  red(seed({ frames: once(['p3'], []) }), 'M-flow', /picture lacks row p3/)
+  red(seed({ frames: once(['p3', 'a'], [row('p3', 1, 5)]) }), 'M-flow', /picture holds row p3/)
   // Its slots: the group's written to by its entry, each at its last there, and no other.
   red(seed({ frames: (w, h) => pic(w, h, [row('p3', 1, 5)], [at(P3, 1), at(P4, 1)].sort((a, b) => a.slot - b.slot)) }), 'M-flow', /a picture names slots .*, the fold's at its entry are 1876 at 1/)
   // A run's entry is its batch's.

@@ -18,7 +18,7 @@ test('SUB: every selector and mode slice 1 reads round trips; the rest are refus
   const sub = (over: Partial<Sub>): Sub => ({ sub: 1, resource: R, selector: WHOLE, mode: STATE, group: 0, cursor: [], key: null, ...over })
   for (const s of [
     sub({}), sub({ at: entry(1, 300), group: 65535, sub: 2 ** 53 - 1 }),
-    sub({ selector: ONE_READ, key: ['u1'] }), sub({ selector: ONE_READ, key: [7] }),
+    sub({ selector: ONE_READ, key: ['u1'] }), sub({ selector: ONE_READ, key: [7] }), sub({ selector: ONE_READ, key: ['eu', 7] }),
     sub({ mode: LOG, cursor: [at(7, 0, 300)] }),
     sub({ selector: PARTITION, key: ['eu'] }), sub({ selector: PARTITION, key: ['eu'], cursor: [at(4095, 2, 9)] }),
     // A one-time read's cursor may name many slots; only a partition's link holds one at most.
@@ -40,7 +40,8 @@ test('SUB: every selector and mode slice 1 reads round trips; the rest are refus
     [sub({ selector: PARTITION, cursor: [at(3, 0, 1), at(9, 0, 1)] }), 'BadCursor', 'a cursor of two slots before a missing key'],
     [sub({ sub: 2 ** 53, selector: PARTITION, key: ['eu'], cursor: [at(3, 0, 1), at(9, 0, 1)] }), 'BadCursor', 'wire\'s BadCursor before UnsafeNumber'],
     [sub({ selector: PARTITION }), 'Unencodable', 'a partition\'s link with no key'],
-    [sub({ selector: ONE_READ, key: ['eu', 7] }), 'BadCount', 'a partition\'s key of two steps'],
+    [sub({ selector: PARTITION, key: ['eu', 7] }), 'BadCount', 'a partition\'s key of two steps'],
+    [sub({ selector: ONE_READ, key: ['eu', 7, 'a'] }), 'BadCount', 'a one-time read\'s key of three steps'],
     // A whole resource's link starts at an entry of its group's log, read whole; a partition's and a read's at slots.
     [sub({ cursor: [at(3, 0, 1)] }), 'BadCursor', 'a whole resource\'s cursor of slots'],
     [sub({ at: entry(0, 300, 2) }), 'BadCount', 'a whole resource\'s link from inside an entry'],
@@ -108,8 +109,10 @@ test('SUB: every selector and mode slice 1 reads round trips; the rest are refus
   refuses(() => readSub(0, body('0201', '00' + '0101027531' + '00')), 'Trailing')
   refuses(() => readSub(0, write((w) => { w.varintBig(2n ** 53n); w.raw(body('0201', two + '0101027531').subarray(1)) })), 'BadCursor')
   refuses(() => readSub(0, body('0301', '00' + '00')), 'EmptyKey')
-  refuses(() => readSub(0, body('0301', '00' + '02' + '01027531' + '0207')), 'BadCount')
-  refuses(() => readSub(0, body('0301', '00' + '02' + '01027531' + '0207' + '00')), 'BadCount')
+  assert.deepEqual(readSub(0, body('0301', '00' + '02' + '01027531' + '0207')).key, ['u1', 7], 'one row of a room')
+  refuses(() => readSub(0, body('0301', '00' + '02' + '01027531' + '0207' + '00')), 'Trailing')
+  refuses(() => readSub(0, body('0301', '00' + '03' + '01027531' + '0207' + '0207')), 'BadCount')
+  refuses(() => readSub(0, body('0301', '00' + '03' + '01027531' + '0207' + '0207' + '00')), 'BadCount')
   refuses(() => readSub(0, body('0101', '00' + '00')), 'Trailing')
   refuses(() => readSub(0, body('0101', '02' + '0300' + '0007' + '0300' + '0008')), 'BadCursor')
   refuses(() => readSub(0, write((w) => { w.varintBig(2n ** 53n); w.raw(body('0101', '00').subarray(1)) })), 'UnsafeNumber')

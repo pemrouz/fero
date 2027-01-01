@@ -103,8 +103,6 @@ export const EPOCH_MS = 1_700_000_000_000
 
 const NONE = new Uint8Array(0)
 
-/** A key's partition, as text. */
-const keyOf = (rows: readonly Step[]): string => String(rows[0])
 /** A row's name in its book: its key's steps, as text. */
 export const nameOf = (rows: readonly Step[]): string => rows.map(String).join('\n')
 
@@ -530,9 +528,9 @@ export class Script {
     for (const ss of this.subs) if (ss.book === book && ss.live && !ss.ended) this.deltaOf(ss, [batch])
   }
 
-  /** Whether a subscription's selection holds `slot` and `key`: its group, or its partition. */
-  #holds(ss: ServerSub, slot: number, key: string): boolean {
-    if (ss.sub.selector === PARTITION || ss.sub.selector === ONE_READ) return key === keyOf(ss.sub.key ?? [])
+  /** Whether a subscription's selection holds `slot` and `rows`: its group, its partition, or the row it names. */
+  #holds(ss: ServerSub, slot: number, rows: readonly Step[]): boolean {
+    if (ss.sub.selector === PARTITION || ss.sub.selector === ONE_READ) return (ss.sub.key ?? []).every((step, i) => step === rows[i])
     return groupOfSlot(slot) === ss.sub.group
   }
 
@@ -570,7 +568,7 @@ export class Script {
     } else {
       const at = new Map(ss.sub.cursor.map((x) => [x.slot, x.at.seq]))
       const sends = (seq: number, slot: number): boolean => seq > (at.get(slot) ?? 0) || (this.overlap && seq === at.get(slot))
-      const past = (b: Batch): boolean => (entry != null ? b.index > entry.index || (this.overlap && b.index === entry.index) : b.recs.some((r) => this.#holds(ss, r.slot, keyOf(this.#rowsOf(r.rec))) && sends(r.rec.seq, r.slot)))
+      const past = (b: Batch): boolean => (entry != null ? b.index > entry.index || (this.overlap && b.index === entry.index) : b.recs.some((r) => this.#holds(ss, r.slot, this.#rowsOf(r.rec)) && sends(r.rec.seq, r.slot)))
       const from = ss.book.batches.findIndex((b) => b.group === ss.sub.group && past(b))
       if (from >= 0) this.deltaOf(ss, ss.book.batches.slice(from).filter((b) => b.group === ss.sub.group))
       if (ss.sub.word) this.wordOf(ss)
@@ -593,7 +591,7 @@ export class Script {
   }
 
   /** The rows of a subscription's picture. */
-  rowsFor(ss: ServerSub): HeldRow[] { return [...ss.book.rows.values()].filter((r) => this.#holds(ss, slotOfStep(r.key[0] as Step), keyOf(r.key))) }
+  rowsFor(ss: ServerSub): HeldRow[] { return [...ss.book.rows.values()].filter((r) => this.#holds(ss, slotOfStep(r.key[0] as Step), r.key)) }
 
   /** Puts a subscription's picture, one part: its rows and its place. */
   pictureOf(ss: ServerSub): void {
@@ -614,7 +612,7 @@ export class Script {
   deltaOf(ss: ServerSub, batches: readonly Batch[]): void {
     for (const b of batches) {
       if (b.group !== ss.sub.group) continue
-      const recs = b.recs.filter((r) => this.#holds(ss, r.slot, keyOf(this.#rowsOf(r.rec))))
+      const recs = b.recs.filter((r) => this.#holds(ss, r.slot, this.#rowsOf(r.rec)))
       if (recs.length === 0) continue
       // Slots touched: each slot's last sequence in the batch, the other partitions' records counted.
       const last = new Map<number, number>()

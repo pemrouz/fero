@@ -5,19 +5,19 @@
 //! cursor's slots (3.3 fields 4 to 6, empty for "from now") or, with flag
 //! bit 1, a place in the group's log (3.3 field 8), then the
 //! selector's body: for kinds 2 and 3, a partition's key as 5.1's row-key
-//! list of exactly one step, the partition (`record-key.1`); for kind 4, a
-//! log read's. Flag bit 0 is a fresh read's; bit 2, of a live link that
-//! resumes, asks for the word; bit 3 makes a log read a past's. A whole
-//! link and a root's log read name a place alone, never slots, and a whole link's has a count of
-//! 0. Selector kinds read here (11.8): 1 the whole
-//! resource, 2 one partition's link (since V5-49 item 3), 3 a one-time
-//! read and 4 a log read over a link; modes 1 `state` and 2 `log`. Kinds 2
-//! and 3 are state mode alone, kind 4 log mode alone; kind 1 in log mode
-//! is the reader in a server's own process (spec/LOG.md pick 1). A
-//! partition's cursor names its slot alone (7.6 field 6), so it holds one
-//! slot at most, checked as the cursor is read; whether that slot is the
-//! partition's is `flow`'s to check, which knows the group's count of
-//! slots.
+//! list of exactly one step, the partition (`record-key.1`), for kind 3 also
+//! of two, one row of a room; for kind 4, a log read's. Flag bit 0 is a
+//! fresh read's; bit 2, of a live link that resumes, asks for the word; bit
+//! 3 makes a log read a past's. A whole link and a root's log read name a
+//! place alone, never slots, and a whole link's has a count of 0. Selector
+//! kinds read here (11.8): 1 the whole resource, 2 one partition's link
+//! (since V5-49 item 3), 3 a one-time read and 4 a log read over a link;
+//! modes 1 `state` and 2 `log`. Kinds 2 and 3 are state mode alone, kind 4
+//! log mode alone; kind 1 in log mode is the reader in a server's own
+//! process (spec/LOG.md pick 1). A partition's cursor names its slot alone
+//! (7.6 field 6), so it holds one slot at most, checked as the cursor is
+//! read; whether that slot is the partition's is `flow`'s to check, which
+//! knows the group's count of slots.
 //!
 //! **A log read's body** (selector 4): its lens as a key's two lists (5.1),
 //! a row key of 0 to 2 steps, then a field path, which a row key of none
@@ -79,8 +79,8 @@
 //! Each reader takes the whole body ([`Refused::Trailing`]) and refuses by
 //! name a code its field does not name ([`Refused::BadCode`]), a row key
 //! with no step ([`Refused::EmptyKey`]), a partition's key of more than one
-//! step, a lens's row key of more than two, a count back of 0, and a
-//! `DELTA` of no run or with a run of no record ([`Refused::BadCount`]);
+//! step, a one-time read's or a lens's of more than two, a count back of 0,
+//! and a `DELTA` of no run or with a run of no record ([`Refused::BadCount`]);
 //! the slots read as [`Reader::slots`] says, and a partition's cursor of
 //! more than one slot is [`Refused::BadCursor`].
 //! Records are read strictly, as [`Reader::record`] reads them, and a
@@ -122,7 +122,8 @@ pub const WHOLE: u8 = 1;
 /// Selector kind 2: one partition's link, in state mode (11.8; V5-49 item
 /// 3).
 pub const PARTITION: u8 = 2;
-/// Selector kind 3: a one-time read of one partition, in state mode.
+/// Selector kind 3: a one-time read of one partition, or of one row of a
+/// room, in state mode.
 pub const ONE_READ: u8 = 3;
 /// Selector kind 4: a log read over a link, in log mode (spec/LOG.md pick
 /// 1).
@@ -190,7 +191,8 @@ pub struct Sub<'a> {
     pub word: bool,
     /// Flag bit 3: a log read that is a past's.
     pub past: bool,
-    /// Field 7: for selector kinds 2 and 3, the partition's key: one step.
+    /// Field 7: for selector kinds 2 and 3, the partition's key, one step;
+    /// for kind 3 also a row's in a room, two.
     pub key: Option<Steps<'a>>,
     /// Field 7: for selector kind 4, the log read's body.
     pub log: Option<LogBody<'a>>,
@@ -452,9 +454,9 @@ impl<'a> Reader<'a> {
 /// [`Refused::BadCount`]
 /// for a whole link's place read in part;
 /// [`Refused::EmptyKey`] for a partition's key with no step,
-/// [`Refused::BadCount`] for one of more than one step; a log read's body
-/// as the module's head says; [`Refused::Trailing`]; and as the readers of
-/// each field.
+/// [`Refused::BadCount`] for one of more than one step, or a one-time
+/// read's of more than two; a log read's body as the module's head says;
+/// [`Refused::Trailing`]; and as the readers of each field.
 pub fn sub(flags: u8, body: &[u8]) -> Result<Sub<'_>, Refused> {
     let mut r = Reader::new(body);
     let sub = r.varint()?;
@@ -498,9 +500,9 @@ pub fn sub(flags: u8, body: &[u8]) -> Result<Sub<'_>, Refused> {
         return Err(Refused::BadCount);
     }
     // A partition's key is exactly one step, the partition (7.6 field 7,
-    // `record-key.1`).
+    // `record-key.1`); a one-time read may name one row of a room.
     let key = if matches!(selector, PARTITION | ONE_READ) { Some(row_key(&mut r)?) } else { None };
-    if key.is_some_and(|k| k.left() != 1) {
+    if key.is_some_and(|k| k.left() > if selector == ONE_READ { 2 } else { 1 }) {
         return Err(Refused::BadCount);
     }
     let log = if selector == LOG_READ {

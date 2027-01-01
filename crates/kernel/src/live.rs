@@ -54,12 +54,12 @@ pub const WALK_BYTES: u64 = 64 << 10;
 /// 16 bytes for each of its two blocks, rounded up.
 pub const COPY: u64 = 128;
 
-/// A picture walked across steps: its group, the key of the partition it
-/// is of, empty for the whole group's, the next place its walk reads, how
-/// many places the group had given at its start (a place at or past it was
-/// made since, and is not walked), and the rows saved before an apply
-/// changed them, by place, with what they cost as `flow` counts them in
-/// the link's queue.
+/// A picture walked across steps: its group, the key of the rows it is of,
+/// a partition's or one row's, empty for the whole group's, the next place
+/// its walk reads, how many places the group had given at its start (a place
+/// at or past it was made since, and is not walked), and the rows saved
+/// before an apply changed them, by place, with what they cost as `flow`
+/// counts them in the link's queue.
 #[derive(Debug)]
 pub(crate) struct Hold {
     group: GroupNo,
@@ -459,8 +459,9 @@ impl Node {
 
     /// A picture: Node holds a place in the group's places given now, from
     /// the first, and walks it at once, within what is left of the step's
-    /// bound. A partition's and a one-time read's walk its rows' places
-    /// alone: its one row's, or its room's. A hold its sub number had goes.
+    /// bound. A partition's and a one-time read's walk the places of the
+    /// rows they name alone: one row's, or a room's. A hold its sub number
+    /// had goes.
     fn picture(&mut self, link: LinkId, sub: u64, group: GroupNo) {
         let r = self.resources.get(&u64::from(group.res)).expect("kernel: flow asks a picture of an open resource");
         let g = &r.groups[ix(u32::from(group.group))].as_ref().expect(crate::resource::HELD).g;

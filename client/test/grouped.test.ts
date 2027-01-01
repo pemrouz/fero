@@ -271,7 +271,7 @@ test('G4: a loop over a room merges its rows one by one, a key of two rooms kept
   assert.deepEqual([rows[A].r1, rows[B].r1], [{ n: 3 }, { n: 2 }])
 })
 
-test('G4: a room\'s read and a row\'s are one trip for the room, a row\'s answer that row alone; a room has no version of its own', async () => {
+test('G4: a room\'s read is one trip for the room, a row\'s for that row alone; a room has no version of its own', async () => {
   const { s, f } = await start()
   s.commit(['r1', 'r2'].map((k, i): Change => ({ type: 'update', rows: [A, k], path: [], at: null, value: { n: i } })))
   const from = s.subs.length
@@ -279,7 +279,7 @@ test('G4: a room\'s read and a row\'s are one trip for the room, a row\'s answer
   assert.deepEqual(await f.data[A].r2.get(), { n: 1 })
   assert.equal(await f.data[A].none.get(), undefined)
   assert.equal(await f.data[B].get(), undefined, 'a room with no row')
-  assert.deepEqual(s.subs.slice(from).map((x) => [x.sub.selector, x.sub.key]), [[ONE_READ, [A]], [ONE_READ, [A]], [ONE_READ, [A]], [ONE_READ, [B]]])
+  assert.deepEqual(s.subs.slice(from).map((x) => [x.sub.selector, x.sub.key]), [[ONE_READ, [A]], [ONE_READ, [A, 'r2']], [ONE_READ, [A, 'none']], [ONE_READ, [B]]])
   assert.deepEqual(await codeOf(f.data[A].get({ version: true })), ['bad-arg', 'refused'])
   assert.deepEqual(s.client.reads.held('orders'), [], 'nothing kept')
 })
@@ -362,6 +362,7 @@ test('G4: a write\'s options go with a row\'s two steps: ttl, while, if, and set
   await row.set(1, { ttl: '30s' })
   assert.deepEqual(lastWrite(s).write.change.rows, [A, 'r1'])
   await row.set((v: Any) => v + 1)
+  assert.deepEqual(s.subs.at(-1)?.sub.key, [A, 'r1'])
   assert.equal(await row.get(), 2)
   await f.data[A].r2.set({ n: 1 }, { while: 'session' })
   assert.deepEqual(s.kind('write').at(-1)?.ask.item, { ...lastWrite(s), write: { ...lastWrite(s).write, change: { ...lastWrite(s).write.change, rows: [A, 'r2'] } } })

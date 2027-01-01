@@ -94,6 +94,14 @@ fn check(x: &mut Copy, model: &Model, at: &str) {
             from = next;
         }
         assert_eq!(parts, rows, "{at}: {part} a row a pass");
+        // A row's own key gives that row alone, and no row for a name of none.
+        for row in (0..12).map(|n| format!("r{n}")) {
+            let key = snaps::key(part, &row);
+            let mine: Vec<_> = rows.iter().filter(|r| r.0 == key).cloned().collect();
+            assert_eq!(pass(x, &key, 0, usize::MAX), (mine, None), "{at}: {part} {row} alone");
+            #[cfg(feature = "tally")]
+            assert!(reads(x, &key) <= 2, "{at}: {part} {row} is read at its place");
+        }
         #[cfg(feature = "tally")]
         {
             walked += reads(x, &one).saturating_sub(1);

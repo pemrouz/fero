@@ -41,7 +41,7 @@ The first key is the partition: one leader orders all its writes, `batch` can ch
 6. **What a room's reads give.** A link on a room gives a live view of its rows, as the whole resource's link gives (READS pick 13): a function that looks at one row pays for one. After the link's end it throws `ended` (`link-ends.7`). `get()` gives the room's rows as one frozen object, or `undefined` when it has none. The whole's view gives a room for each first key, itself a view.
 7. **`c.diff` in groups**: an entry a row, `partition` the room and `key` the row's own key. `c.recs()` keeps the full key, `['general', 'm1']`. A room's `c.version` is the version of its last change there.
 8. **A room's rows are found without walking the group.** The kernel keeps, for each room, the places of its rows in the order given. A room's picture, `get()`, a server's own read of one room and a room write's list of what to remove then cost the room's size. A row's place is never given back alone (`row-store.7` is slice 3), so the list only grows. It costs 4 bytes a row and one lookup when a row's key is first seen, nothing on a later write, and nothing at all in a plain resource.
-9. **`get()` on one row of a room is a read of its room.** The one-time read names the partition, as all links do (V5-12 pick 2). A room of 10,000 rows is then 10,000 rows on the wire for one. The client keeps the row and lets the rest go. A selector for one row is a new byte shape, so it is the owner's and is not in this step (section 6).
+9. **`get()` on one row of a room reads that row alone.** The one-time read's key names the room, or the room and the row (SHAPES 7.6 field 7), and its picture holds what the key names, found by its key with no walk of the room. So it costs the same whatever the room holds, as a row of a plain table does, and with it `set(fn)`, which reads first. A `connect()` still names its room, as all links do (V5-12 pick 2).
 10. **A stream's client** (`stream-rows.2`) refuses `get`, `connect`, `set(fn)` and `hold: 'all'` with `no-rows` once it has the answer. Its writes and `changes()` go on, those made before the answer too.
 
 ## 3. What each part does
@@ -96,5 +96,5 @@ Written before the code. Each plant must turn the named check red.
 
 ## 6. Left for later
 
-- **One row of a room on the wire** (pick 9), and any selection below a partition: V5-12 put the work pushed below a partition off, and this keeps to it. A reading of what a room's `get()` of one row costs goes to the owner with this step's numbers.
+- **A link on less than a partition**: V5-12 put the work pushed below a partition off, and this keeps to it.
 - **A room past one server's memory** is slice 3's.

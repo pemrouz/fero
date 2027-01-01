@@ -231,6 +231,7 @@ impl Links {
             mode: 0,
             selector: 0,
             key: Vec::new(),
+            of: Vec::new(),
             key_slot: 0,
             state: State::Ending,
             last_time: None,

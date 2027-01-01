@@ -156,8 +156,8 @@ length and its first piece end a part flagged cut, starting in the part
 being written when it has room; its next pieces each begin the next part,
 flagged piece, alone in a part flagged both while the row goes on past it.
 So the pieces come in order with nothing between them, and the last part
-never ends inside a row. A one-time read keeps its partition's rows only
-and ends `END end` after its picture.
+never ends inside a row. A one-time read keeps the rows its key names only, a
+partition's or one of a room's, and ends `END end` after its picture.
 
 **A picture goes across steps** (client DESIGN 2.10, "A picture across
 steps"). Its place and its place in the ring are taken at `NeedPicture`,
