@@ -120,7 +120,7 @@ This is the preview's way to see health from outside. A client that hears a reso
 
 `get`, `set`, `remove`, `call` and `watch` are a client like any other: a live link, the open, one verb. The run gives the project and the addresses. With no run in this folder they come from the config, and the box's directory finds the servers (HEAL 2.13). One row is read by a `get()` of its own, never the whole resource. An open or an answer of which nothing comes for 5 s ends 1. A whole resource comes in parts, so a `get` of a long one waits for as long as they keep coming.
 
-A resource that has methods is changed by them alone, so `set` and `remove` are refused there, the hint naming the methods. `call` runs one: once, for as long as a call may take (METHODS pick 4). What it throws is printed in its own words. On a row it acts alone ([STEPS.md](../spec/STEPS.md)), so a throw keeps nothing it wrote. Its words stand as in code: `fero call shop tea sell 2` is `shop.data.tea.sell(2)`.
+A resource that has methods is changed by them alone, so `set` and `remove` are refused there, the hint naming the methods. `call` runs one: once, for as long as a call may take (METHODS pick 4). What it throws is printed in its own words, and one called where it is not declared is told how it is typed. On a row it acts alone ([STEPS.md](../spec/STEPS.md)), so a throw keeps nothing it wrote. Its words stand as in code: `fero call shop tea sell 2` is `shop.data.tea.sell(2)`.
 
 Two words after the resource are a row and its method. When the resource has no method of the second word's name but has one of the first's, they are a method of the whole resource and its value: `fero call shop greet Ann`. The server's answer to the first try says so, and it comes before anything runs, so no method runs twice. A text value that is also a method's name is typed as JSON: `'"sell"'`.
 
@@ -148,10 +148,11 @@ Each file of `cli/test/` runs alone, and at the same time as the others.
 
 1. `ls` shows a server's lag by its last commit against its leader's. Bytes, memory and clients come with `f.cluster`.
 2. A project made in a folder whose first one was moved away has that one's name until it has rows. The two are never up at once (2.2), so nothing is mixed.
-3. A test runner's workers each need a run of their own: a number from the runner, as `FERO_RUN`. It comes with testing.
-4. A command that reaches another computer must name its project: a folder's name means nothing there.
-5. Whether a person needs a way to say that a server is never coming back, sooner than the 10 minutes healing waits (HEAL `evict.after`).
-6. Windows has no socket file: a named pipe there, when Windows servers are built (V5-27).
+3. `fero set` writes plain values alone. `op.incr`, `op.now` and `op.push` have no word here: a method does the same.
+4. A test runner's workers each need a run of their own: a number from the runner, as `FERO_RUN`. It comes with testing.
+5. A command that reaches another computer must name its project: a folder's name means nothing there.
+6. Whether a person needs a way to say that a server is never coming back, sooner than the 10 minutes healing waits (HEAL `evict.after`).
+7. Windows has no socket file: a named pipe there, when Windows servers are built (V5-27).
 
 ### 7.3 The owner's
 

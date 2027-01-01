@@ -160,6 +160,13 @@ const hasOnly = (e: unknown, method: string, other: string): boolean => {
   return names.includes(other) && !names.includes(method)
 }
 
+/** A method called where it is not declared, as `e` says, told in the command's own words; nothing of it ran. */
+const placed = (e: unknown, resource: string, method: string): unknown => {
+  const at = e instanceof FeroError && e.code === 'bad-path' ? e.reason : undefined
+  if (at === 'root') return new Asked(`${method} is called on the whole of ${resource}`, `Type fero call ${resource} ${method} [value]`)
+  return at === 'row' || at === 'partition' ? new Asked(`${method} is called on a row`, `Type fero call ${resource} <row> ${method} [value]`) : e
+}
+
 export const call: Command = {
   name: 'call',
   words: '<resource> [row] <method> [value]',
@@ -175,7 +182,7 @@ export const call: Command = {
     return withOpen(ask, async (o) => {
       // Its own deadline ends it (spec/METHODS.md pick 4): a method may take longer than a write.
       const on = async (path: string[], method: string, arg?: unknown): Promise<unknown> =>
-        (o.at(...path) as { call(name: string, arg: unknown): Promise<unknown> }).call(method, arg)
+        (o.at(...path) as { call(name: string, arg: unknown): Promise<unknown> }).call(method, arg).catch((e: unknown) => { throw placed(e, o.name, method) })
       const v = second === undefined ? await on([], first) : await on([first], second, value).catch((e: unknown) => {
         // Two words that are no row and its method: a method of the whole resource, and its value.
         if (word !== undefined || !hasOnly(e, second, first)) throw e
