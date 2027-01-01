@@ -10,7 +10,7 @@ import { fero } from '../../server/open.ts'
 import { methodsOf } from '../../server/handler/methods.ts'
 import { world } from '../../server/test-world/world.ts'
 import { type LineCall, cut } from '../cut.ts'
-import { fileIn, fileOf, textOf } from '../file.ts'
+import { type Act, callOf, fileIn, fileOf, textOf } from '../file.ts'
 import { heard } from '../fork.ts'
 import { alone } from '../host.ts'
 import type { Code } from '../play.ts'
@@ -315,4 +315,10 @@ ${rest}
     assert.equal(textOf(fileOf(saved)), text)
     assert.equal(textOf(fileIn(text)), text)
   })
+})
+
+test('the story of a batch a method asked has each write\'s own version, and what each op came to', () => {
+  const batch = [{ set: ['tea'], path: ['left'], value: 1, op: 'incr', version: '14', result: 6 }, { set: ['tea'], path: ['note'], value: 'x', version: '15' }]
+  const made = (steps: readonly Act[]): unknown => stepsOf(callOf({ table: 'shop', method: 'asks', steps }), null).flatMap((s) => (s.what === 'made' ? [[s.changes.map((c) => c.version), s.returned]] : []))
+  assert.deepEqual(made([{ batch }, { done: true }]), [[['14', '15'], [6, undefined]]])
 })

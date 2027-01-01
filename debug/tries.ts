@@ -117,10 +117,10 @@ export const madeBy = (call: Call): Made[] => {
     for (const t of turn.told) {
       const m = t.kind === 'answer' ? made.get(t.to) : undefined
       if (t.kind !== 'answer' || m === undefined) continue
-      const { code, reason, result, version } = t.answer
-      Object.assign(m, endOf(code, code === 0 ? result?.value : reason), { end: code === 0 ? 'done' : 'refused' })
-      const last = m.changes.at(-1)
-      if (code === 0 && last !== undefined) m.changes = [...m.changes.slice(0, -1), { ...last, version: textOf(version) }]
+      const { code, reason, result, version } = t.answer, each = m.changes.length > 1 && code === 0 ? perWrite(t.answer) : null
+      const value = each === null ? result?.value : each.some((w) => w.result !== null) ? each.map((w) => w.result?.value) : undefined
+      Object.assign(m, endOf(code, code === 0 ? value : reason), { end: code === 0 ? 'done' : 'refused' })
+      if (code === 0) m.changes = m.changes.map((c, i) => ({ ...c, version: textOf(each === null ? version : each[i]?.version ?? null) }))
     }
     for (const d of turn.did) if (d.kind === 'ask' && !made.has(d.ask.callId)) {
       const { ask } = d, writes = [ask.item, ...ask.more ?? []].flatMap((i) => (i?.kind === 'write' ? [i.write] : []))
