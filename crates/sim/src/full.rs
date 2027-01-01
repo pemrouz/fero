@@ -1344,6 +1344,7 @@ impl FullWorld {
         for (to, body) in o.hands.drain(..) {
             self.hand_off(server, thread, to, body, out);
         }
+        self.registered(server, thread, out);
         self.servers[ix(server)].threads[ix(thread)].out = o;
     }
 

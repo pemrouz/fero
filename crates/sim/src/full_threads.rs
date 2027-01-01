@@ -222,6 +222,8 @@ pub(crate) struct Hub {
     /// two phases.
     lapsed: BTreeSet<u64>,
     lapsing: Vec<Lapsing>,
+    /// The sessions registered and not lapsed (`presence-rows.5`).
+    known: BTreeSet<u64>,
     /// The hand-offs on their way, by the tick each lands at and its place
     /// in the order sent; and the last landing tick of each channel, by its
     /// sender and receiver.
@@ -366,6 +368,10 @@ impl Door for At<'_, '_> {
             l.told.extend(opened.iter().flatten().filter(|&&t| t != l.sender));
         }
         (hub.lapsed.iter().copied().collect(), waiting.into_iter().collect())
+    }
+
+    fn known(&mut self) -> Vec<u64> {
+        self.w.servers[ix(self.server)].hub.known.iter().copied().collect()
     }
 
     fn durable(&mut self) -> u64 {
@@ -949,6 +955,7 @@ impl FullWorld {
                     Hand::Applied { sessions: list, applied: true, .. } => {
                         s.hub.lapsing.retain(|l| l.sender != thread || l.resource != resource);
                         s.hub.lapsed.extend(sessions(list));
+                        s.hub.known.retain(|k| !s.hub.lapsed.contains(k));
                     }
                     h => panic!("full: a step hands form {} to every other thread", h.form()),
                 }
@@ -956,6 +963,23 @@ impl FullWorld {
                     self.carry(server, (thread, to), body.clone(), None, out);
                 }
             }
+        }
+    }
+
+    /// The registers a thread's step applied go to every other thread but
+    /// the front, which holds no group, as form 24 (`presence-rows.5`).
+    pub(crate) fn registered(&mut self, server: u32, thread: u32, out: &mut Out<'_, Msg>) {
+        let Srv { threads, hub, .. } = &mut self.servers[ix(server)];
+        let new = threads[ix(thread)].node.registers();
+        if new.is_empty() {
+            return;
+        }
+        let (mut list, mut body) = (Vec::new(), Vec::new());
+        put_sessions(&mut list, new);
+        put_hand(&mut body, &Hand::Known { sessions: &list });
+        hub.known.extend(new.iter().filter(|s| !hub.lapsed.contains(s)));
+        for to in (1..len32(threads)).filter(|&t| t != thread) {
+            self.carry(server, (thread, to), body.clone(), None, out);
         }
     }
 

@@ -992,6 +992,11 @@ fn an_open_after_a_lapse_replays_with_its_own_lists() {
         s.send(link, &[write(1, SESSIONS, &[&format!("{session:016x}")], session, 1)]);
         s.run(20);
         assert_eq!(s.codes(link), [(1, DONE)], "the lease");
+        // Its register went to every other thread but the front (`presence-rows.5`).
+        let home = s.places(0, SESSIONS)[0];
+        for t in 0..len32(&s.w().servers[0].threads) {
+            assert_eq!(s.forms(0, t).contains(&tape::hand::KNOWN), t != 0 && t != home, "{setting:?}: thread {t}");
+        }
         for name in ["orders", "other"] {
             let resource = s.number(0, name).expect("open");
             let _ = s.line(0, &Event::Close { resource });
