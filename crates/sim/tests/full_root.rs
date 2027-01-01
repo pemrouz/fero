@@ -45,7 +45,7 @@ const PLANTS: [(Option<&str>, Dials, u64, &str, &str); 15] = [
     // Under `one`, which follows nothing: a take that waits says for whom.
     (None, Dials { untold: true, ..NONE }, 1, "monitor: finish:", "not settled"),
     // Clause (6): lines between a save's rows and its mark are read by none.
-    (None, Dials { late_mark: true, ..NONE }, 9, "monitor: root:", "the lines past the mark hold"),
+    (None, Dials { late_mark: true, ..NONE }, 36, "monitor: root:", "the lines past the mark hold"),
     // Clause (8): nobody asks a live holder for a group.
     (None, Dials { unasked: true, ..NONE }, 1, "monitor: finish:", "server 1 holds 4 groups, and server 0 holds 0"),
 ];

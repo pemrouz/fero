@@ -924,7 +924,7 @@ impl FullWorld {
         let step = if made.is_empty() { Step::Judge } else { Step::Make(0) };
         due = match step {
             Step::Judge => now + 1,
-            _ if r.rng.below(8) == 0 => now + 20 + r.rng.below(80),
+            _ if now < self.cfg.chaos.ticks && r.rng.below(8) == 0 => now + 20 + r.rng.below(80),
             _ => due,
         };
         r.mine[k].takes.insert(String::from(name), Take { step, due, made, own: (0, 0) });
