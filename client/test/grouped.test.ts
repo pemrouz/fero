@@ -11,7 +11,8 @@ import { ONE_READ, PARTITION } from '../src/codec/flow.ts'
 import { FeroError } from '../src/error.ts'
 import { type Opened } from '../src/index.ts'
 import { offHits, switchAllOn, switchOff } from '../src/rule.ts'
-import { Script, codeOf, draws, keyIn, lastWrite, opened, rejection, settle, settled, throwsCode, type Any } from './script.ts'
+import { versionText } from '../src/codec/version.ts'
+import { Script, codeOf, draws, keyIn, lastWrite, opened, positionBytes, rejection, settle, settled, throwsCode, type Any } from './script.ts'
 
 const HOSTS = { hosts: ['a', 'b', 'c'] }
 const [A, B, C] = [keyIn(0), keyIn(0, 1), keyIn(1)]
@@ -281,6 +282,28 @@ test('G4: a room\'s read and a row\'s are one trip for the room, a row\'s answer
   assert.deepEqual(s.subs.slice(from).map((x) => [x.sub.selector, x.sub.key]), [[ONE_READ, [A]], [ONE_READ, [A]], [ONE_READ, [A]], [ONE_READ, [B]]])
   assert.deepEqual(await codeOf(f.data[A].get({ version: true })), ['bad-arg', 'refused'])
   assert.deepEqual(s.client.reads.held('orders'), [], 'nothing kept')
+})
+
+test('G4: a batch whose last write is of an older row is seen at its newest: its handle waits for the room\'s link, and the next read starts past it (positions.2; subscribe.25)', async () => {
+  const { s, f } = await start()
+  s.auto.writes = s.auto.deltas = false
+  const room = f.data[A].connect()
+  await room.ready
+  const made = f.batch([{ key: [A, 'r1'], value: { n: 1 } }, { key: [A, 'gone'], remove: true }])
+  await settle()
+  const batch = s.commit([{ type: 'update', rows: [A, 'r1'], path: [], at: null, value: { n: 1 } }])
+  // A remove of nothing is told its row's version as it stands, and the batch's is its last write's.
+  s.reply(s.last(), { code: 0, version: { epoch: 0, seq: 0 }, result: { value: [[positionBytes(0, 1)], [positionBytes(0, 0)]] } })
+  s.flush()
+  await settle()
+  assert.equal(await settled(made), false, 'the link does not show it yet')
+  s.deltaOf(s.subs.at(-1)!, [batch])
+  s.flush()
+  assert.deepEqual((await made).map((x: Any) => x.version), [versionText(0, 1), versionText(0, 0)])
+  assert.deepEqual({ ...room.value }, { r1: { n: 1 } })
+  room.disconnect()
+  await f.data[A].get()
+  assert.deepEqual(s.subs.at(-1)!.sub.cursor.map((x) => x.at), [{ epoch: 0, seq: 1 }])
 })
 
 test('G4: a link\'s view of a room, and a room of the whole\'s, are live, and throw ended after the link\'s end, one taken before it too (link-ends.7)', async () => {

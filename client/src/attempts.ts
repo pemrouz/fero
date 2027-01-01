@@ -556,14 +556,18 @@ export class Attempts {
    * One answer to a copy of `a`, by 2.4's table. Only the latest copy's counts
    * (`client-sessions.1`). A LinkFault leaves the copy out on the link, which is then lost.
    */
-  answer(link: Link, { attempt: a, copy, check }: SentCopy, ans: Answer): void {
+  answer(link: Link, { attempt: a, copy, check }: SentCopy, told: Answer): void {
+    let ans = told
     // A version rides a done answer to a write, but for a skipped one and a bare mark's (SHAPES 7.5 field 4).
     if (ans.code === DONE && a.kind === 'write' && ans.version === null && !ans.skipped) throw new LinkFault('a write\'s done with no version')
     if (ans.code === DONE && a.kind === 'mark' && ans.version !== null) throw new LinkFault('a bare mark\'s done with a version')
     // A batch's done carries its list, one version an item; a repeat's may have none (2.25).
     const many = ans.code === DONE && a.items !== undefined && a.items.length > 1 ? a.items : null
-    const acks = many === null ? null : acksOf(many, ans.result, (key, v, result) => new Ack(key, v, false, a.name, result))
-    if (many !== null && acks === null) throw new LinkFault('a batch\'s done whose list is not one version an item')
+    const list = many === null ? null : acksOf(many, ans.result, (key, v, result) => new Ack(key, v, false, a.name, result))
+    if (many !== null && list === null) throw new LinkFault('a batch\'s done whose list is not one version an item')
+    const acks = list?.acks ?? null
+    // What it wrote is seen and waited for at the newest: its own version is its last item's.
+    if (list?.newest != null) ans = { ...ans, version: list.newest }
     const res = this.#opens.get(a.resource)
     // A server holds every later link to the id the first check gave (`soft-directory.13`), so
     // one that names another took an ask that was not its own.
