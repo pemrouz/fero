@@ -256,7 +256,8 @@ fn n_follow_a_followed_table_whose_holder_changes_is_asked_for_again() {
 /// The app's own ask of a table followed goes to its holder, on the link to
 /// it, and its answer comes back up; with no link to it the ask waits its
 /// turn, and one out as the link falls is `unknown`. A client's is told
-/// where to go, link or none.
+/// where to go before there is a link, and once one fell to come again in a
+/// moment, until the link is up again.
 #[test]
 fn n_follow_the_app_s_own_asks_go_to_the_holder() {
     let (x, rows) = founded();
@@ -265,10 +266,12 @@ fn n_follow_the_app_s_own_asks_go_to_the_holder() {
     f.opened();
     let own = |f: &mut Follower, ask: u64| f.t.hand(&[W { resource: x, ..w(ask, 0, ask) }]);
     let sent = |n: u64, number: u64| Sent::Q(Q { resource: x, ..qq(9, n, number) });
+    f.t.client(1);
     // A start of the root that holds another table is no way to this one.
     for (link, address) in [(8, C), (9, B)] {
         own(&mut f, 1);
         assert_eq!((f.t.sent(), f.t.own()), (vec![], vec![a(0, 1, NO_LEADER).hints(NONE).sent()]));
+        assert_eq!(f.ask(u64::from(link)), (MOVED, Some(String::from(B))));
         let hello = hello_on(name_hash("shop", address), OPTS.disk);
         assert_eq!(f.t.step(NodeIn::LinkUp { link, hello: &hello }), []);
         assert_eq!(f.t.sent(), [], "it is no machine: no PING, and no word of a log");
@@ -281,8 +284,18 @@ fn n_follow_the_app_s_own_asks_go_to_the_holder() {
     assert_eq!(f.t.sent(), [sent(1, 3)]);
     f.t.step(NodeIn::LinkDown { link: 9 });
     assert_eq!(f.t.own(), [a(0, 3, UNKNOWN).hints(NONE).sent()]);
-    f.t.client(1);
-    assert_eq!(f.ask(2), (MOVED, Some(String::from(B))));
+    let (moved, soon) = ((MOVED, Some(String::from(B))), (RETRY, None));
+    assert_eq!(f.ask(2), soon);
+    let mut fresh = sub_msg(7, x, wire::flow::ONE_READ, wire::flow::STATE, 0, &[], Some(&part(0)));
+    fresh[1] = wire::flow::FRESH;
+    f.t.frame(1, &framed(&fresh, 1));
+    assert_eq!(ends(&f.t, 1), [(7, RETRY, None)]);
+    let hello = hello_on(name_hash("shop", B), OPTS.disk);
+    f.t.step(NodeIn::LinkUp { link: 10, hello: &hello });
+    assert_eq!(f.ask(3), moved, "it lives");
+    f.t.step(NodeIn::LinkUp { link: 11, hello: &hello });
+    f.t.step(NodeIn::LinkDown { link: 10 });
+    assert_eq!(f.ask(4), moved, "one of two links to it");
     f.t.done();
 }
 

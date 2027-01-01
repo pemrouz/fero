@@ -96,7 +96,7 @@ pub(crate) struct Links {
     me: Option<u64>,
     /// The links to the root's other starts, each with its peer's member
     /// name (spec/DISK.md 2.13).
-    siblings: Vec<(u32, [u8; 16])>,
+    siblings: Vec<(Option<u32>, [u8; 16])>,
     /// The last frame's `PING`s from members: each member's server
     /// number, its clock (for writer time) and its flags.
     pings: Vec<(u32, u64, u8)>,
@@ -180,7 +180,8 @@ impl Links {
         let mut l = Link { role: h.role, server: None, peer: 0 };
         let mine = m.get(m.me()).filter(|r| r.who.is_some_and(|w| w.disk == h.disk && w.name != h.member));
         if let Some(mine) = mine.filter(|_| h.role == Role::Member) {
-            self.siblings.push((link, h.member));
+            self.siblings.retain(|s| *s != (None, h.member));
+            self.siblings.push((Some(link), h.member));
             l.peer = mine.peer;
         } else if h.role == Role::Member {
             // A name `hosts` does not name, while it names any, is refused,
@@ -208,7 +209,14 @@ impl Links {
             self.fell |= l.role == Role::Member;
             match l.server {
                 Some(n) => self.dropped.push((n, link)),
-                None => self.siblings.retain(|s| s.0 != link),
+                None => {
+                    let of = self.siblings.iter().position(|s| s.0 == Some(link));
+                    if let Some((_, name)) = of.map(|at| self.siblings.swap_remove(at)) {
+                        if self.sibling(&name).is_none() {
+                            self.siblings.push((None, name));
+                        }
+                    }
+                }
             }
         }
     }
@@ -434,7 +442,12 @@ impl Links {
     /// A link to the start of this server's root whose member name is
     /// `name`, while one is up.
     pub(crate) fn sibling(&self, name: &[u8; 16]) -> Option<u32> {
-        self.siblings.iter().find(|s| s.1 == *name).map(|s| s.0)
+        self.siblings.iter().find(|s| s.1 == *name)?.0
+    }
+
+    /// Whether the last link to that start has gone down, and none is up.
+    pub(crate) fn sibling_fell(&self, name: &[u8; 16]) -> bool {
+        self.siblings.contains(&(None, *name))
     }
 
     /// Whether `link` is up.

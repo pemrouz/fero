@@ -63,12 +63,6 @@ enum Stage {
 }
 
 impl Lost {
-    /// The live server that holds it while this one waits for it, if one is
-    /// known.
-    pub(crate) fn holder(&self) -> Option<&str> {
-        (self.stage != Stage::Held && !self.holder.is_empty()).then_some(&self.holder)
-    }
-
     /// Whether the store thread's answer is out: no file of it is read here.
     pub(crate) fn asked(&self) -> bool {
         self.stage == Stage::Asked
@@ -170,6 +164,20 @@ impl Node {
             self.rounds_over(number, None, Some(to), out);
         }
         self.indexes_again(number, out);
+    }
+
+    /// The live server that holds the table numbered `number`, lost or
+    /// followed here, if one is known. The holder followed is none from when
+    /// the link to it ends: it may have ended too, and the next one's `start`
+    /// is read soon, or that link is up again (spec/DISK.md 2.14).
+    pub(crate) fn holder_of(&self, number: u64) -> Option<&str> {
+        let l = self.resources[&number].lost.as_ref()?;
+        let gone = match l.stage {
+            Stage::Asked => false,
+            Stage::Held => true,
+            Stage::Follows(name) => self.links.sibling_fell(&name),
+        };
+        (!gone && !l.holder.is_empty()).then_some(&l.holder)
     }
 
     /// The link to the server whose log the table numbered `number` follows

@@ -19,6 +19,7 @@
 
 use alloc::collections::btree_map::Entry as Slot;
 use alloc::collections::{BTreeMap, VecDeque};
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use flow::{Ask, Cause, Effect, GroupNo, GroupOpts as FlowOpts, Input as FlowIn, LinkId, Took};
@@ -264,9 +265,9 @@ impl Node {
             // A table another server holds is read there (spec/DISK.md 2.6),
             // or here from the rows followed, but for a fresh read (2.13).
             let group = self.named(&s);
-            let lost = self.ids.get(&s.resource).and_then(|n| self.resources[n].lost.as_ref());
-            let holder = lost.filter(|l| s.fresh || !l.goes_on()).and_then(Lost::holder);
-            if let Some(to) = holder.and_then(|h| self.moved_to(h)) {
+            let number = self.ids.get(&s.resource).filter(|_| s.fresh || group.res == 0);
+            let to = number.and_then(|&n| self.holder_of(n)).and_then(|h| self.moved_to(h)).map(String::from);
+            if let Some(to) = &to {
                 self.feeds.remove(&(link, s.sub));
                 self.flow.step(FlowIn::SubMoved { link: remote(link), sub: s.sub, group, to }, &mut self.ffx);
                 self.flowed(None, false);

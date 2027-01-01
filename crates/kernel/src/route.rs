@@ -280,7 +280,8 @@ impl Node {
         let root = a.kind == AskKind::Call && a.rows.slot(SLOT_MASK).is_none();
         let here = link & LOCAL != 0 || a.kind == AskKind::Hint || root;
         if let Some(l) = self.resources[&number].lost.as_ref().filter(|l| !here || !l.goes_on()) {
-            let (holder, on) = (l.holder().map(String::from), l.goes_on());
+            let on = l.goes_on();
+            let holder = self.holder_of(number).map(String::from);
             let said = match holder.as_deref() {
                 Some(holder) => self.sent_on(a.ask, holder, on),
                 None if on => coming(a.ask),
