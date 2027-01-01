@@ -110,8 +110,10 @@ export const plainAsk = (a: Ask): Ask => ({ ...bare(a), numbers: { stream: SOME_
 /** A run's end, without where its own asks wrote, which its server adds. */
 export const plainEnd = (e: RootEnd): RootEnd => ({ ...e, places: null })
 
+/** Whether a call's end is in the turn. */
+export const endsIn = (t: Turn): boolean => t.did.some((d) => d.kind === 'end' || d.kind === 'question' && d.question.end !== null)
 /** Whether a call ended in its server's life. */
-export const hasEnd = (c: Call): boolean => c.turns.some((t) => t.did.some((d) => d.kind === 'end' || d.kind === 'question' && d.question.end !== null))
+export const hasEnd = (c: Call): boolean => c.turns.some(endsIn)
 
 /** A resource of the life, by its name; its id once its open is done. */
 interface Res { readonly name: string, readonly number: number, rows: Rows, id: Uint8Array | null }

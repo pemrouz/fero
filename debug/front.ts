@@ -34,7 +34,7 @@ export const recordOf = (record: Uint8Array): { call: { kind: number, body: Uint
 }
 
 /** What a tape says of a call is what it gave (SHAPES 10.4, kind 30) for these alone. */
-const SAID: ReadonlySet<number> = new Set([KIND.take, KIND.read, KIND.open, KIND.step])
+export const SAID: ReadonlySet<number> = new Set([KIND.take, KIND.read, KIND.open, KIND.step])
 
 /**
  * The calls on a front's tape files, each file's next after the one before it, the first made
@@ -53,6 +53,8 @@ export function* lineCalls(files: readonly string[], before = new Knows()): Gene
       Object.assign(before, { takes: 0, trips: trips - Number((last as LineCall | null)?.kind === KIND.take) });
       // A file's name says which of the life's events its first is.
       [input, event] = [0, Number(/\d+$/.exec(files[0] as string)?.[0]) - 1]
+      // What stood has no place of its own: the call whose answer alone is here was made right before.
+      if (last !== null) last = { ...(last as LineCall), input, event }
       continue
     }
     event++
