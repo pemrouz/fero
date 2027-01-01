@@ -8,7 +8,7 @@ import { Guard } from '../client/src/memory.ts'
 import { later } from '../client/src/world.ts'
 import { type Main } from './main.ts'
 import { halfNow } from './shared.ts'
-import { groupsOf, settingsNow } from './shell.ts'
+import { heldOf, settingsNow } from './shell.ts'
 import type { HealthRow } from '../client/src/types.ts'
 import type { ServerClusterValue } from './types.ts'
 
@@ -41,11 +41,13 @@ const made = (m: Main, name: string): ServerClusterValue => {
   const s = settingsNow(), id = m.idOf(name)
   if (s === null || id === undefined) throw new Error(`fero: no server of ${name} runs`)
   const me = s.hosts[s.me] as string
+  const { groups, beside } = heldOf(id)
   return {
     id: hexOf(id),
     me: { id: me, role: 'server' },
-    members: [...s.hosts],
-    groups: Object.fromEntries(groupsOf(id).map((g) => [g.group, { leader: g.role === 'leads' ? me : s.hosts[g.leader - 1] ?? null, lag: g.commit - g.applied }])),
+    // The servers of one folder are one of `hosts`; by address, so each of them shows one order.
+    members: s.hosts.flatMap((h) => (h === me ? [me, ...beside].sort() : [h])),
+    groups: Object.fromEntries(groups.map((g) => [g.group, { leader: g.role === 'leads' ? me : g.holder ?? s.hosts[g.leader - 1] ?? null, lag: g.commit - g.applied }])),
     health: healthOf(m, s.memory ?? null),
   }
 }

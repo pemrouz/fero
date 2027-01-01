@@ -77,6 +77,46 @@ test('three servers and an app say who leads; one is killed, and each names the 
   }
 })
 
+test('three servers of one folder: each and an app name all three and who leads, the same at every look, and the two left when one is killed', { timeout: 120_000 }, async () => {
+  const dir = path.join(fs.mkdtempSync(path.join(scratch, 'f-')), 'data')
+  fs.mkdirSync(dir)
+  const hosts = (await Promise.all([0, 1, 2].map(async () => `127.0.0.1:${await port()}`))).sort()
+  const servers: Spawned[] = []
+  const app = await (async () => {
+    for (const host of hosts) {
+      servers.push(fero.spawn(SERVER, [dir, '0', host]))
+      await until('it says what it knows', () => said(servers.at(-1) as Spawned) !== null, 60_000)
+    }
+    return fero('orders', { hosts: [hosts[0] as string], project: 'cluster-test' })
+  })()
+  const seen = new Set<string>()
+  app.cluster.connect(({ members, groups }) => { seen.add(JSON.stringify([members, leaders(groups)])) })
+  /** What the app and the servers at `places` say, once each says the same of `live`. */
+  const one = (places: readonly number[]): string | null => {
+    const live = places.map((k) => hosts[k] as string)
+    const all = [app.cluster.value, ...places.map((k) => said(servers[k] as Spawned))].map((v) => JSON.stringify([v?.members, leaders(v?.groups)]))
+    const same = all.every((x) => x === all[0]) && all[0]?.startsWith(JSON.stringify(live).replace(/^/, '[')) === true && leaders(app.cluster.value.groups).every((a) => live.includes(a as string))
+    return same ? all[0] as string : null
+  }
+  const write = (): Promise<unknown> => Promise.all([app.data[keyIn(0)].set(1), app.data[keyIn(1)].set(1)])
+  try {
+    await until('each names all three and the same leaders', () => one([0, 1, 2]) !== null, 20_000)
+    const whole = one([0, 1, 2])
+    seen.clear()
+    for (let k = 0; k < 20; k++) await write()
+    await new Promise((ok) => { setTimeout(ok, 2_500) })
+    assert.deepEqual([...seen].filter((x) => x !== whole), [], 'it says nothing else while nothing changes')
+
+    const dead = hosts.indexOf(leaders(app.cluster.value.groups)[0] as string), left = [0, 1, 2].filter((k) => k !== dead)
+    process.kill((servers[dead] as Spawned).pid as number, 'SIGKILL')
+    await write()
+    await until('the two left name each other and who leads', () => one(left) !== null, 20_000)
+  } finally {
+    endAll()
+    await Promise.all(servers.map((s) => s.stop()))
+  }
+})
+
 test('a server\'s own handle: what it knows and its own writes, one frozen object until something changes, looked at once a second', async () => {
   const world = fero.world()
   try {

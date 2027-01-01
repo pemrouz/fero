@@ -24,6 +24,7 @@ import { type Holder, Main, useMain } from './main.ts'
 import { lifeData } from './backing.ts'
 import { Client } from '../client/src/client.ts'
 import { Reader, hexOf, sameBytes } from '../client/src/codec/num.ts'
+import { readText } from '../client/src/codec/text.ts'
 import { every, mono, soon } from '../client/src/world.ts'
 import { onExit } from './signals.ts'
 
@@ -214,13 +215,17 @@ export interface GroupHealth {
   /** How many voters and learners the copy's config names (spec/HEAL.md 2.4). */
   readonly voters: number
   readonly learners: number
+  /** The address of the server that leads a group this one reads along, or null: of another group, or while none is known. */
+  readonly holder: string | null
 }
 
-/** Call 4 read whole: the journal's durable mark, each group, each member link up; and each open that waits. */
+/** Call 4 read whole: the journal's durable mark, each group, each member link up, each other server of this folder; and each open that waits. */
 export interface Health {
   readonly durable: number | null
   readonly groups: readonly GroupHealth[]
   readonly links: readonly number[]
+  /** The addresses of the other servers that live and share this one's folder, rising (spec/DISK.md 2.14). */
+  readonly beside: readonly string[]
   readonly waits: readonly Holder[]
 }
 
@@ -244,8 +249,8 @@ const isLed = (g: GroupHealth): boolean => g.leader > 0 || g.role === 'leads' ||
 export const waiting = (holders: readonly Holder[], groups: readonly GroupHealth[]): Holder[] =>
   holders.filter((h) => !groups.some((g) => g.name === h.name && g.group === 0 && isLed(g)))
 
-/** More than one row of call 4 takes, in bytes. */
-const HEALTH_ROW = 128
+/** More than one row of call 4 takes, in bytes: an address is 255 at most. */
+const HEALTH_ROW = 512
 
 /** Call 4's bytes now: it leaves out each row past the room, so a room that may be full is asked again, twice as large. */
 const healthBytes = (room = 64 * 1024): Uint8Array => {
@@ -262,9 +267,11 @@ export const health = (): Health => {
   return { ...h, waits: waiting(main.holders(), h.groups) }
 }
 
-/** This server's copies of the resource `id`: its groups' rows of health. */
-export const groupsOf = (id: Uint8Array): GroupHealth[] =>
-  decodeHealth(healthBytes(), (of) => (sameBytes(of, id) ? '' : undefined)).groups.filter((g) => g.name !== null)
+/** This server's copies of the resource `id`, its groups' rows of health, and the other servers of its folder. */
+export const heldOf = (id: Uint8Array): Pick<Health, 'groups' | 'beside'> => {
+  const { groups, beside } = decodeHealth(healthBytes(), (of) => (sameBytes(of, id) ? '' : undefined))
+  return { groups: groups.filter((g) => g.name !== null), beside }
+}
 
 /** Whether a server is up: it holds groups, and each knows its leader. */
 export const isUp = (h: Health | null): h is Health =>
@@ -273,15 +280,17 @@ export const isUp = (h: Health | null): h is Health =>
 /**
  * Call 4's bytes (SHAPES 10.5's least) read into a `Health`: a row of kind 3 is the durable
  * mark, kind 1 a group (its resource's id, its number, its role, then its term, leader, commit,
- * applied and its config's voter and learner counts), kind 2 a member link up. `nameOf` names a resource by its id when this life has
- * it open. A row of a kind this reader does not know is passed over: call 4 may grow. No row
- * names a wait: `health()` adds the main thread's.
+ * applied, its config's voter and learner counts and who holds it), kind 2 a member link up, kind 6
+ * another server of this folder. `nameOf` names a resource by its id when this life has it open. A
+ * row of a kind this reader does not know is passed over: call 4 may grow. No row names a wait:
+ * `health()` adds the main thread's.
  */
 export const decodeHealth = (bytes: Uint8Array, nameOf: (id: Uint8Array) => string | undefined): Health => {
   const r = new Reader(bytes)
   let durable: number | null = null
   const groups: GroupHealth[] = []
   const links: number[] = []
+  const beside: string[] = []
   while (!r.done()) {
     const kind = r.u8()
     const body = new Reader(r.take(r.varint()))
@@ -294,10 +303,11 @@ export const decodeHealth = (bytes: Uint8Array, nameOf: (id: Uint8Array) => stri
         name: nameOf(raw) ?? null, id: hexOf(raw), group,
         role: role === 1 ? 'leads' : role === 2 ? 'follows' : role === 3 ? 'reads' : 'none',
         term: body.varint(), leader: body.varint(), commit: body.varint(), applied: body.varint(),
-        voters: body.u8(), learners: body.u8(),
+        voters: body.u8(), learners: body.u8(), holder: readText(body) || null,
       })
     } else if (kind === 2) links.push(body.u32())
+    else if (kind === 6) beside.push(readText(body))
   }
-  return { durable, groups, links, waits: [] }
+  return { durable, groups, links, beside, waits: [] }
 }
 

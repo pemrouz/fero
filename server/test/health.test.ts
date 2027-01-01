@@ -18,32 +18,34 @@ const id = (fill: number): Uint8Array => new Uint8Array(16).fill(fill)
 const row = (kind: number, ...body: number[]): number[] => [kind, body.length, ...body]
 const bytes = (...rows: number[][]): Uint8Array => Uint8Array.from(rows.flat())
 
-test('call 4 is read by each row\'s kind: the durable mark, each group\'s numbers in order, each link, and a kind it does not know is passed over', () => {
+test('call 4 is read by each row\'s kind: the durable mark, each group\'s numbers in order, each link, each other server of the folder, and a kind it does not know is passed over', () => {
   const orders = id(0xab), other = id(0x0c)
   const got = decodeHealth(bytes(
     row(3, 9),
-    row(1, ...orders, 1, 0, 1, 7, 3, 11, 13, 17, 19),
+    row(1, ...orders, 1, 0, 1, 7, 3, 11, 13, 17, 19, 0),
     row(9, 1, 2),
-    row(1, ...other, 0x02, 0x01, 2, 0xc8, 0x01, 2, 0xac, 0x02, 5, 4, 6),
+    row(1, ...other, 0x02, 0x01, 2, 0xc8, 0x01, 2, 0xac, 0x02, 5, 4, 6, 0),
     row(2, 5, 0, 0, 0),
-    row(1, ...id(0xee), 0, 0, 0, 0, 0, 0, 0, 0, 0),
-    row(1, ...id(0xcc), 0, 0, 3, 0, 0, 6, 6, 0, 0),
+    row(1, ...id(0xee), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+    row(1, ...id(0xcc), 0, 0, 3, 0, 0, 6, 6, 0, 0, 3, 0x61, 0x3a, 0x31),
     row(2, 0x10, 0x27, 0, 0),
+    row(6, 3, 0x61, 0x3a, 0x31),
+    row(6, 1, 0x62),
   ), (r) => (r.every((b) => b === 0xab) ? 'orders' : undefined))
   assert.equal(got.durable, 9)
   assert.deepEqual(got.groups, [
-    { name: 'orders', id: 'ab'.repeat(16), group: 1, role: 'leads', term: 7, leader: 3, commit: 11, applied: 13, voters: 17, learners: 19 },
-    { name: null, id: '0c'.repeat(16), group: 0x0102, role: 'follows', term: 200, leader: 2, commit: 300, applied: 5, voters: 4, learners: 6 },
-    { name: null, id: 'ee'.repeat(16), group: 0, role: 'none', term: 0, leader: 0, commit: 0, applied: 0, voters: 0, learners: 0 },
-    { name: null, id: 'cc'.repeat(16), group: 0, role: 'reads', term: 0, leader: 0, commit: 6, applied: 6, voters: 0, learners: 0 },
+    { name: 'orders', id: 'ab'.repeat(16), group: 1, role: 'leads', term: 7, leader: 3, commit: 11, applied: 13, voters: 17, learners: 19, holder: null },
+    { name: null, id: '0c'.repeat(16), group: 0x0102, role: 'follows', term: 200, leader: 2, commit: 300, applied: 5, voters: 4, learners: 6, holder: null },
+    { name: null, id: 'ee'.repeat(16), group: 0, role: 'none', term: 0, leader: 0, commit: 0, applied: 0, voters: 0, learners: 0, holder: null },
+    { name: null, id: 'cc'.repeat(16), group: 0, role: 'reads', term: 0, leader: 0, commit: 6, applied: 6, voters: 0, learners: 0, holder: 'a:1' },
   ])
   const up = (...at: number[]): boolean => isUp({ ...got, groups: at.map((i) => got.groups[i]!) })
   assert.deepEqual([up(0, 1, 3), up(3), up(0, 2), up()], [true, true, false, false], 'up once each group has a leader it knows or reads along with')
-  assert.deepEqual(got.links, [5, 10_000])
+  assert.deepEqual([got.links, got.beside], [[5, 10_000], ['a:1', 'b']])
 })
 
 test('call 4 with nothing in it is no durable mark, no group and no link', () => {
-  assert.deepEqual(decodeHealth(new Uint8Array(0), () => 'x'), { durable: null, groups: [], links: [], waits: [] })
+  assert.deepEqual(decodeHealth(new Uint8Array(0), () => 'x'), { durable: null, groups: [], links: [], beside: [], waits: [] })
 })
 
 test('the store\'s file for a name is `objects` beside the dir, named by SHAPES 6.1\'s name hash', () => {
@@ -55,7 +57,7 @@ const file = (n: string): string => `/r/objects/id-${n}`
 const since = 1_700_000_000_005
 
 /** Call 4's row of `group` of `orders`, whose leader is `leader`, as `decodeHealth` gives it. */
-const copy = (leader: number, group = 0): GroupHealth => ({ name: 'orders', id: '01', group, role: 'follows', term: 1, leader, commit: 0, applied: 0, voters: 1, learners: 0 })
+const copy = (leader: number, group = 0): GroupHealth => ({ name: 'orders', id: '01', group, role: 'follows', term: 1, leader, commit: 0, applied: 0, voters: 1, learners: 0, holder: null })
 
 test('an open that waits for a holder (kind 15) is said once in the log and listed until its home group names a leader', async () => {
   const said: string[] = []
