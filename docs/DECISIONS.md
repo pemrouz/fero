@@ -1461,3 +1461,12 @@ Consequences:
 - A server that is frozen, by a debugger or a stop signal, keeps the groups it holds, and writes to them wait until it goes on or ends (DISK 2.2). Three copies went on without it.
 - Copies on several computers come with the stage that starts servers on them, under a word of its own.
 - A run made with `--copies` is refused by name and nothing in its folder is touched: its rows stay in the old form.
+
+## V5-118 — A server waits as it opens a table it knows nothing about (2027-01-01; the owner's pick)
+
+Context: a server's folder may lack a table's first entry while another server has the table. Opened at once, the table shows no rows though it has some, and a write to it times out until another server opens it. And where every other server has closed the table, there is nobody to ask.
+
+Decision: **the open waits until another server answers**, however long that is, and comes back with the real rows. A table that is founded anew waits for nobody.
+
+Consequences:
+- The simulated world's `directory` runs no longer ask that such an open ends, where no live machine has the table ([HEAL](../spec/HEAL.md) 5.1). Every other open must end as before.
