@@ -11,6 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { Reader, Writer } from '../../client/src/codec/num.ts'
+import { KIND } from '../../server/calls.ts'
 import { fero } from '../../server/index.ts'
 import { endAll, port, release, repo } from '../../server/test/real.ts'
 import { lineOf } from '../../world/calls.ts'
@@ -23,6 +24,7 @@ import { GAVE, SAID, callOf, fileOf, lineCalls } from '../front.ts'
 import { alone } from '../host.ts'
 import type { Host } from '../play.ts'
 import { type Line, keyOf } from '../log.ts'
+import { questionsOf } from '../questions.ts'
 import { plain, runs, save, textOf } from '../saved.ts'
 import { Servers } from '../source.ts'
 
@@ -153,8 +155,18 @@ const without = (file: string): Uint8Array => {
   return w.copy()
 }
 
+/** Whether a call's end is in the turn. */
+const ends = (t: Turn): boolean => t.did.some((d) => d.kind === 'end' || d.kind === 'question' && d.question.end !== null)
 /** Whether a call ended in its server's life. */
-const ended = (c: Cut): boolean => c.turns.some((t) => t.did.some((d) => d.kind === 'end' || d.kind === 'question' && d.question.end !== null))
+const ended = (c: Cut): boolean => c.turns.some(ends)
+
+/** Whether `without` takes something of the ended call `c` of `line`: what a read or a round of its own questions gave, from the take it came up in to the hand-in behind its end. */
+const lost = (line: readonly LineCall[], c: Cut): boolean => {
+  const k = c.turns.findLastIndex(ends), by = c.turns[k]?.did.some((d) => d.kind === 'end') ? k : k + 1
+  const from = c.turns[0]?.event as number, upTo = line.find((x) => x.kind === KIND.handIn && x.event >= (c.turns[by]?.event as number))?.event ?? Infinity
+  return line.some((x) => x.event >= from && x.event <= upTo && x.gave > 0 &&
+    (x.kind === KIND.read || x.kind === KIND.step && questionsOf(new Reader(x.body)).some((q) => q.link === c.link && q.ask === c.ask)))
+}
 
 test('each call of three real servers, one killed, does the same again, and again from its file alone', { timeout: 120_000 }, async () => {
   const hosts = (await Promise.all([port(), port(), port()])).map((p) => `127.0.0.1:${p}`)
@@ -300,20 +312,13 @@ test('each call of three real servers, one killed, does the same again, and agai
   }
   assert.deepEqual([...wrote].sort(), ['both', 'move', 'say', 'slow', 'take'])
 
-  // A recording with no room for what a call was told says so.
-  // One that was told all of it in its takes, as on a busy machine, is whole there too.
-  const [file = ''] = front(root), early = cut([...lineCalls([file])]).filter(ended).slice(0, 20), less = path.join(dir, 'less')
+  // A recording with no room for what a call was told says so, and has each call whole that was told all of it in its takes.
+  const [file = ''] = front(root), calls = whole.filter(ended), less = path.join(dir, 'less')
   fs.writeFileSync(less, without(file))
-  let lacking = 0
-  for (const c of early) {
-    const found = callOf([less], c)
-    if (found !== null && 'call' in found) assert.deepEqual(told(found.call), told(c))
-    else {
-      assert.deepEqual(found, { lacks: 'room' })
-      lacking++
-    }
-  }
-  assert.ok(lacking > 0, `of ${early.length} calls`)
+  const short = calls.filter((c) => lost(line, c))
+  assert.ok(short.length > 0, `none of ${calls.length}`)
+  for (const c of short.slice(0, 20)) assert.deepEqual(callOf([less], c), { lacks: 'room' })
+  for (const c of calls.filter((c) => !short.includes(c)).slice(0, 20)) assert.deepEqual(told((callOf([less], c) as { call: Cut }).call), told(c))
 
   // With the files gone that ended before the front's middle one began, a line since is as it was: its story, and its call but for one that came up before.
   const last = log.lines().filter((l) => l.asked !== null).sort((a, b) => a.time - b.time).slice(-40)
@@ -341,11 +346,17 @@ test('each call of three real servers, one killed, does the same again, and agai
   half.close()
   assert.ok(since.length > 10, `${since.length} of them`)
 
-  // And one whose call came up in a file that has gone.
+  // And those whose call came up in a file that has gone: at another server, or before the first file that this one still has.
   for (const d of dirs) for (const f of front(d)) if (f.endsWith('-0-0')) fs.rmSync(f)
-  const late = new Servers(dirs)
+  const late = new Servers(dirs), begins = Math.min(...front(root).map((f) => numbersOf(f)[1] as number))
   late.more()
-  assert.deepEqual(late.call(late.lines().find((l) => l.asked?.method === 'say') as Line), { lacks: 'start' })
+  const here = new Set(whole.filter((c) => (c.turns[0] as Turn).event >= begins - 1).map(nameOf))
+  const gone = late.lines().filter((l) => {
+    const [came, more] = late.story(l).filter((h) => h.what === 'asked')
+    return l.asked !== null && l.asked.from !== 'own' && l.asked.method !== null && more === undefined && !(came?.server === root && here.has(`${l.asked.link}.${l.asked.ask}`))
+  })
+  assert.ok(gone.length > 0)
+  for (const l of gone.slice(0, 20)) assert.deepEqual(late.call(l), { lacks: 'start' })
   late.close()
   assert.ok(ran.size > 1)
   const one = new Map(texts.map(([c, text]) => [c.method, text]))
