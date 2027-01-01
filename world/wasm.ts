@@ -110,7 +110,7 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   'root-gone': { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: false, derivers: [] },
 }
 
-/** Whether a configuration's servers share one root, so one of them holds each table and the others' opens of it wait. */
+/** Whether a configuration's servers share one root, so one of them holds each group and the others follow it. */
 export const shares = (config: ConfigName): boolean => config === 'shared-root' || config === 'root-gone'
 
 /** Whether a configuration runs the soft directory: a server life opens `EXTRA` too, and closes it at the tick the world drew. */
@@ -225,7 +225,7 @@ interface Exports {
   full_voters(): number
   full_directory(): number
   full_gone(server: number): number
-  full_holds(server: number, resource: number): number
+  full_answered(server: number, resource: number): number
   full_extra(server: number): number
   full_wake_owed(server: number): number
   full_hash_lo(): number
@@ -388,8 +388,8 @@ export class Sim {
   directory(): string | null { return this.x.full_directory() === 0 ? null : new TextDecoder().decode(this.output()) }
   /** Whether a machine is killed for good. */
   gone(server: number): boolean { return this.x.full_gone(server) === 1 }
-  /** Whether a server holds the resource at place `k` of its configuration's list, on a root it shares; elsewhere each does (spec/DISK.md 5.1). */
-  holds(server: number, k: number): boolean { return this.x.full_holds(server, k) === 1 }
+  /** Whether a server's open of the resource at place `k` of its configuration's list is answered, on a root it shares; elsewhere each is (spec/DISK.md 5.1). */
+  answered(server: number, k: number): boolean { return this.x.full_answered(server, k) === 1 }
   /** In a directory world, the tick at which this life of a server closes `extra`; null elsewhere. */
   extra(server: number): number | null { return this.x.full_extra(server) >>> 0 || null }
   /** Whether a wake of a server's main thread is owed. */

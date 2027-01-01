@@ -930,7 +930,7 @@ export class Runner {
     const methods = !scripts || !callsMethods(this.#config) ? [] : shares(this.#config) ? [...METHODS, PEEK] : METHODS
     s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, scripts, s.life, methods, deriving, cfg.points === true, this.#config === 'short', extra === null ? null : START_MS + extra, () => this.sim.wakeOwed(s.at), scripts && this.#config === 'checked')
     this.#apps.push(s.app)
-    if (shares(this.#config)) s.app.holds = (name) => this.sim.holds(s.at, cfg.resources.indexOf(name))
+    if (shares(this.#config)) s.app.answered = (name) => this.sim.answered(s.at, cfg.resources.indexOf(name))
     const outputs = this.#outputs
     if (outputs !== null) s.app.opened = (name, h) => { outputs.open(s.at, s.life, name, h.data) }
     // On `still`, `--listen early` builds a listening view when the life opens `orders`; `late`, server 0's, keeps the handle's `data` for `#late`.

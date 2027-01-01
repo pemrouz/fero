@@ -1428,12 +1428,13 @@ impl FullWorld {
         self.root.on
     }
 
-    /// Whether `server` holds each group of the resource at place `resource` of
-    /// the configuration's list.
+    /// Whether an open of the resource at place `resource` of the
+    /// configuration's list is answered on `server`: it holds each group, or
+    /// follows those it does not, as it cannot where the groups are not apart.
     #[must_use]
-    pub fn holds(&self, server: u32, resource: u32) -> bool {
+    pub fn answered(&self, server: u32, resource: u32) -> bool {
         let id = self.id(self.cfg.resources[ix(resource)]);
-        (0..2).all(|g| self.root.held(server, (id, g)))
+        self.root.apart || (0..2).all(|g| self.root.held(server, (id, g)))
     }
 
     /// What this seed reached of the root's cases.
