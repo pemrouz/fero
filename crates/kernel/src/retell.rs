@@ -44,7 +44,7 @@ use crate::whole::{put_item, put_list};
 
 /// The link a feed of one entry for this names, which no reader has: `io`
 /// numbers its links up from 1, and 0 is the local one.
-pub(crate) const RETELL_LINK: u32 = u32::MAX;
+pub const RETELL_LINK: u32 = u32::MAX;
 
 /// The most bytes the plans waiting for their entries take in one Node, a
 /// fixed charge each with them. One more is answered `retry`.
