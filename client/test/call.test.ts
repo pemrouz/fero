@@ -7,6 +7,7 @@ import { AGAIN_MS } from '../src/net.ts'
 import { CALL_MS } from '../src/call.ts'
 import { FeroError, refused, streamHex } from '../src/error.ts'
 import { type Handle } from '../src/handle.ts'
+import { op } from '../src/op.ts'
 import { answer, codeOf, keyIn, manual, notNow, opened, rejection, Script, sent, settle, settled, type Any, type Got, type Reply } from './script.ts'
 
 // ---- Where it goes ----
@@ -54,6 +55,20 @@ test('call() given a name that is not text, or an empty one, is bad-arg with not
   assert.equal(s.got.length, from)
   await (f.data as Any).call.set({ n: 1 })
   assert.deepEqual(await (f.data as Any).call.get(), { n: 1 }, 'a row of that name')
+})
+
+test('an op as a call\'s argument is bad-arg where issued, nothing sent: under a word of op\'s, the hint is the write that was meant', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const row = (f.data as Any)[keyIn(0)]
+  const n = s.got.length
+  const meant = await rejection(row.merge({ left: op.incr(-1), at: op.now() })) as FeroError
+  assert.deepEqual([meant.code, meant.outcome], ['bad-arg', 'refused'])
+  assert.match(meant.message, /an op in a method's argument$/)
+  assert.match(meant.hint, /^merge\(\) on a lens calls a method of your app\. Give set the op: set\(op\.merge\(\.\.\.\)\), or several for one row as items of f\.batch\(\[\.\.\.\]\)\.$/)
+  const own = await rejection(row.sell(op.incr(-1))) as FeroError
+  assert.deepEqual([own.code, own.hint], ['bad-arg', 'Pass the method plain data, and let it write the op.'])
+  assert.equal(s.got.length, n)
 })
 
 test('a wrong method name is sent, and comes back no-such-method', async () => {
