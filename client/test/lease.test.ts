@@ -241,10 +241,12 @@ test('an attempt told `lapsed` is news of the lapse: a new session at once, once
   const { s, f } = await leased(3_000)
   s.auto.writes = false
   const old = s.client.session.id
+  // 1 ms after the register, so they go again after its renew, whatever span was drawn.
+  s.tick(1)
   const a = f.set([keyIn(0)], 1), b = f.set([keyIn(1)], 2)
   s.pump()
   const [ga, gb] = s.got.filter((g) => g.ask.kind === 'write' && !leaseAsks(s).includes(g)) as [Got, Got]
-  s.tick(1_000)
+  s.tick(999)
   const renew = leaseAsks(s).at(-1) as Got, n = leaseAsks(s).length
   await answer(s, ga, { code: 60 })
   s.pump()
