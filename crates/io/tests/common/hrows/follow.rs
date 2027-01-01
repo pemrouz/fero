@@ -19,6 +19,7 @@ pub const FOLLOW_ROWS: &[(&str, Row)] = &[
         "followers_have_the_groups_between_them_once_the_holder_dies",
         followers_have_the_groups_between_them_once_the_holder_dies,
     ),
+    ("the_groups_of_a_server_that_goes_are_shared_out_evenly", the_groups_of_a_server_that_goes_are_shared_out_evenly),
     (
         "an_open_in_the_middle_of_a_take_is_answered_once_it_is_done",
         an_open_in_the_middle_of_a_take_is_answered_once_it_is_done,
@@ -189,21 +190,15 @@ fn followers_have_the_groups_between_them_once_the_holder_dies() -> Result<(), S
     let w = Writer::new(&a.host, TABLE, FIRST, 1_000);
     let saved = || (0..2).all(|g| fs::read_dir(group(root.path(), TABLE, g).join("rows")).is_ok_and(|d| d.count() > 0));
     check!(turn(&[&a], 20_000, saved), "no rows saved after {} writes", w.count());
-    let (db, dc) = (FaultDisk::after(&da, who(42)), FaultDisk::after(&da, who(43)));
-    let (b, c) = (saving(root.path(), &db, 42, SAVE)?, saving(root.path(), &dc, 43, SAVE)?);
+    let b = saving(root.path(), &FaultDisk::after(&da, who(42)), 42, SAVE)?;
+    let c = saving(root.path(), &FaultDisk::after(&da, who(43)), 43, SAVE)?;
     let (nb, nc) = (open(&b.s, TABLE), open(&c.s, TABLE));
     let so_far = w.count();
     check!(turn(&[&a, &b, &c], 10_000, || w.count() >= so_far + 50), "the holder stands still");
     let mut answered = vec![(FIRST, w.end())];
     let had = settled(&[(&a, na), (&b, nb), (&c, nc)])?;
-    // B comes to group 0 as C takes it, and C to group 1 as B does.
-    let (at_0, at_1) = (db.pause(&[Op::HardLink], "0/hold-*"), dc.pause(&[Op::HardLink], "1/hold-*"));
     a.die(&world);
-    check!(at_0.arrived() && at_1.arrived(), "a follower does not take the free groups");
-    at_0.go();
-    check!(turn(&[&b, &c], 5_000, || b.leads(1)), "B does not take the group that is left");
-    at_1.go();
-    let between = || b.leads(1) && !b.leads(0) && c.leads(0) && !c.leads(1);
+    let between = || (0..2).all(|g| b.leads(g) != c.leads(g)) && b.leads(0) != b.leads(1);
     check!(turn(&[&b, &c], 5_000, between), "the followers do not have the groups between them");
     check!(rows(&b, nb) == had && rows(&c, nc) == had, "the rows changed as the holder died");
     let id = founded(root.path(), "shop", TABLE);
@@ -221,6 +216,65 @@ fn followers_have_the_groups_between_them_once_the_holder_dies() -> Result<(), S
     check!(rows(&b, nb) == had, "the rows changed with the last take");
     check!(b.stop(), "the last server's stop is not clean");
     kept(root.path(), TABLE, &answered)
+}
+
+/// Three tables whose six groups one server holds. Once it dies, the three
+/// that follow it have two each; one of them stops, and the two left have
+/// three each. No group moves but those of the one that goes, and each of
+/// those once (DISK 2.14). A server that never opened a table is named for
+/// groups of it, and takes none: the one left has them all.
+fn the_groups_of_a_server_that_goes_are_shared_out_evenly() -> Result<(), String> {
+    const TABLES: [&str; 3] = [TABLE, OTHER, "users"];
+    let (root, world) = (Scratch::new(), World::new());
+    let first = FaultDisk::new(who(41), &world);
+    let up = |pid: u32, tables: &[&str]| -> Result<(Up, Vec<u64>), String> {
+        let disk = if pid == 41 { Arc::clone(&first) } else { FaultDisk::after(&first, who(pid)) };
+        let u = shared(root.path(), &disk, pid)?;
+        let opens = tables.iter().map(|t| open(&u.s, t)).collect();
+        Ok((u, opens))
+    };
+    // Each group's hold, and its holder's word.
+    let held = || -> Result<Vec<(u64, String)>, String> {
+        let groups = TABLES.iter().flat_map(|t| [(*t, 0), (*t, 1)]);
+        let hold = |(t, g)| {
+            let n = top(root.path(), t, g).unwrap_or(0);
+            Ok((n, hold_word(root.path(), t, g, n)?))
+        };
+        groups.map(hold).collect()
+    };
+    // How many groups each live server holds, fewest first.
+    let each = || {
+        let (held, live) = (held().unwrap_or_default(), records(root.path()));
+        let mut each: Vec<_> = live.iter().map(|w| held.iter().filter(|(_, by)| by == w).count()).collect();
+        each.sort_unstable();
+        each
+    };
+    let (a, na) = up(41, &TABLES)?;
+    check!(turn(&[&a], 10_000, || na.iter().all(|n| a.s.is_open(*n))), "the first server never has the tables");
+    check!(each() == [6], "one server alone holds {:?} groups", each());
+    let (b, nb) = up(42, &TABLES)?;
+    let (c, nc) = up(43, &TABLES)?;
+    let (d, nd) = up(44, &TABLES)?;
+    let all = [&a, &b, &c, &d];
+    let opened = || [(&b, &nb), (&c, &nc), (&d, &nd)].iter().all(|(u, n)| n.iter().all(|n| u.s.is_open(*n)));
+    check!(turn(&all, 10_000, opened), "a follower's open waits");
+    let before = held()?;
+    a.die(&world);
+    check!(turn(&[&b, &c, &d], 5_000, || each() == [0, 2, 2, 2]), "once the holder died they hold {:?}", each());
+    // Each has seen where the others' groups are.
+    turn(&[&b, &c, &d], 200, || false);
+    let after = held()?;
+    check!(after.iter().zip(&before).all(|(a, b)| a.0 == b.0 + 1), "a group was taken twice: {before:?}, {after:?}");
+    check!(d.stop(), "a stop is not clean");
+    check!(turn(&[&b, &c], 5_000, || each() == [0, 3, 3]), "once one stopped they hold {:?}", each());
+    turn(&[&b, &c], 200, || false);
+    let moved = held()?.iter().zip(&after).filter(|(now, was)| now != was).count();
+    check!(moved == 2, "{moved} groups moved as a server with two stopped");
+    let (e, ne) = up(45, &[])?;
+    check!(ne.is_empty() && c.stop(), "a stop is not clean");
+    check!(turn(&[&b, &e], 5_000, || each() == [0, 0, 6]), "the last with the tables holds {:?}", each());
+    check!(b.stop() && e.stop(), "a stop is not clean");
+    Ok(())
 }
 
 /// The second server's open comes when the first's take wrote group 0's

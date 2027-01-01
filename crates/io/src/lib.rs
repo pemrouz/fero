@@ -81,6 +81,8 @@ pub mod segment;
 #[cfg(target_os = "linux")]
 pub mod server;
 #[cfg(target_os = "linux")]
+pub mod share;
+#[cfg(target_os = "linux")]
 pub mod sock;
 #[cfg(target_os = "linux")]
 pub mod steps;

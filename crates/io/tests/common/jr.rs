@@ -110,9 +110,7 @@ impl Opened {
     /// the record (DISK 2.6): whether the record was its own.
     pub fn release_to(self, upto: u64) -> std::io::Result<bool> {
         for t in self.taken.lock().unwrap_or_else(PoisonError::into_inner).iter() {
-            for h in &t.holds {
-                self.takes.let_go(h, upto)?;
-            }
+            self.takes.let_go(&t.holds, upto)?;
         }
         self.life.release()
     }

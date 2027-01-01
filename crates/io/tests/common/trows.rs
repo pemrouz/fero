@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 use ::io::disk::{Disk, Hooked, Op, RealDisk};
-use ::io::hold::{hold_line, Taken, Takes, Waits};
+use ::io::hold::{hold_line, Says, Taken, Takes, Waits};
 use ::io::lease::{Me, Record};
 use ::io::naps::Pace;
 use ::io::root;
@@ -198,7 +198,7 @@ fn chains(rows: &[KRow]) -> Vec<(u16, u64)> {
 }
 
 fn let_go(t: &Takes, taken: &Taken, upto: u64) -> Result<(), String> {
-    taken.holds.iter().try_for_each(|h| t.let_go(h, upto)).map_err(|e| format!("a let-go: {e}"))
+    t.let_go(&taken.holds, upto).map_err(|e| format!("a let-go: {e}"))
 }
 
 /// A new table: `hold-1` and `start-1` in each group, no id. Let go, the
@@ -348,14 +348,15 @@ fn a_free_group_waits_until_the_id_is_kept_and_is_then_taken_alone() -> Result<(
     let mut ta = take(&a)?;
     mark_table(&a, TABLE, &mut ta.holds, Table::Candidate(ID)).map_err(|e| e.to_string())?;
     segment(r, 0xa, 1, &[(g0, Some(1)), (g1, Some(1))]);
-    a.let_go(&ta.holds[1], 2).map_err(|e| e.to_string())?;
+    a.let_go(&ta.holds[1..], 2).map_err(|e| e.to_string())?;
     let b = takes(r, 0xb, Arc::new(RealDisk));
     segment(r, 0xb, 1, &[]);
     let (told, mut pace) = (Mutex::new(Vec::new()), Pace::default());
     let mut tries = || {
         lock(&told).clear();
         let waiting = |g, w: Option<Waits>| lock(&told).push((g, w.map(|w| w.address)));
-        b.take(TABLE, &[0, 1], &mut pace, &|| Some(1), &waiting).map_err(|e| format!("a take: {e}"))
+        let says = Says { own_from: &|| Some(1), waiting: &waiting, mine: &|_| true };
+        b.take(TABLE, &[0, 1], &mut pace, says).map_err(|e| format!("a take: {e}"))
     };
     let at = Some("127.0.0.1:4001".to_string());
     check!(tries()?.is_none(), "a group is taken under an id that may not stand");

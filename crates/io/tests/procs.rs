@@ -73,9 +73,7 @@ impl Holding {
 
     /// A clean stop: each hold let go, then the record deleted (DISK 2.6).
     fn release(self) {
-        for h in &self.taken.holds {
-            self.takes.let_go(h, 0).unwrap();
-        }
+        self.takes.let_go(&self.taken.holds, 0).unwrap();
         assert!(self.life.release().unwrap());
     }
 }

@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use ::io::dir::Life;
 use ::io::disk::Disk;
-use ::io::hold::{Log, Taken, Takes};
+use ::io::hold::{Log, Says, Taken, Takes};
 use ::io::lease::Error;
 use ::io::naps::Pace;
 use common::fault::{Op, World};
@@ -101,7 +101,8 @@ fn take(takes: &Takes, life: &Life) -> Result<Taken, Error> {
     let mut pace = Pace::default();
     loop {
         let place = || common::first_file(&life.files(), 1);
-        if let Some(t) = takes.take(TABLE, &[0, 1], &mut pace, &place, &|_, _| {})? {
+        let says = Says { own_from: &place, waiting: &|_, _| {}, mine: &|_| true };
+        if let Some(t) = takes.take(TABLE, &[0, 1], &mut pace, says)? {
             return Ok(t);
         }
     }
@@ -198,7 +199,7 @@ fn starter(w: &Arc<World>, dir: &Scratch, lives: &Mutex<[Lives; 2]>, pid: u32, s
             // One group a moment before the other: another start may take
             // that one alone.
             for h in &taken.holds {
-                let _ = takes.let_go(h, upto);
+                let _ = takes.let_go([h], upto);
                 thread::sleep(Duration::from_micros(draw.below(2000)));
             }
             let _ = life.release();

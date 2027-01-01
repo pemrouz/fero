@@ -6,6 +6,7 @@ use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::clock;
+use crate::tables::of;
 
 /// How a take waits: a poll at a time, or less once a holder ends.
 #[derive(Debug, Default)]
@@ -31,6 +32,26 @@ pub struct Pace {
     heard: u64,
     /// Whether the last try waited for a holder: the table's folders stood.
     pub(crate) waited: bool,
+    /// Until when each group that is free waits for the start the share names
+    /// (spec/DISK.md 2.14).
+    turns: [Option<u64>; 2],
+}
+
+impl Pace {
+    /// How long a free group waits for the start the share names.
+    const TURN_NS: u64 = 50_000_000;
+
+    /// Whether group `g`, which is free, goes on waiting for the start the
+    /// share names.
+    pub(crate) fn turn(&mut self, g: u16) -> bool {
+        let now = clock::steady_ns();
+        *self.turns[of(g)].get_or_insert(now + Self::TURN_NS) > now
+    }
+
+    /// Group `g` has a holder.
+    pub(crate) fn held(&mut self, g: u16) {
+        self.turns[of(g)] = None;
+    }
 }
 
 impl Naps {
@@ -63,10 +84,12 @@ impl Naps {
     /// A try found a live holder at each group: the wait before the next,
     /// `poll` while all are `followed`. One that cannot be followed yet may be
     /// making its first `start`: the next look is soon, and each after it
-    /// twice as late.
+    /// twice as late; so is one while a free group waits for its turn, which
+    /// it does not outlast.
     pub(crate) fn wait(&self, pace: &mut Pace, followed: bool, poll: u64) {
         pace.waited = true;
         pace.soon = if followed { 0 } else { pace.soon.saturating_mul(2).max(Self::LEAST_NS).min(poll) };
-        self.nap(pace, if followed { poll } else { pace.soon });
+        let turn = pace.turns.iter().flatten().min().map_or(poll, |t| t.saturating_sub(clock::steady_ns()));
+        self.nap(pace, if followed { poll } else { pace.soon.min(turn) });
     }
 }

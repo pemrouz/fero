@@ -30,6 +30,7 @@ use rule::rule;
 
 use crate::clock;
 use crate::disk::{found, Disk, FileId, Handle};
+use crate::root::{word_name, word_of};
 use crate::tables::Tables;
 use crate::Refused;
 
@@ -420,6 +421,22 @@ pub fn live_now(disk: &dyn Disk, me: &Me, dials: Dials, path: &Path) -> io::Resu
         Way::Lease => clock::wall_ns().saturating_sub(seen.touched) < dials.lease_ns,
     };
     Ok(live.then(|| Holder { address, machine: r.who.host, record: path.into() }))
+}
+
+/// Each server start whose record is in `log`, a root's `#log/`, and looks
+/// live now ([`live_now`]), with its word, rising.
+///
+/// # Errors
+/// The disk's error.
+pub fn live_starts(disk: &dyn Disk, me: &Me, dials: Dials, log: &Path) -> io::Result<Vec<(u64, Holder)>> {
+    let (mut live, mut names) = (Vec::new(), disk.list(log)?);
+    names.sort_unstable();
+    for name in names {
+        if let Some(word) = word_of(&name).filter(|w| word_name(*w) == name) {
+            live.extend(live_now(disk, me, dials, &log.join(&name))?.map(|h| (word, h)));
+        }
+    }
+    Ok(live)
 }
 
 /// What a lost record calls: the product stops the process.

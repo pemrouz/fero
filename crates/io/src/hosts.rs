@@ -24,7 +24,7 @@ use wire::link::Role;
 
 use crate::dir::{Files, Life};
 use crate::disk::found;
-use crate::lease::{live_now, Dials, Holder};
+use crate::lease::{live_starts, Dials};
 use crate::names::Cluster;
 use crate::root::word_of;
 use crate::segment::full;
@@ -139,13 +139,9 @@ impl Kept {
 /// `config`, naming both places and the root, or with the disk's words.
 pub fn alone(cluster: &Cluster, life: &Life, dir: &Path, dials: Dials) -> Result<(), Refused> {
     let (files, record, mine) = (life.files(), life.lease().record(), cluster.mine());
-    for name in files.disk().list(files.folder())? {
-        if name.len() != 16 || word_of(&name).is_none() {
-            continue;
-        }
-        let live = live_now(files.disk(), &record.who, dials, &files.folder().join(&name))?;
-        let other = |h: &Holder| cluster.members.iter().any(|m| m.text == h.address && m.text != mine.text);
-        if let Some(h) = live.filter(|h| rule!("dir-lease.19/hosts", other(h), off = false)) {
+    for (_, h) in live_starts(files.disk(), &record.who, dials, files.folder())? {
+        let other = cluster.members.iter().any(|m| m.text == h.address && m.text != mine.text);
+        if rule!("dir-lease.19/hosts", other, off = false) {
             return Err(Refused::config(format!(
                 "hosts: {} and {} are both on the dir {}, which can be only one of a list's servers: give each a dir \
                  of its own",

@@ -33,6 +33,11 @@ fn followers_have_the_groups_between_them_once_the_holder_dies() {
 }
 
 #[test]
+fn the_groups_of_a_server_that_goes_are_shared_out_evenly() {
+    row("the_groups_of_a_server_that_goes_are_shared_out_evenly");
+}
+
+#[test]
 fn an_open_in_the_middle_of_a_take_is_answered_once_it_is_done() {
     row("an_open_in_the_middle_of_a_take_is_answered_once_it_is_done");
 }

@@ -30,15 +30,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
-use crate::hold::{id_of, Hold, Log, Taken, Takes, Waits};
+use crate::hold::{id_of, Hold, Log, Says, Taken, Takes, Waits};
 use crate::journal::Feed;
-use crate::lease::Error;
+use crate::lease::{live_starts, Error};
 use crate::look::Watch;
 use crate::naps::Pace;
 use crate::offsets::Offsets;
 use crate::port::Taker;
 use crate::saves::SavedRows;
 use crate::segment::{full, AGAIN};
+use crate::share::share;
 use crate::Refused;
 
 use wire::start::Table as Mark;
@@ -102,8 +103,44 @@ struct State {
     /// The groups whose holder's lines did not read here: their takes wait,
     /// and nothing follows them.
     unread: BTreeSet<(String, u16)>,
+    /// The starts the share was last worked out for (DISK 2.14).
+    starts: Vec<(u64, String)>,
+    /// Where it sends each group that had no holder then and has none yet.
+    named: BTreeMap<(String, u16), u64>,
     /// The threads woken at each change.
     bells: Vec<Taker>,
+}
+
+impl State {
+    /// The start of `starts` that the share names for `group`, which is free;
+    /// `me` is this start. The share is worked out once the starts are others
+    /// or `group` is one it does not know, for every free group at once and
+    /// from the holders known before, so that each start comes to the same
+    /// one whichever group it finds free first (DISK 2.14).
+    fn named(&mut self, mut starts: Vec<(u64, String)>, group: (String, u16), me: u64) -> Option<u64> {
+        // A live holder that let a group go is about to stop.
+        if let Some(Table::Taking(Some(w))) = self.tables.get(&group.0).map(|t| &t[of(group.1)]) {
+            starts.retain(|(_, address)| *address != w.address);
+        }
+        if self.starts != starts || !self.named.contains_key(&group) {
+            let words: Vec<u64> = starts.iter().map(|s| s.0).collect();
+            // On their way to those named for them before.
+            let mut named = std::mem::take(&mut self.named);
+            named.retain(|_, word| words.contains(word));
+            let word = |at: &str| starts.iter().find(|(_, address)| address == at).map(|s| s.0);
+            let holder = |of: &(String, u16), t: &Table| match t {
+                Table::Held(h) if !h.watch.lost() => Some(Some(me)),
+                Table::Broken(_) | Table::Stopped(_) => None,
+                Table::Taking(Some(w)) if word(&w.address).is_some() => Some(word(&w.address)),
+                _ => Some(named.get(of).copied()),
+            };
+            let each = self.tables.iter().flat_map(|(name, t)| (0..).zip(t).map(|(g, t)| ((name.clone(), g), t)));
+            let more = share(&words, each.filter_map(|(of, t)| holder(&of, t).map(|h| (of, h))));
+            named.extend(more);
+            (self.starts, self.named) = (starts, named);
+        }
+        self.named.get(&group).copied()
+    }
 }
 
 /// The tables of one server start.
@@ -352,7 +389,9 @@ impl Tables {
         let mut st = self.state();
         st.full.remove(name);
         for (g, t) in groups {
-            st.unread.remove(&(String::from(name), g));
+            let group = (String::from(name), g);
+            st.unread.remove(&group);
+            st.named.remove(&group);
             if let Some(groups) = st.tables.get_mut(name) {
                 groups[of(g)] = t;
             }
@@ -373,14 +412,26 @@ impl Tables {
 
     /// What the take of group `g` of `name` waits for now, told to who waits.
     fn waits(&self, name: &str, g: u16, now: Option<Waits>) {
+        let group = (String::from(name), g);
+        // Another start holds it now: the share of all that its last holder
+        // left is worked out while that is known.
+        let was = self.holder(name, g);
+        if !was.is_empty() && now.as_ref().is_some_and(|w| !w.address.is_empty() && w.address != was) {
+            self.mine(name, g);
+        }
         let mut st = self.state();
+        if now.is_none() {
+            st.named.insert(group.clone(), self.takes.word);
+        } else {
+            st.named.remove(&group);
+        }
         match &now {
             // It waits for room until it is held, or a holder is met.
             None if st.full.contains_key(name) => return,
             Some(w) if !w.address.is_empty() => _ = st.full.remove(name),
             _ => {}
         }
-        let unread = st.unread.contains(&(String::from(name), g));
+        let unread = st.unread.contains(&group);
         let now = now.map(|w| Waits { follows: w.follows.filter(|_| !unread), ..w });
         // Made since this start read the root's ids, it is known by its
         // holder's `start` alone.
@@ -393,19 +444,33 @@ impl Tables {
         }
     }
 
+    /// Whether the share names this start for group `g` of `name`, which is
+    /// free (DISK 2.14).
+    fn mine(&self, name: &str, g: u16) -> bool {
+        let t = &self.takes;
+        // With no starts to read, whoever finds it free takes it.
+        let Ok(live) = live_starts(&*t.disk, &t.me, t.dials, &t.log()) else { return true };
+        let beside = live.into_iter().filter(|(_, h)| t.beside(&h.record));
+        let starts = beside.map(|(word, h)| (word, h.address)).collect();
+        let named = self.state().named(starts, (String::from(name), g), self.takes.word);
+        named.is_none_or(|word| word == self.takes.word)
+    }
+
     /// The takes of `name`'s groups, on its own thread, until none waits:
     /// each one's holder told while it waits, or that it waits for room, then
     /// what it came to.
     fn take(&self, name: &str) {
         let place = || self.feed.place();
         let waiting = |g: u16, now: Option<Waits>| self.waits(name, g, now);
+        let mine = |g: u16| self.mine(name, g);
+        let says = Says { own_from: &place, waiting: &waiting, mine: &mine };
         let mut pace = Pace::default();
         loop {
             let groups = self.taking(name);
             if groups.is_empty() {
                 return;
             }
-            match self.takes.take(name, &groups, &mut pace, &place, &waiting) {
+            match self.takes.take(name, &groups, &mut pace, says) {
                 Ok(None) => {}
                 Ok(Some(taken)) => self.taken(name, taken),
                 Err(Error::Disk(e)) if full(&e) => {
@@ -475,20 +540,14 @@ impl Tables {
         Ok(())
     }
 
-    /// Lets every group go (DISK 2.6): each hold's `let-go` line, with
-    /// `upto` the chain number where this start's own lines stop, each
-    /// flushed. The first error is given, once each hold was tried.
+    /// Lets every group go, with `upto` the chain number where this start's
+    /// own lines stop ([`Takes::let_go`]).
     ///
     /// # Errors
     /// The disk's error.
     pub fn let_go(&self, upto: u64) -> io::Result<()> {
-        let mut first = Ok(());
-        for held in self.all_held() {
-            let r = self.takes.let_go(&held.hold(), upto);
-            if first.is_ok() {
-                first = r;
-            }
-        }
-        first
+        let held = self.all_held();
+        let holds: Vec<_> = held.iter().map(|h| h.hold()).collect();
+        self.takes.let_go(holds.iter().map(|h| &**h), upto)
     }
 }

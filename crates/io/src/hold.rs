@@ -240,6 +240,20 @@ pub struct Waits {
     pub follows: Option<[u8; 16]>,
 }
 
+/// What a take asks of who runs it, and what it tells it.
+#[derive(Clone, Copy)]
+#[expect(missing_debug_implementations, reason = "its closures have none")]
+pub struct Says<'a> {
+    /// Where this start's own lines will begin, asked once the groups are
+    /// held ([`crate::journal::Feed::place`]).
+    pub own_from: &'a dyn Fn() -> Option<u64>,
+    /// What a group waits for; `None` once it is taken.
+    pub waiting: &'a dyn Fn(u16, Option<Waits>),
+    /// Whether the share names this start for a group that is free (DISK
+    /// 2.14).
+    pub mine: &'a dyn Fn(u16) -> bool,
+}
+
 /// A live start that holds a group, as a follower reads it (DISK 2.13).
 #[derive(Debug)]
 pub(crate) struct Standing {
@@ -373,10 +387,7 @@ impl Takes {
 
     /// Takes those of `groups` of `table` that are free (the module's page),
     /// one call a try: `None` when none was, after a wait at `pace`, which is
-    /// kept from call to call, or when the take was beaten. `waiting` is told
-    /// what each group waits for, and `None` once it is free. `own_from` gives
-    /// where this start's own lines will begin, asked once the groups are held
-    /// ([`crate::journal::Feed::place`]).
+    /// kept from call to call, or when the take was beaten.
     ///
     /// # Errors
     /// A refusal breaks these groups alone (DISK 2.3): `journal-unreadable`
@@ -384,33 +395,19 @@ impl Takes {
     /// record of a start that does not read; `group-tainted`, `dir-version`
     /// or `dir-condemned` for a log file read as boot judges it; `config`
     /// for two names in one folder. The disk's error stops the server.
-    pub fn take(
-        &self,
-        table: &str,
-        groups: &[u16],
-        pace: &mut Pace,
-        own_from: &dyn Fn() -> Option<u64>,
-        waiting: &dyn Fn(u16, Option<Waits>),
-    ) -> Result<Option<Taken>, Error> {
+    pub fn take(&self, table: &str, groups: &[u16], pace: &mut Pace, says: Says<'_>) -> Result<Option<Taken>, Error> {
         if own(table) {
             let why = format!("no table is named {table}: data/{table} is fero's own (DISK 2.1)");
             return Err(Refused::config(why).into());
         }
-        let taken = self.taking(table, groups, pace, own_from, waiting);
+        let taken = self.taking(table, groups, pace, says);
         if taken.is_err() {
             self.forget(table);
         }
         taken
     }
 
-    fn taking(
-        &self,
-        table: &str,
-        groups: &[u16],
-        pace: &mut Pace,
-        own_from: &dyn Fn() -> Option<u64>,
-        waiting: &dyn Fn(u16, Option<Waits>),
-    ) -> Result<Option<Taken>, Error> {
+    fn taking(&self, table: &str, groups: &[u16], pace: &mut Pace, says: Says<'_>) -> Result<Option<Taken>, Error> {
         // Again once beaten: a table's folder may be deleted under a wait,
         // which the try after it finds, or under these.
         if !std::mem::take(&mut pace.waited) && !(self.make(table)? && self.claim(table)?) {
@@ -429,12 +426,14 @@ impl Takes {
             }
         );
         let (mut made, mut place) = (Vec::new(), 1);
-        let tried = self.hold_free(table, groups, &mut made, waiting);
+        let tried = self.hold_free(table, groups, &mut made, pace, says);
         let stood = match tried {
-            Ok(Tried::Made) => own_from().ok_or_else(|| io::Error::other("the journal stopped").into()).and_then(|p| {
-                place = p;
-                self.stand(table, &made, place, early)
-            }),
+            Ok(Tried::Made) => {
+                (says.own_from)().ok_or_else(|| io::Error::other("the journal stopped").into()).and_then(|p| {
+                    place = p;
+                    self.stand(table, &made, place, early)
+                })
+            }
             _ => Ok(None),
         };
         if let Ok(Some(stood)) = stood {
@@ -446,9 +445,7 @@ impl Takes {
         }
         // Beaten or refused, it keeps no hold another take would wait for; it
         // wrote no line of the table from `place` on.
-        for m in &made {
-            self.end(&m.handle, m.end, place - 1)?;
-        }
+        self.end(made.iter().map(|m| (&m.handle, m.end)), place - 1)?;
         stood?;
         if let Tried::Waits(followed) = tried? {
             self.naps.wait(pace, followed, self.dials.poll_ns);
@@ -463,7 +460,8 @@ impl Takes {
         table: &str,
         groups: &[u16],
         made: &mut Vec<Made>,
-        waiting: &dyn Fn(u16, Option<Waits>),
+        pace: &mut Pace,
+        says: Says<'_>,
     ) -> Result<Tried, Error> {
         // Whether the table is taken whole (DISK 2.14): then group 1's holder
         // waits for nobody.
@@ -475,12 +473,15 @@ impl Takes {
             if whole && g > 0 && made.is_empty() {
                 // Who holds group 0 takes this one.
                 let w = self.holder(table, 0).map(|h| Waits { address: h.address, follows: None });
-                waiting(g, Some(w.unwrap_or_default()));
+                (says.waiting)(g, Some(w.unwrap_or_default()));
                 followed = false;
                 continue;
             }
-            match self.hold(table, g, whole, made, waiting)? {
-                Tried::Made => waiting(g, None),
+            match self.hold(table, g, whole, made, pace, says)? {
+                Tried::Made => {
+                    pace.held(g);
+                    (says.waiting)(g, None);
+                }
                 Tried::Beaten => return Ok(Tried::Beaten),
                 Tried::Waits(f) => followed &= f,
             }
@@ -573,14 +574,16 @@ impl Takes {
     }
 
     /// Step 1 for group `g`: its new hold, put in `made`. One of a table
-    /// taken `whole` after group 0's waits for no holder (DISK 2.14).
+    /// taken `whole` after group 0's waits for no holder, and no free group
+    /// of such a table for its turn (DISK 2.14).
     fn hold(
         &self,
         table: &str,
         g: u16,
         whole: bool,
         made: &mut Vec<Made>,
-        waiting: &dyn Fn(u16, Option<Waits>),
+        pace: &mut Pace,
+        says: Says<'_>,
     ) -> Result<Tried, Error> {
         let named = self.folder(table, g);
         loop {
@@ -596,11 +599,17 @@ impl Takes {
                         let s = self.standing(table, g).ok().flatten();
                         let follows = s.and_then(|_| self.kept(table));
                         let followed = follows.is_some();
-                        waiting(g, Some(Waits { address, follows }));
+                        pace.held(g);
+                        (says.waiting)(g, Some(Waits { address, follows }));
                         return Ok(Tried::Waits(followed));
                     }
                     Judged::Live(_) | Judged::Gone => {}
                 }
+            }
+            // Nobody's turn comes before a table is founded.
+            let shared = || !whole && self.kept(table).is_some();
+            if shared() && pace.turn(g) && !(says.mine)(g) {
+                return Ok(Tried::Waits(false));
             }
             // Beaten at group 0, it takes nothing from its new holder.
             if !self.looks(made.iter().map(|m| &m.eye))? {
@@ -1087,21 +1096,26 @@ impl Takes {
         Ok(open)
     }
 
-    /// Lets `h` go: `let-go <ns> upto=<chain>` after its line, flushed
-    /// (DISK 2.6).
+    /// Lets `holds` go: `let-go <ns> upto=<chain>` after the line of each,
+    /// then each flushed, so that none waits for another's flush (DISK 2.6).
+    /// The first error is given, once each was tried.
     ///
     /// # Errors
     /// The disk's error.
-    pub fn let_go(&self, h: &Hold, upto: u64) -> io::Result<()> {
-        self.end(&h.handle, h.end, upto)
+    pub fn let_go<'a, I>(&self, holds: I, upto: u64) -> io::Result<()>
+    where
+        I: IntoIterator<Item = &'a Hold, IntoIter: Clone>,
+    {
+        self.end(holds.into_iter().map(|h| (&h.handle, h.end)), upto)
     }
 
-    /// The let-go line of a hold's open file, written at `end`, its first
-    /// line's.
-    fn end(&self, h: &Handle, end: u64, upto: u64) -> io::Result<()> {
+    /// The let-go line of each open hold file, written at its first line's
+    /// end.
+    fn end<'a>(&self, holds: impl Iterator<Item = (&'a Handle, u64)> + Clone, upto: u64) -> io::Result<()> {
         let line = format!("let-go {} upto={upto}\n", clock::wall_ns());
-        self.disk.write_all_at(h, end, line.as_bytes())?;
-        self.disk.sync_data(h)
+        let written = holds.clone().map(|(h, end)| self.disk.write_all_at(h, end, line.as_bytes()));
+        let written = written.fold(Ok(()), io::Result::and);
+        holds.map(|(h, _)| self.disk.sync_data(h)).fold(written, io::Result::and)
     }
 }
 

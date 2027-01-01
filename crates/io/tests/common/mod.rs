@@ -32,7 +32,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use ::io::dir::{self, Files, Life, Opts};
-use ::io::hold::{Hold, Taken, Takes, Waits};
+use ::io::hold::{Hold, Says, Taken, Takes, Waits};
 use ::io::lease::{Dials, Error, OnLost};
 use ::io::naps::Pace;
 use ::io::reader::{JournalReader, Step};
@@ -76,9 +76,11 @@ pub fn take_table(
     waiting: &dyn Fn(Option<Waits>),
 ) -> Result<Taken, Error> {
     let (mut all, mut pace) = (Taken { holds: Vec::new(), logs: Vec::new() }, Pace::default());
+    let waiting = |_, w| waiting(w);
+    let says = Says { own_from, waiting: &waiting, mine: &|_| true };
     loop {
         let left: Vec<u16> = (0..2).filter(|g| all.holds.iter().all(|h| h.group != *g)).collect();
-        let Some(more) = t.take(table, &left, &mut pace, own_from, &|_, w| waiting(w))? else { continue };
+        let Some(more) = t.take(table, &left, &mut pace, says)? else { continue };
         for (h, l) in more.holds.into_iter().zip(more.logs) {
             let i = all.holds.partition_point(|o| o.group < h.group);
             all.holds.insert(i, h);

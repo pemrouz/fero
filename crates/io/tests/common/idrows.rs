@@ -400,9 +400,7 @@ fn an_ask_made_again_takes_the_place_of_the_one_that_waits() -> Result<(), Strin
     // Each told the holder, one at least.
     check!(matches!(answers(&two, 1)?[..], [Ok(Stored::Holder(9, _))]), "two is not told the holder");
     check!(matches!(answers(&one, 1)?[..], [Ok(Stored::Holder(..))]), "one is not told the holder");
-    for h in &held.holds {
-        o1.takes.let_go(h, 0).map_err(|e| e.to_string())?;
-    }
+    o1.takes.let_go(&held.holds, 0).map_err(|e| e.to_string())?;
     let done = |ends: &Ends| -> Result<Vec<u64>, String> {
         let mut got = Vec::new();
         while !matches!(got.last(), Some(50 | 9)) {
