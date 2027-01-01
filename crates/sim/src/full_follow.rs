@@ -68,7 +68,7 @@ impl Root {
 
     /// Whether `server` follows both groups of the table `id`, `name`, under
     /// its highest hold, and was given every line of them.
-    pub(crate) fn follows_all(&self, server: u32, id: [u8; 16], name: &str) -> bool {
+    fn follows_all(&self, server: u32, id: [u8; 16], name: &str) -> bool {
         let top = self.folders.get(name).and_then(|f| f.holds.last_key_value()).map(|(n, h)| (*n, h.ino));
         (0..2).all(|group| {
             let f = self.mine[ix(server)].follows.get(&Group { resource: id, group });
@@ -94,6 +94,15 @@ impl Root {
 }
 
 impl FullWorld {
+    /// Whether `server` follows both groups of `name` and knows committed
+    /// all that its holder does.
+    pub(crate) fn root_abreast(&self, server: u32, name: &str) -> bool {
+        let id = self.id(name);
+        let Some((_, holder)) = self.root.followed(name, server, self.now) else { return false };
+        let same = |g| self.hard_commit(server, id, g) == self.hard_commit(holder, id, g);
+        self.root.follows_all(server, id, name) && (0..2).all(same)
+    }
+
     /// The restore `r` of `thread` is of a table another live server holds:
     /// it goes on from the holder's lines. The one before it, of a copy
     /// closed since, ends.

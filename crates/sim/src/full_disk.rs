@@ -519,7 +519,7 @@ impl FullWorld {
         let k = ix(server);
         let ticks = flush_ticks(self.cfg.e01, self.seed, server, self.store[k].count());
         if let Some(covers) = self.store[k].ask(self.now, ticks) {
-            self.root_writes(server, covers);
+            self.root_writes(server);
             self.counters.flushes += 1;
             out.trace.u8(T_FLUSH);
             out.trace.varint(u64::from(server));
@@ -550,6 +550,7 @@ impl FullWorld {
         if self.root.on {
             self.root_looked(server);
             self.root_serve(server, self.now);
+            self.root_filed(server);
         }
         if self.store[k].again() || self.store[k].owed() {
             self.start_flush(server, out);

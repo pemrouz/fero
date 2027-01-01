@@ -1022,6 +1022,9 @@ impl FullWorld {
     /// look for: made at once when no flush is under way, else as it lands.
     pub(crate) fn root_wrote(&mut self, server: u32, thread: u32, rows: &[kernel::Row], flush: bool, looks: &[Group]) {
         let busy = self.store[ix(server)].flushing();
+        if !busy {
+            self.root_filed(server);
+        }
         let m = &mut self.root.mine[ix(server)];
         if flush {
             m.due[0].extend(rows.iter().map(|r| r.group.resource));
@@ -1035,11 +1038,17 @@ impl FullWorld {
         }
     }
 
-    /// A flush starts: what it covers is in the file.
-    pub(crate) fn root_writes(&mut self, server: u32, covers: u64) {
+    /// The rows handed out are in the file: the journal writes them as they
+    /// come, flushed or not, but for those that come during a flush.
+    pub(crate) fn root_filed(&mut self, server: u32) {
+        let r = &mut self.root;
+        r.starts[ix(r.live[ix(server)])].written = self.store[ix(server)].last();
+    }
+
+    /// A flush starts: its rows' tables are looked at as it lands.
+    pub(crate) fn root_writes(&mut self, server: u32) {
         let r = &mut self.root;
         if r.on {
-            r.starts[ix(r.live[ix(server)])].written = covers;
             let m = &mut r.mine[ix(server)];
             let due = core::mem::take(&mut m.due[0]);
             m.due[1].extend(due);
@@ -1229,7 +1238,7 @@ impl FullWorld {
                             return Some(format!("group {g} of {name}, held by server {k}, has no copy that leads"));
                         }
                     }
-                    Table::Taking(_) if self.root.follows_all(k, self.id(name), name) => {}
+                    Table::Taking(_) if self.root_abreast(k, name) => {}
                     Table::Taking(Take { holder: Some(a), .. })
                         if m.asks.iter().any(|w| w.ask.name == *name && w.told == Some(a)) => {}
                     t => return Some(format!("server {k}'s table {name} is {t:?}")),
