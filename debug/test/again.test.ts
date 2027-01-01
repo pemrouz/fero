@@ -140,6 +140,14 @@ test('a method on the root runs on too, and each of its own asks is answered', a
   assert.deepEqual([asked(early.now), early.lacks], [[[['coffee'], 'take', 1], [['milk'], { left: 5 }], 5], [['milk'], ['coffee']]])
 })
 
+test('a file that does not load says where it goes wrong', async () => {
+  write('part.ts', 'export const a = 1\nconst b = (\n')
+  const says = (name: string, text: string): Promise<unknown> => again(CALL, write(name, text)).then(() => null, (e: Error) => e.message.replaceAll(dir, ''))
+  assert.deepEqual(await Promise.all([says('wrong.ts', "import './part.ts'\n"), says('throws.ts', '\nthrow new Error(\'no key\')\n'), says('bare.ts', 'throw 7\n')]), [
+    '/wrong.ts threw before it opened orders: Expression expected, at /part.ts:2', '/throws.ts threw before it opened orders: no key, at /throws.ts:2:7', '/bare.ts threw before it opened orders: 7',
+  ])
+})
+
 /** What a file whose one method `pay` is `pay` makes of a call on o12 with these `steps`, or on the root. */
 const paying = async (steps: string, pay: string, on = '"row": ["o12"], '): Promise<Ran> => again(
   write(`paying-${++n}.case`, `{ "fero": "a saved call", "form": 1, "table": "orders", ${on}"method": "pay", "steps": [${steps}] }`),
@@ -239,7 +247,7 @@ test('a file that gives the call no code says why', async () => {
   const fero = `import { fero } from ${JSON.stringify(new URL('../../server/index.ts', import.meta.url).href)}\n`
   for (const [text, why] of [
     [`${fero}await fero('stock', { server: true })`, /opens no server of orders; it opened stock$/],
-    ['throw new Error(\'no key\')', /threw before it opened orders: no key$/],
+    ['throw new Error(\'no key\')', /threw before it opened orders: no key, at .*:1:7$/],
     [`${fero}await fero('orders', { server: true, rows: 'grouped' })`, /opens orders with other rows than the call had/],
     [`${fero}await fero('orders', { server: true, methods: 5 })`, /methods that is not an object/],
     ['process.exit(3)', /ended its process, with 3, before the call had run$/],

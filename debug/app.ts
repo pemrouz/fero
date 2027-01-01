@@ -15,6 +15,12 @@ const idle = (): unknown => new Proxy(() => {}, {
   apply: () => Object.assign(new Promise(() => {}), { [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => {}) }) }),
 })
 
+/** Where the app's own code is that an error is of, by its stack; '' where it has no place there. */
+const placeOf = (e: unknown): string => {
+  const at = e instanceof Error ? /^(?:.*[( ])?((?:file:|\/|[A-Za-z]:\\)[^()]*:\d+(?::\d+)?)\)?$/m.exec(e.stack ?? '')?.[1] : undefined
+  return at === undefined || at.startsWith(import.meta.url) ? '' : `, at ${at.startsWith('file:') ? fileURLToPath(at) : at}`
+}
+
 /** How long the app's file may take to open the resource, in ms. */
 const LONG = 30_000
 
@@ -44,6 +50,6 @@ export const appIn = (file: string, table: string, rows: Rows): Promise<App> => 
   import(pathToFileURL(file).href).then(() => { none(`opens no server of ${table}`) }, (e: unknown) => {
     // An open of another copy of fero comes to that one, which may start no server here.
     const other = e instanceof Error && e.name === 'FeroError' && !(e instanceof FeroError)
-    none(other ? `opens ${table} with another copy of fero than this one, ${fileURLToPath(new URL('..', import.meta.url))}` : `threw before it opened ${table}: ${e instanceof Error ? e.message : String(e)}`)
+    none(other ? `opens ${table} with another copy of fero than this one, ${fileURLToPath(new URL('..', import.meta.url))}` : `threw before it opened ${table}: ${e instanceof Error ? e.message : String(e)}${placeOf(e)}`)
   })
 })

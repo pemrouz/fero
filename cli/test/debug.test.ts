@@ -113,7 +113,7 @@ ${SAFE}`
   write('broken.ts', 'throw new Error(\'no \\x1b[31mred\\nhere\')\n')
   const NEEDS = '\n      Name the file your server starts from, as in run 3 --with server.ts.'
   assert.deepEqual(await again('run 2 --with stock.ts'), [1, '', `fero: stock.ts opens no server of orders; it opened shop, stock${NEEDS}`])
-  assert.deepEqual(await again('run 2 --with broken.ts'), [1, '', 'fero: broken.ts threw before it opened orders: no  [31mred here\n      Mend it, or name another file with --with.'])
+  assert.deepEqual(await again('run 2 --with broken.ts'), [1, '', 'fero: broken.ts threw before it opened orders: no  [31mred here, at broken.ts:1:7\n      Mend it, or name another file with --with.'])
   assert.deepEqual(await again('run 2 --with none.ts'), [2, '', `fero: there is no file none.ts${NEEDS}`])
 })
 
