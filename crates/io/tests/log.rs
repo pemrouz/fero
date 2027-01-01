@@ -46,7 +46,6 @@ mod common;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::net::TcpStream;
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -439,15 +438,20 @@ fn now_ms() -> u64 {
 /// (LOG.md pick 2).
 type Case = (&'static [&'static str], Start, Option<u64>, u64, Option<u64>);
 
-/// Whether server `s` says group 0 has `n` voters and no learner (call 4).
-fn grown(s: &Server, n: u8) -> bool {
+/// Whether `is` holds of some copy of a group 0 that server `s` says it has
+/// (call 4): its commit and applied indexes, its voters and its learners.
+fn group_0(s: &Server, is: impl Fn(u64, u64, &[u8]) -> bool) -> bool {
     let a = s.call(Call::Health(Room::new(1 << 16)));
     let room = a.room.expect("call 4 lends its room back");
-    let group = |body: &[u8]| body.get(16..18) == Some(&[0, 0]) && body.ends_with(&[n, 0]);
     let mut r = Reader::new(room.filled(a.line));
     while let (Ok(kind), Ok(len)) = (r.u8(), r.varint()) {
         let Ok(body) = r.take(len) else { break };
-        if kind == health::GROUP && group(body) {
+        if kind != health::GROUP || body.get(16..18) != Some(&[0, 0]) {
+            continue;
+        }
+        let mut f = Reader::new(&body[19..]);
+        let [_term, _leader, commit, applied] = [(); 4].map(|()| f.varint().unwrap());
+        if is(commit, applied, &body[body.len() - 2..]) {
             return true;
         }
     }
@@ -482,7 +486,7 @@ fn each_start(ring_cap: u64, n: u8) -> Result<(), String> {
         open(s, "orders");
     }
     let mut room = Room::new(1 << 20);
-    let ready = || leads(all[0]) && grown(all[0], n);
+    let ready = || leads(all[0]) && group_0(all[0], |_, _, members| members == [n, 0]);
     check!(turn_all(&all, &mut room, 30_000, ready), "server 0 leads groups of {n} voters");
     let id = common::scratch::founded(dirs[0].path(), "shop", "orders");
     let p = part(0);
@@ -500,8 +504,6 @@ fn each_start(ring_cap: u64, n: u8) -> Result<(), String> {
     ];
     let mut c = Client::new(&hosts[0]);
     let mut time = 0;
-    let applied = || all[0].stats().applied[0].load(Ordering::Acquire);
-    let before = applied();
     for (n, (row, path, v)) in (1u64..).zip(&writes) {
         let mut m = Vec::new();
         put(&mut m, n, &[&p, row[0]], path, v);
@@ -518,7 +520,8 @@ fn each_start(ring_cap: u64, n: u8) -> Result<(), String> {
     }
     // A leader answers once two of three disks hold a write, and applies it
     // once its own does, so now is the last write only from then on.
-    check!(turn_all(&all, &mut room, 10_000, || applied() >= before + 8), "server 0 has applied every write");
+    let behind = || group_0(all[0], |commit, applied, _| applied < commit);
+    check!(turn_all(&all, &mut room, 10_000, || !behind()), "server 0 has applied every write");
     let v = |q| Start::Version(Version::new(0, q).unwrap());
     let cases: [Case; 12] = [
         (&[], Start::Place, Some(4), 5, None),
