@@ -5,10 +5,10 @@ sweep base: seeds 1..1000, 1000 green, 0 red, 0 not run; 824.6 ms a seed (provis
   lapse: removed 1700, ended 381, told lapsed 580
   lease: lapsed 250, stopped 250, renewed late 0, answered late 0, renews told conflict 236; at 0: renewed late, answered late
   fresh: asked 72573, reached 31701, not 37526, another life's 0; at 0: another life's
-sweep solo: seeds 1..1000, 1000 green, 0 red, 0 not run; 84.2 ms a seed (provisional)
-  client reach: a 62, b 53, c 0, d 0, e 0; at 0: c, d, e
-  refused: conflict 276, no-leader 2778
-  handoffs: 1 92812, 2 0, 3 0, 4 32064, 5 15460, 6 0, 7 0, 8 14680, 9 0, 10 32064, 11 0, 12 93553, 13 0, 14 0, 15 0, 16 0, 17 0, 18 0, 19 0, 20 0, 21 0, 22 0, 23 0, 24 0, 25 93406, 26 15124, 27 0; at 0: 2, 3, 6, 7, 9, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 27
+sweep solo: seeds 1..1000, 1000 green, 0 red, 0 not run; 271.0 ms a seed (provisional)
+  client reach: a 82, b 68, c 0, d 0, e 0; at 0: c, d, e
+  refused: conflict 942, no-leader 3244
+  handoffs: 1 92725, 2 0, 3 0, 4 32000, 5 15465, 6 0, 7 0, 8 14696, 9 0, 10 32000, 11 0, 12 120831, 13 0, 14 0, 15 0, 16 0, 17 0, 18 0, 19 0, 20 0, 21 0, 22 0, 23 0, 24 0, 25 120671, 26 15117, 27 0, 28 0; at 0: 2, 3, 6, 7, 9, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 27, 28
   lapse: removed 0, ended 0, told lapsed 0; at 0: removed, ended, told lapsed
   lease: lapsed 0, stopped 0, renewed late 0, answered late 0, renews told conflict 0; at 0: lapsed, stopped, renewed late, answered late, renews told conflict
 sweep derive: seeds 1..1000, 1000 green, 0 red, 0 not run; 655.4 ms a seed (provisional)
