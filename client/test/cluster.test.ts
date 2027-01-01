@@ -128,11 +128,13 @@ test('a leader that died is not named again while the others still name it, and 
   s.check = layout(0)
   s.auto.writes = true
   s.refuse.delete('a')
-  s.pump()
-  s.tick(1_000)
-  s.pump()
+  // Its link's wait before it tries again has a drawn part, so time goes in small steps.
+  for (let i = 0; i < 60; i++) {
+    s.pump()
+    s.tick(50)
+    await settle()
+  }
   await w
-  await settle()
   assert.deepEqual(seen, ['a', null, 'a', null, 'c', 'a'])
 })
 
