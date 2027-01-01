@@ -177,16 +177,19 @@ const cameTo = (d: Did, under: readonly Step[], end: string | null): string[] =>
 
 /** An entry's call run again with the code in `file`. */
 export const ranText = (e: Entry, r: Ran, file: string, n: Number): string[] => {
-  // One whose server was over first came to no end, and one that throws where nothing catches it comes to none.
-  const cut = e.end === 'gone', then = cameTo(r.then, e.row, cut ? 'its server ended first' : ending(r.then))
-  const now = cameTo(r.now ?? r.then, e.row, r.threw === null ? ending(r.now ?? r.then) : null), both = [['then', then], ['now', now]] as const
+  const over = r.then.end !== null, now = r.now ?? r.then
+  const was = over ? ending(r.then) : e.end === 'gone' ? 'its server ended first' : e.end === null ? 'it has not ended yet' : ended(e, true)
+  const both = [['then', cameTo(r.then, e.row, was)], ['now', cameTo(now, e.row, now.end !== null ? ending(now) : r.threw === null ? 'it does not end' : null)]] as const
+  // One that had not ended did all it did then, and is run on.
+  const on = r.same && !over && r.now !== null && r.threw === null
+  const how = !r.same ? 'not the same' : over ? 'the same' : on && now.end !== null ? 'it comes to its end' : 'the same as far as it came'
   return [
-    `${n(e.at)}  ${asked(e)} on ${nameOf(e)}, again with ${file}: ${!r.same ? 'not the same' : cut && r.threw === null ? 'it comes to its end' : 'the same'}`,
-    ...(r.same && (!cut || r.threw !== null) ? [] : table(['', ''], both.flatMap(([when, all]) => all.map((l, i) => [i === 0 ? `  ${when}` : '', l]))).slice(1)),
-    ...(!r.same && then.join() === now.join() ? ['It came to the same, and read or asked something else on the way.'] : []),
+    `${n(e.at)}  ${asked(e)} on ${nameOf(e)}, again with ${file}: ${how}`,
+    ...(r.same && !on ? [] : table(['', ''], both.flatMap(([when, all]) => all.map((l, i) => [i === 0 ? `  ${when}` : '', l]))).slice(1)),
+    ...(!r.same && both[0][1].join() === both[1][1].join() ? [`The two read the same here. What differs first is ${r.differs}.`] : []),
     ...(r.threw === null ? [] : ['It threw where nothing caught it, which ends its server:', ...r.threw.split('\n').map((l) => `  ${l}`)]),
     ...r.lacks.map((k) => `It now reads ${k.join(' ')}, which it did not then. What was there is not known here, so it was told there is nothing.`),
-    ...(r.repeats ? [] : ['Two runs of it differ: it reads the clock or draws a number itself, and not through ctx.']),
+    ...(r.repeats ? [] : ['Two runs of it differ: it goes by something of its own, such as the clock, a random number or a count, and not by what ctx gives.']),
     ...(r.reached.length === 0 ? ['No row was changed, and nothing outside was reached.'] : ['No row was changed. It was stopped where it', ...r.reached.map((x) => `  ${x}`)]),
   ]
 }

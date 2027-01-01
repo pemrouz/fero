@@ -176,7 +176,7 @@ test('a row right after an entry, with the entry each field is from', () => {
 })
 
 test('a call run again says what it did then and does now, and nothing twice', () => {
-  const did = (d: Partial<Did>): Did => ({ changes: [], made: [], code: null, reason: null, returned: undefined, ...d })
+  const did = (d: Partial<Did>): Did => ({ changes: [], made: [], code: null, reason: null, returned: undefined, end: d.code === undefined ? 'done' : 'refused', ...d })
   const ran = (r: Partial<Ran>): Ran => ({ same: true, differs: null, then: did({}), now: null, repeats: true, lacks: [], reached: [], threw: null, ...r })
   const again = (e: Entry, r: Partial<Ran>): string[] => ranText(e, ran(r), 'server.ts', numbers()), SAFE = 'No row was changed, and nothing outside was reached.'
   const no = did({ code: 'threw', reason: 'only 1 left' }), sold = did({ changes: [change({ path: ['qty'], value: -4 })], returned: { left: -4 } })
@@ -188,30 +188,30 @@ test('a call run again says what it did then and does now, and nothing twice', (
     '        done, returned { "left": -4 }',
     SAFE,
   ])
-  assert.deepEqual(again(TOO_MANY, { same: false, then: no, now: no }).slice(1), [
-    '  then  refused: only 1 left', '  now   refused: only 1 left', 'It came to the same, and read or asked something else on the way.', SAFE,
+  assert.deepEqual(again(TOO_MANY, { same: false, differs: 'question 1: its write 1', then: no, now: no }).slice(1), [
+    '  then  refused: only 1 left', '  now   refused: only 1 left', 'The two read the same here. What differs first is question 1: its write 1.', SAFE,
   ])
 
   // What its code did beside its call.
   assert.deepEqual(again(SOLD, { lacks: [['o-9', 'qty']], repeats: false, reached: ['connects to api.example.com:443'] }).slice(1), [
     'It now reads o-9 qty, which it did not then. What was there is not known here, so it was told there is nothing.',
-    'Two runs of it differ: it reads the clock or draws a number itself, and not through ctx.',
+    'Two runs of it differ: it goes by something of its own, such as the clock, a random number or a count, and not by what ctx gives.',
     'No row was changed. It was stopped where it', '  connects to api.example.com:443',
   ])
 
   // A call that ended its server came to no end then, and comes to one once it is mended.
   const fatal = entry(3, { row: [], call: { method: 'pack', arg: undefined }, end: 'gone' }), asks = { ...did({}), row: ['o-1'], call: sell(1), end: 'done' as const }
-  const threw = 'Error: boom\n    at server.ts:3:9'
-  assert.deepEqual(again(fatal, { now: did({ made: [asks] }), threw }), [
-    '#1  pack() on orders, again with server.ts: the same', 'It threw where nothing caught it, which ends its server:', '  Error: boom', '      at server.ts:3:9', SAFE,
+  const threw = 'Error: boom\n    at server.ts:3:9', none = did({ end: null }), head = '#1  pack() on orders, again with server.ts:'
+  assert.deepEqual(again(fatal, { then: none, now: did({ made: [asks], end: null }), threw }), [
+    `${head} the same as far as it came`, 'It threw where nothing caught it, which ends its server:', '  Error: boom', '      at server.ts:3:9', SAFE,
   ])
-  assert.deepEqual(again(fatal, { now: did({ made: [asks], returned: 1 }) }), [
-    '#1  pack() on orders, again with server.ts: it comes to its end',
-    '  then  its server ended first',
-    '  now   asks o-1 sell(1): done',
-    '        done, returned 1',
-    SAFE,
-  ])
+  const sells = ['  now   asks o-1 sell(1): done', '        done, returned 1', SAFE]
+  assert.deepEqual(again(fatal, { then: none, now: did({ made: [asks], returned: 1 }) }), [`${head} it comes to its end`, '  then  its server ended first', ...sells])
+  // So did one that is still under way; and code that waits for what never comes has no end now.
+  const waits = { ...fatal, end: null }
+  assert.deepEqual(again(waits, { then: none, now: did({ made: [asks], returned: 1 }) }).slice(1), ['  then  it has not ended yet', ...sells])
+  assert.deepEqual(again(waits, { then: none, now: none }), [`${head} the same as far as it came`, '  then  it has not ended yet', '  now   it does not end', SAFE])
+  assert.deepEqual(again(SOLD, { same: false, then: did({ returned: 1 }), now: none }).slice(1, 3), ['  then  done, returned 1', '  now   it does not end'])
   // New code that throws so comes to no end now.
-  assert.deepEqual(again(SOLD, { same: false, then: did({ returned: 1 }), now: did({ made: [asks] }), threw }).slice(1, 4), ['  then  done, returned 1', '  now   asks o-1 sell(1): done', 'It threw where nothing caught it, which ends its server:'])
+  assert.deepEqual(again(SOLD, { same: false, then: did({ returned: 1 }), now: did({ made: [asks], end: null }), threw }).slice(1, 4), ['  then  done, returned 1', '  now   asks o-1 sell(1): done', 'It threw where nothing caught it, which ends its server:'])
 })

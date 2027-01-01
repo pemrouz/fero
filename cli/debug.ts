@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import readline from 'node:readline/promises'
 import type { Folders, Which } from '../debug/words.ts'
-import { FIRST, jsonOf, nearest } from '../server/config.ts'
+import { FIRST, KEEPS, inRun, jsonOf, mainIn, nearest } from '../server/config.ts'
 import { folderOf } from '../server/folder.ts'
 import { type Ask, Asked, type Command, Failed, type Words, flagsOf, read, usage } from './ask.ts'
 import { runs } from './door.ts'
@@ -58,16 +58,31 @@ const placeOf = async ([word = '', ...more]: readonly string[], as: string | und
   return { folder: folderOf(home, run), which: whichOf(mine === undefined ? word : word.slice(mine.length + 1), more) }
 }
 
-/** The file with the code a call is run again with: the one named, else the one that the run in `folder` was started with, else its project's `main`. */
+const NAME = 'Name the file your server starts from, as in run 3 --with server.ts.'
+
+/** What a file's text is, null where there is none. */
+const textIn = (file: string): string | null => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null)
+
+/** The file that the run in `folder` was started with, or, once it has ended, its project's main one. */
+const startOf = async (folder: string): Promise<string | null> => {
+  const dir = path.resolve(folder), run = path.basename(dir), home = path.resolve(dir, '../..'), its = jsonOf(textIn(path.join(home, KEEPS)))
+  const up = (await runs()).find((r) => r.run === run && (r.home === null ? r.project === inRun(String(its['project']), run) : r.home === its['folder']))
+  if (up?.home === null) throw new Failed(`${short(up.project)} is up and does not say which file it was started with`, NAME)
+  const main = mainIn(textIn(path.join(home, 'package.json')))
+  return up?.file ?? (main === null ? null : path.join(home, main))
+}
+
+/** The file with the code a call is run again with: the one named, else the one that the run was started with. */
 const codeOf = async (folder: string, named: string | undefined): Promise<string> => {
-  const dir = fs.realpathSync(folder), up = (await runs()).find((r) => r.home !== null && r.dir === dir)
-  const home = path.resolve(dir, '../..'), own = path.join(home, 'package.json')
-  const main = fs.existsSync(own) ? jsonOf(fs.readFileSync(own, 'utf8'))['main'] : undefined
-  const file = named ?? (up?.home != null ? up.file : typeof main === 'string' ? path.join(home, main) : undefined)
-  if (file === undefined) throw new Asked('which code is it to run with?', 'Name the file your server starts from, as in run 3 --with server.ts.')
-  if (!fs.existsSync(file)) throw new Asked(`there is no file ${file}`, 'Name the file your server starts from, as in run 3 --with server.ts.')
+  const file = named ?? await startOf(folder)
+  if (file === null) throw new Asked('which code is it to run with?', NAME)
+  if (!fs.existsSync(file)) throw new Asked(`there is no file ${file}`, NAME)
   return path.relative('', file)
 }
+
+/** What to do about a file that gave a call no code to run with, by what came of it. */
+const mend = (why: string): string =>
+  why.includes(' opens no server of ') ? NAME : why.includes(' another copy of fero ') ? 'Use the one your project has: npx fero debug.' : 'Mend it, or name another file with --with.'
 
 /** What ends a watch: how a person is told of it, and its coming. */
 interface Ends { readonly by: string, come(): Promise<unknown> }
@@ -139,7 +154,7 @@ class Session {
     const ran = await this.#of(word, (at) => this.#folders.run(at, file)).catch((e: unknown) => {
       if (!(e instanceof Error) || e instanceof Asked || e.name !== 'Error') throw e
       // What the app's file did, in a process of its own.
-      throw new Failed(e.message.replaceAll(path.resolve(file), file), 'Name the file your server starts from, as in run 3 --with server.ts.')
+      throw new Failed(e.message.replaceAll(path.resolve(file), file), mend(e.message))
     })
     this.#tell(ran, (a) => ranText(entry, a, file, this.#number))
   }
@@ -171,7 +186,7 @@ const WORDS: readonly Inside[] = [
 
 /** Does what one line asks, its words in quotes as one. */
 const obey = async (s: Session, line: string, ends: Ends): Promise<void> => {
-  const [name, ...words] = [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3] ?? '')
+  const [name, ...words] = [...line.matchAll(/(?:"[^"]*"|'[^']*'|\S)+/g)].map(([w]) => w.replace(/"([^"]*)"|'([^']*)'/g, '$1$2'))
   if (name === undefined) return
   const w = WORDS.find((x) => x.name === name)
   if (w === undefined) {
@@ -187,27 +202,37 @@ const SIGNAL: Ends = { by: 'Ctrl-C', come: () => Promise.race([once(process, 'SI
 /** Takes lines until Ctrl-D. What one could not do is said, and the next is waited for. */
 const prompt = async (s: Session): Promise<void> => {
   const asks = readline.createInterface({ input: process.stdin, output: process.stdout, prompt: '> ' }), lines = asks[Symbol.asyncIterator]()
-  /** The line that is waited for, by a watch too. */
+  let over = false, held = false
+  asks.once('close', () => { over = true })
+  /** The line that is waited for, until it is taken. */
   let next: Promise<IteratorResult<string>> | null = null
-  const line = (): Promise<IteratorResult<string>> => next ??= lines.next().finally(() => { next = null })
+  const line = (): Promise<IteratorResult<string>> => next ??= lines.next()
   const ends: Ends = {
     by: 'enter', come: async () => {
       const off = new AbortController()
-      await Promise.race([line(), once(asks, 'SIGINT', off)]).finally(() => { off.abort() })
+      const typed = await Promise.race([line(), once(asks, 'SIGINT', off).then(() => null)]).finally(() => { off.abort() })
+      // Enter alone ends the watch, and is done with; a word ends it, and is obeyed next.
+      if (typed?.value === '') next = null
+      else held = typed !== null
     },
   }
-  for (;;) {
-    asks.prompt()
-    const { done, value } = await line()
-    if (done === true) break
-    try {
-      s.more()
-      await obey(s, value, ends)
-    } catch (e) {
-      if (!(e instanceof Asked)) throw e
-      wrong(e.message, e.hint)
+  try {
+    for (;;) {
+      // Lines that were typed before Ctrl-D are still to come.
+      if (!over && !held) asks.prompt()
+      const { done, value } = await line()
+      next = null
+      held = false
+      if (done === true) break
+      try {
+        s.more()
+        await obey(s, value, ends)
+      } catch (e) {
+        if (!(e instanceof Asked)) throw e
+        wrong(e.message, e.hint)
+      }
     }
-  }
+  } finally { asks.close() }
   // Ctrl-D leaves the terminal on the prompt's own line.
   say('')
 }

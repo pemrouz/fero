@@ -75,8 +75,8 @@ test('a row\'s changes are read from the run\'s folder, while it is up and after
 
 test('a call is run again with the code as it is now, and a watch tells each entry once it has ended', { timeout: 60_000 }, async (t) => {
   const { fero, run, write, start } = await project(t)
-  write('server.ts', SERVER)
-  const up = run()
+  for (const file of ['server.ts', 'app.ts']) write(file, SERVER)
+  const up = run('app.ts')
   await fero('call', 'orders', 'o-1', 'fill', '2')
   await fero('call', 'orders', 'o-1', 'sell', '5')
   const again = async (...words: string[]): Promise<(string | number | null)[]> => {
@@ -84,7 +84,7 @@ test('a call is run again with the code as it is now, and a watch tells each ent
     return [code, out, err]
   }
   const SAFE = 'No row was changed, and nothing outside was reached.'
-  assert.deepEqual(await again('run 2'), [0, `#2  sell(5) on orders o-1, again with server.ts: the same\n${SAFE}`, ''], 'the file of the run that is up')
+  assert.deepEqual(await again('run 2'), [0, `#2  sell(5) on orders o-1, again with app.ts: the same\n${SAFE}`, ''], 'the file of the run that is up')
   write('mended.ts', SERVER.replace('qty < n', 'qty < n && n < 5'))
   const MENDED = `#2  sell(5) on orders o-1, again with mended.ts: not the same
   then  refused: only 2 left
@@ -108,10 +108,12 @@ ${SAFE}`
 
   up.child.kill('SIGINT')
   await up.code
-  assert.deepEqual((await again('run 2'))[0], 0, 'the main file of package.json, once the run has ended')
+  assert.match((await again('run 2'))[1] as string, /again with server\.ts: the same\n/, 'the main file of package.json, once the run has ended')
   write('stock.ts', SERVER.replaceAll("'orders'", "'shop'"))
+  write('broken.ts', 'throw new Error(\'no \\x1b[31mred\\nhere\')\n')
   const NEEDS = '\n      Name the file your server starts from, as in run 3 --with server.ts.'
   assert.deepEqual(await again('run 2 --with stock.ts'), [1, '', `fero: stock.ts opens no server of orders; it opened shop, stock${NEEDS}`])
+  assert.deepEqual(await again('run 2 --with broken.ts'), [1, '', 'fero: broken.ts threw before it opened orders: no  [31mred here\n      Mend it, or name another file with --with.'])
   assert.deepEqual(await again('run 2 --with none.ts'), [2, '', `fero: there is no file none.ts${NEEDS}`])
 })
 
@@ -157,6 +159,10 @@ test('at a keyboard it takes words until Ctrl-D, and goes on after a wrong one',
   await says('#3', watched)
   await type('', '> ')
   await type('show 3', '#3  sell(6)')
+  await type('watch', 'enter stops it')
+  await type('row 1', 'before it: no row')
+  await type('run 1 --with="none of it.ts"', 'there is no file none of it.ts')
+  await type('watch', 'enter stops it')
   child.stdin.end('\x04')
   assert.equal(await ended, 0, out)
   assert.ok(out.endsWith('\n'), 'and the shell has a line of its own')

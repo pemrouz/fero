@@ -762,6 +762,12 @@ export interface CommandConfig {
   readonly home: { readonly folder: string, readonly project: string, readonly main: string | null } | null
 }
 
+/** The file a package.json's text names as its `main`, or null. */
+export const mainIn = (text: string | null): string | null => {
+  const { main } = jsonOf(text)
+  return typeof main === 'string' && main.trim() !== '' ? main.trim() : null
+}
+
 /** The process keys a command needs, each read and checked when a layer holds it. */
 export const commandConfig = (sources?: Sources): CommandConfig | FeroError => {
   const s = sources ?? sourcesFor(false)
@@ -769,8 +775,7 @@ export const commandConfig = (sources?: Sources): CommandConfig | FeroError => {
   if (read instanceof FeroError) return read
   const got: Record<string, unknown> = { home: null }
   if (s !== null && read !== null && read.own !== null) {
-    const { main } = jsonOf(read.own.text)
-    got['home'] = { folder: s.real(read.own.folder), project: read.own.project(), main: typeof main === 'string' && main.trim() !== '' ? main.trim() : null }
+    got['home'] = { folder: s.real(read.own.folder), project: read.own.project(), main: mainIn(read.own.text) }
   }
   for (const key of ['project', 'run', 'hosts', 'rendezvous']) {
     const v = named(key, read, {}, '')

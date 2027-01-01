@@ -131,13 +131,14 @@ export const stepsOf = (call: Call, server: string | null, moved: (t: Try, next:
   ...triesOf(call).map((t, i, all) => ({ what: 'try' as const, server, time: null, n: i + 1, ...t, moved: moved(t, all[i + 1]) })),
 ]
 
-/** What a call came to: what it changed, what it asked where it was on the whole table, and how it ended. */
-export interface Did extends End { readonly changes: readonly Change[], readonly made: readonly Made[] }
+/** What a call came to: what it changed, what it asked where it was on the whole table, and how it ended; `end` is null where it came to none. */
+export interface Did extends End { readonly changes: readonly Change[], readonly made: readonly Made[], readonly end: 'done' | 'refused' | null }
 
 /** What `call` came to. No change says its version: a call run again has others. */
 export const didOf = (call: Call): Did => {
   const last = triesOf(call).at(-1), ends = call.turns.flatMap((t) => t.did.flatMap((d) => (d.kind === 'end' ? [d.end] : d.kind === 'question' && d.question.end !== null ? [d.question.end] : [])))
   const made = madeBy(call).map((m) => ({ ...m, changes: m.changes.map((c) => ({ ...c, version: null })) })), end = ends.at(-1)
-  if (last === undefined) return { changes: [], made, ...(end === undefined ? DONE : endOf(end.code, end.value)) }
-  return { changes: last.end === 'stands' ? last.changes : [], made, code: last.code, reason: last.reason, returned: last.end === 'stands' ? end?.value : undefined }
+  if (last === undefined) return { changes: [], made, ...(end === undefined ? { ...DONE, end: null } : { ...endOf(end.code, end.value), end: end.code === 0 ? 'done' : 'refused' }) }
+  const { code, reason } = last, stands = last.end === 'stands'
+  return { changes: stands ? last.changes : [], made, code, reason, returned: stands ? end?.value : undefined, end: stands ? 'done' : last.end === 'refused' ? 'refused' : null }
 }

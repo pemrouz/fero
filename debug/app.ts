@@ -1,6 +1,6 @@
 // The methods and the check an app's own file gives a resource (debug/DESIGN.md 2.4): the file is
 // loaded as it is, and its opens are taken here before any server starts.
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { FeroError } from '../client/src/error.ts'
 import { depthOf } from '../client/src/shape.ts'
 import type { Rows } from '../client/src/shape.ts'
@@ -37,5 +37,9 @@ export const appIn = (file: string, table: string, rows: Rows): Promise<App> => 
   }
   // An open is given to `first` before it reads anything else of its stage.
   setStage({ names: new Set<string>(), first } as unknown as Stage)
-  import(pathToFileURL(file).href).then(() => { none(`opens no server of ${table}`) }, (e: unknown) => { none(`threw before it opened ${table}: ${e instanceof Error ? e.message : String(e)}`) })
+  import(pathToFileURL(file).href).then(() => { none(`opens no server of ${table}`) }, (e: unknown) => {
+    // An open of another copy of fero comes to that one, which may start no server here.
+    const other = e instanceof Error && e.name === 'FeroError' && !(e instanceof FeroError)
+    none(other ? `opens ${table} with another copy of fero than this one, ${fileURLToPath(new URL('..', import.meta.url))}` : `threw before it opened ${table}: ${e instanceof Error ? e.message : String(e)}`)
+  })
 })
