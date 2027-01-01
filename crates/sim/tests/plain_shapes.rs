@@ -1004,7 +1004,7 @@ fn a_question_bent_past_one_law_is_refused_by_name() {
         // A code SHAPES 11.7 does not name: past a block's last name, and
         // past every block. Any code it names is good, with no write.
         let end = |code| Question { end: Some((code, Value::Null)), writes: vec![], reads: vec![], ..q.clone() };
-        [27, 61, 147, 255].into_iter().for_each(|code| refused(end(code), Refused::BadHand, &name));
+        [27, 61, 148, 255].into_iter().for_each(|code| refused(end(code), Refused::BadHand, &name));
         assert!(CODES.iter().all(|(code, _)| question_fault(&end(*code)).is_none()), "{name}: a named code");
         // A write beside a code, and a marked write.
         let c = Change { ty: Type::Remove, rows: vec![Step::Number(7)], path: vec![], at: None, value: None };
@@ -1052,7 +1052,7 @@ fn the_refusal_codes_are_the_ones_shapes_11_7_names() {
         blocks += 1;
     }
     assert_eq!(blocks, 7, "SHAPES 11.7 has seven blocks");
-    assert!(section.contains("77 names. 0 means \"done\"."), "SHAPES 11.7's count of names");
+    assert!(section.contains("78 names. 0 means \"done\"."), "SHAPES 11.7's count of names");
     let list: Vec<(u8, String)> = CODES.iter().map(|(number, name)| (*number, (*name).to_string())).collect();
     assert_eq!(list, named, "the plain codec's codes are not SHAPES 11.7's");
     // The numbers rise, so no code is there twice, and 0 is no refusal.

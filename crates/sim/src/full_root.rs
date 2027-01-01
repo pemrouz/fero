@@ -42,7 +42,7 @@ use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use kernel::found::{Dir, Held as Home};
-use kernel::opens::{StoreAsk, CREATE, GIVE, KEEP, WRITE};
+use kernel::opens::{StoreAsk, CREATE, GIVE, KEEP, LOOK, WRITE};
 use kernel::Back;
 use rule::rule;
 use wire::tape::{put_hand, Group, Hand};
@@ -1075,10 +1075,16 @@ impl FullWorld {
 
     /// A step's store asks, as `io`'s store thread takes them: one for a
     /// group that was open there, lost or given, waits for every row its
-    /// thread handed out to be flushed, and asks that flush (2.4).
+    /// thread handed out to be flushed, and asks that flush (2.4). No table
+    /// here closes alone or is dropped, so a look finds none marked gone.
     pub(crate) fn root_asks(&mut self, server: u32, thread: u32, asks: &mut Vec<StoreAsk>, out: &mut Out<'_, Msg>) {
         let last = self.servers[ix(server)].lives.last().and_then(|l| l[ix(thread)].chains.last().copied());
         for ask in asks.drain(..) {
+            if ask.form == LOOK {
+                let t = &mut self.servers[ix(server)].threads[ix(thread)];
+                t.queue.push_back(In::Store { resource: ask.resource, form: LOOK, id: [0; 16] });
+                continue;
+            }
             assert!(ask.form <= GIVE, "sim: no table of the shared root closes alone, or is dropped");
             let node = &self.servers[ix(server)].threads[ix(thread)].node;
             let open = ask.form == GIVE || node.id(ask.resource).is_some() && ask.form == WRITE;

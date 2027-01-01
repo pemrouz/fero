@@ -6,7 +6,7 @@
 /// the page's table, 77 in all. 0 is not among them: it means done.
 /// `tests/plain_shapes.rs` reads the page's table and holds this list to
 /// it.
-pub const CODES: [(u8, &str); 77] = [
+pub const CODES: [(u8, &str); 78] = [
     // 1 to 49: fix the call.
     (1, "invalid-key"),
     (2, "unencodable"),
@@ -91,6 +91,7 @@ pub const CODES: [(u8, &str); 77] = [
     (144, "gap"),
     (145, "stale-attempt"),
     (146, "empty"),
+    (147, "dropped"),
 ];
 
 /// The name SHAPES 11.7 gives a refusal code, if it names it.
