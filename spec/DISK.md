@@ -152,15 +152,34 @@ A save writes a group's rows, as they stood at one index, to one file. A take th
 
 Lines the rows stand for stay named, and an older rows file stays, until the deletes (2.8) are built: a reader below the ring and a copy behind still read them.
 
-### 2.8 Deleting a log file
+### 2.8 Deleting old changes
 
-In this order, all of them:
-1. The file is an older one of this start's own, or one of a server start whose process is **gone**. Hung is not gone.
-2. For every group, its highest hold has a `start`, and that `start` names no range in the file. A hold with no `start` yet means a taker is reading: keep the file.
-3. No recording points into it (`input-recorder.4`); a log file stays while its server start's recording is there, and the tidying of `runs/` by size counts both.
-4. No reader, pin or history window of a group in this server still reads it (`tier.10`).
+No row goes by this, only how it came to be. Nothing is deleted yet: how long changes are kept when an app says nothing is an open point (7).
 
-*(Modelled: `Share.tla`, one computer, two groups, two or three servers, takes at any moment, kills, hangs, two log files each, saves and late deletes: finished clean at 1,306,703 and 400,031 states. Deleting a hung server's file loses a write in 9 steps; deleting while a taker reads, in 15.)* A table nobody opens would keep old files for ever, so the server that tidies takes such a group, saves it and lets it go; that needs no app code.
+**The window.** A resource's `history` says how far back its changes can be read: a time, `'all'`, or nothing said. A group keeps the newest of its saves (2.7) whose last row is as old as the window, its **base**, and every line past the base's mark. So a read of the past finds each change in the window, and the rows as they stood where it begins. A group with no save that old keeps every line it has, so a small app keeps more than it asked: no save is made before a server has logged 64 MiB.
+
+**The saves between.** Of the saves past the base, one stays for each eighth of the window, and the newest. So there are ten at most, the base moves on by an eighth at a time, and a read of the past has one near to start from. Of a resource that keeps all, none goes.
+
+**A short disk.** What a resource asked for by name is a promise: its changes stay, and writes are refused once the disk is full (HEAL 2.11). Where it said nothing, the window gives way first: when the disk's free room is short, the base becomes the next save on, one at a time, as far as the newest. The server says so once, in one line with the time its changes now begin at.
+
+**In this order**, for each group this start holds. The saver's thread does it after a save, and every hour for a group at rest, since its base moves on with time alone:
+1. Its `start` is written again, whole, as a save writes it (2.7): its ranges begin past the base's mark.
+2. A look finds its hold still the highest (2.5). If not, nothing more: the next holder read a `start` of this one's, the new or the old, and both stand.
+3. Its rows files below the base go, and those no eighth keeps; and the holds, `start`s and side files of holds below its own, lowest first and never the highest (`dir-lease.18`).
+4. A log file goes, in this order, all of them:
+   1. It is an older one of this start's own, or one of a server start whose process is **gone**. Hung is not gone.
+   2. For every group of the root, its highest hold has a `start`, and that `start` names no line in the file. A hold with no `start` yet means a taker is reading: keep the file.
+   3. No recording points into it (`input-recorder.4`); a log file stays while its server start's recording is there, and the tidying of `runs/` by size counts both.
+   4. A start with no log file left loses its record last.
+
+*(Modelled: `Share.tla`, one computer, two groups, two or three servers, takes at any moment, kills, hangs, two log files each, saves and late deletes: finished clean at 1,306,703 and 400,031 states. Deleting a hung server's file loses a write in 9 steps; deleting while a taker reads, in 15.)*
+
+**A table nobody opens** would keep old files for ever. So a server that finds only such a table's lines in a file it would delete takes the group, saves it and lets it go; that needs no app code.
+
+**Who still reads.**
+- *A reader of changes below the base* ends `expired` (`subscribe.8`), with the first place kept: what the log's start is there is the base's index, and each slot's last change under it is in the base's head (SHAPES 9). A read of the past below it is refused `expired` the same way, and one inside the window starts from the nearest save below it ([PAST.md](PAST.md), `past-reader.1`).
+- *A reader under way* holds its file open, so the bytes stay until it is done. One that then finds the next file gone reads the group's `start` again, as a take does (2.3), and goes on from there or ends `expired`.
+- *A follower* (2.13) that finds a file gone, or a rows file, starts again from the `start` its holder wrote since. One that took the group meanwhile reads from the later of its place and the newest save's mark, and asks for no line below.
 
 **Room never written** goes back to the disk, and nothing is deleted for it. A start reserves its log files at full size before it uses them (SHELL 2.3): the one it writes, the spare and the reserve, 192 MiB in all. A clean stop removes the last two and gives back the blocks of the first past its last row (`fallocate`, a hole with the size kept). After a kill the next start does so, beside its other work, for each log file whose writer is gone: the blocks past the last one ever written, which a reader passes over too. **The system says who is gone**, and no record does (2.2): a start takes a log file's hold (`flock`) before its first byte, and the system lets that go when the process closes the file or ends, and not while it only hangs. One that hung, or is in another container, looks dead by its record, and may write between the look for the last block and the blocks given back *(seen: answered writes went with them)*. Where a file system has no such holds, the room stays. Each file keeps its name, its size and every byte, so a reader, a take and a copy of the folder find what they would have found *(the builder's pick; the other ways were a small first file, each next one twice the last, which makes a busy start wait for more files, and a cut of the file, which `dir-lease.18` forbids)*. *(Measured: five starts of a server with 20 rows, two of them ended by a kill, leave 0.4 MB, and left 590 MB before.)*
 
@@ -354,3 +373,4 @@ The `dir-lease` family is said again of holds, in place: `.1` (a hold made in on
 2. How many groups a table starts with. Measure open time, memory and idle cost at 2, 6 and 12 groups a table, with ten tables open. If 6 costs little it is the builder's pick, with a line to the owner; if it costs much, it is the owner's, with the numbers. The test world keeps 2, with one setting at 6.
 4. How several roots that one `hosts` list names found, once the store goes (2.9): only the root named first, or by an election. Before several machines.
 5. Two roots alone under one `project` (2.9): the directory of their `rendezvous` hears of both, and could tell a person, or refuse the second. Before several machines.
+6. How long changes are kept when an app says nothing (2.8). The owner's: a week while the disk has room, everything, or only what a restart needs. The code deletes nothing before it is answered.
