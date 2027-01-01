@@ -602,7 +602,7 @@ Not built yet: a bound on the notices the main thread has not taken. `row-store.
 
 Node's record of an input goes into its tape buffer before the step. After a step the kernel thread swaps a buffer of `hand` bytes or more for an empty one and sends it to the writer. A quiet thread's buffer goes at a tick, `age_ns` after the last hand, once it holds more than ticks, so a hard kill loses little of it. Buffers come back empty and ring no bell.
 
-Each kernel thread has its own files, `tape-<thread>-<n>` in the start's `runs/<time>/`, `n` the number of the file's first event in that thread's life. Each begins with SHAPES 6.2's header and holds whole events. A buffer is one positioned write, never flushed.
+Each kernel thread has its own files, `tape-<thread>-<n>` in the start's `runs/<time>/`, `n` the number of the file's first event in that thread's life. Each begins with SHAPES 6.2's header, and but for the first with what stood then ([RECORDER](RECORDER.md) 2.13), and holds whole events. A buffer is one positioned write, never flushed.
 
 | Dial (`tape::Dials`) | Value | What it sets |
 |---|---|---|

@@ -97,7 +97,7 @@ Every line call, meaning every call from JavaScript into the kernel, is an input
 - **Writes handed in are kept whole**, not by pointer: no journal holds them before the step that judges them.
 - **Clocks are inputs.** Nothing below the step reads a clock, so a replay needs none.
 - **Row numbers.** With several kernel threads, the flush mark and the pointers of kinds 1 and 25 use the thread's own row numbers, counted from 1 in its life. Kinds 6 and 21 use the journal's chain numbers.
-- Three kinds are no input: 17, the digest; 27, a seal held; and 30, what a line call gave (2.1). Kinds 2 and 7 have bytes, but nothing writes them yet. Kind 18 is retired: it is refused, and its number is not used again.
+- Three kinds are no input: 17, the digest; 27, a seal held; and 30, what a line call gave (2.1). Kind 31, what stood at a file's start (2.13), is no event at all: it is the file's own, and a life's files joined leave it out. Kinds 2 and 7 have bytes, but nothing writes them yet. Kind 18 is retired: it is refused, and its number is not used again.
 
 ### 2.3 Bulk bytes by reference
 
@@ -332,8 +332,8 @@ For each configuration it prints what the configuration does, its chaos in words
 Built in part. A replay begins at its life's start, and the window drops the oldest files first. So a server's recording stops being replayable once it has run past its window: 1 GiB held about a day of an idle server, and 3 to 20 minutes of one at 7,000 calls a second *(measured on the cloud box; [SKETCHES](SKETCHES.md) 3)*. Four steps, each of use alone:
 
 1. **Closed files are compressed**, off the kernel threads, and the window counts what they take then. Fast zstd made them 3 times smaller on an idle server and 6 on a busy one.
-2. **What the main thread was given goes on the front's tape.** *Built* (2.1). A call runs again from any place in the window, once step 3 gives its file what was open. A deriver does not yet: it needs the notices, which 2.1 leaves out.
-3. **Each file begins with what is open**: the links and who is on each, the resources with their numbers and layouts, and the groups led with their terms. So a file reads alone.
+2. **What the main thread was given goes on the front's tape.** *Built* (2.1). A call runs again from any place in the window. A deriver does not yet: it needs the notices, which 2.1 leaves out.
+3. **Each file begins with what stood** (kind 31). *Built.* It holds who is on each link and, on the front's tape, the open resources and how often the main thread had crossed the line. So a file reads alone: a call is found from the file it came up in, not from the life's start. The tape writer makes it from the events it writes, off every kernel thread.
 4. **A restart point**: now and then a kernel thread writes its Node out whole, all but the rows, which the log and the newest snapshot give ([HEAL](HEAL.md) 2.10), and a replay may begin there. Then OPS-11(d) holds for a life of any length. It waits for the healing stage's snapshots; the first three do not.
 
 Steps 1 to 3 are enough for a user's bug, which lies in their own code. Step 4 is for a bug in fero. Each new kind and field goes to SHAPES 10.4 first.
