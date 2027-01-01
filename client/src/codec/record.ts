@@ -26,7 +26,7 @@
 // whole-row set the leader stamps with a row's end has more-flags bit 0, field 12 after the
 // change, the end as a varint of milliseconds in writer time, not 0, and field 15 last, its
 // length, the ttl it came from, from 1 to 2^53 - 1 (BadTtl else, and for an end with no length
-// after it): the read keeps them in the tail, and `lengthOf` reads the length from there.
+// after it): the read keeps them in the tail.
 // An expiry (kind 3) has one form: change type 2,
 // no `at`, no mark and no more flags (BadKind else); its key with no field-path step, then its
 // reason, 1 ttl, 2 max, 3 where, 4 session (BadOutcome else). A record read from one carries
@@ -125,28 +125,6 @@ export type Body =
  * over. `reason` is there only on an expiry (kind 3), whose body is the remove of a whole row.
  */
 export interface LogRecord { seq: number, more: Uint8Array, body: Body, tail: Uint8Array, reason?: Reason }
-
-/**
- * Field 15, the length of a row's end, the ttl it came from, when more-flags bit 0 says it
- * follows: last in the tail, after fields 12 and 13. Null when the bit is clear; a record read
- * strictly has it.
- */
-export const lengthOf = (rec: LogRecord): number | null => {
-  const flags = rec.more.length === 0 ? 0 : rec.more[0] as number
-  if ((flags & MORE_EXPIRY) === 0) return null
-  try {
-    const r = new Reader(rec.tail)
-    r.varintOrBig()
-    if (flags & MORE_LOCK) {
-      readText(r)
-      readPosition(r)
-    }
-    const v = r.varintOrBig()
-    return v < SAFE_END ? v : null
-  } catch {
-    return null
-  }
-}
 
 /**
  * Field 13, the lock a write was taken under, when more-flags bit 2 says it follows: in the tail,
