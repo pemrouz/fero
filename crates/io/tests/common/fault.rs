@@ -159,6 +159,8 @@ impl Drop for Pause {
 
 #[derive(Debug)]
 struct Gate {
+    /// The one call it stops, by its number; else one of `ops` on `name`.
+    call: Option<u64>,
     ops: Vec<Op>,
     name: String,
     arrived: Sender<()>,
@@ -276,6 +278,8 @@ enum Undo {
     Remove(PathBuf),
     /// A folder made: removed, with what is in it.
     RemoveDir(PathBuf),
+    /// An empty folder removed: made again.
+    MakeDir(PathBuf),
     /// A name moved or removed: `from` moved back to `to`.
     Back { from: PathBuf, to: PathBuf },
 }
@@ -601,6 +605,7 @@ impl FaultDisk {
             let _ = match &c.undo {
                 Undo::Remove(p) => fs::remove_file(p),
                 Undo::RemoveDir(p) => fs::remove_dir_all(p),
+                Undo::MakeDir(p) => fs::create_dir(p),
                 Undo::Back { from, to } => fs::rename(from, to),
             };
         }
@@ -728,9 +733,20 @@ impl FaultDisk {
 
     /// Pauses the next call of one of `ops` on a name that matches.
     pub fn pause(&self, ops: &[Op], name: &str) -> Pause {
+        self.plant_pause(None, ops, name)
+    }
+
+    /// Pauses this process's call number `n` (as [`FaultDisk::calls`]
+    /// counts), whatever the call and its thread.
+    pub fn pause_at_call(&self, n: u64) -> Pause {
+        self.plant_pause(Some(n), &[], "")
+    }
+
+    fn plant_pause(&self, call: Option<u64>, ops: &[Op], name: &str) -> Pause {
         let (arrived_tx, arrived) = mpsc::channel();
         let (go, go_rx) = mpsc::channel();
-        lock(&self.gates).push(Gate { ops: ops.to_vec(), name: name.into(), arrived: arrived_tx, go: go_rx });
+        let gate = Gate { call, ops: ops.to_vec(), name: name.into(), arrived: arrived_tx, go: go_rx };
+        lock(&self.gates).push(gate);
         Pause { arrived, go }
     }
 
@@ -783,7 +799,7 @@ impl FaultDisk {
             Some((When::After, keep)) => *lock(&self.cut_after) = Some((thread::current().id(), keep)),
             None => {}
         }
-        self.gate(op, path);
+        self.gate(op, path, Some(number));
         let running = self.cutting.read().unwrap_or_else(PoisonError::into_inner);
         // A power cut while the call waited stopped this process too.
         if self.power.load(Ordering::Acquire) != self.born {
@@ -793,10 +809,14 @@ impl FaultDisk {
     }
 
     /// Waits in a pause planted for this call, until it is let go or 10 s.
-    fn gate(&self, op: Op, path: &Path) {
+    fn gate(&self, op: Op, path: &Path, number: Option<u64>) {
         let gate = {
             let mut gates = lock(&self.gates);
-            let at = gates.iter().position(|g| g.ops.contains(&op) && matches(path, &g.name));
+            let here = |g: &Gate| match g.call {
+                Some(_) => g.call == number,
+                None => g.ops.contains(&op) && matches(path, &g.name),
+            };
+            let at = gates.iter().position(here);
             at.map(|i| gates.remove(i))
         };
         if let Some(g) = gate {
@@ -969,10 +989,14 @@ impl Disk for FaultDisk {
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
         let call = self.enter(Op::Rename, from)?;
         // A rename over a name replaces it in one step: a cut before the
-        // folder's flush brings the old file back, kept by a link.
-        let mut kept = None;
+        // folder's flush brings the old file back, kept by a link. A folder
+        // moved to another one is back in its own.
+        let (mut kept, folder) = (None, fs::metadata(from).is_ok_and(|m| m.is_dir()));
         self.follow(|d| {
-            assert_eq!(parent(from), parent(to), "a cut follows renames within one folder only");
+            if folder {
+                return;
+            }
+            assert_eq!(parent(from), parent(to), "a cut follows a file's renames within one folder only");
             let k = d.stash.join(d.kept.to_string());
             d.kept += 1;
             if fs::hard_link(to, &k).is_ok() {
@@ -1010,6 +1034,15 @@ impl Disk for FaultDisk {
                 let _ = fs::remove_file(k);
             }
             _ => {}
+        }
+        self.leave(call, r)
+    }
+
+    fn remove_dir(&self, path: &Path) -> io::Result<()> {
+        let call = self.enter(Op::RemoveDir, path)?;
+        let r = self.real.remove_dir(path);
+        if r.is_ok() {
+            self.made(path, true, Undo::MakeDir);
         }
         self.leave(call, r)
     }
@@ -1083,7 +1116,7 @@ impl Disk for FaultDisk {
     /// call a fault or a cut is planted at, so it is not logged or counted.
     /// No numbered call: it changes nothing on the disk.
     fn free(&self, h: &Handle) -> io::Result<u64> {
-        self.gate(Op::Free, h.path());
+        self.gate(Op::Free, h.path(), None);
         if self.down() {
             return Err(crashed());
         }

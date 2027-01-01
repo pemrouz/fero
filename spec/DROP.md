@@ -38,16 +38,20 @@
 
 **The mark.** The store names a table's id by a file `id-<hash of the name>` in `objects/` (SHAPES 6.12). A drop makes `gone-<id>` beside it, empty, by exclusive create, flushed with the folder; one that is there already is this drop's or an earlier try's. The name's file stays. A founding reads the name's file, and while the id in it is marked goes to the next name in line, `id-<hash>.<that id>`, and creates there. So every step is a create that only one server can win, and nothing is ever taken away (`store-calls.1`). A dropped name costs two small files for good, until `objects/` itself goes (DISK 2.9).
 
-**The folder.** Once a server's close has let its holds go, its store thread frees the table:
+**The folder.** A server lets a dropped table go at its close, and the last of a folder's servers to do so frees it, on its store thread:
 
-1. It reads the id in the table's `start`. Another id: a newer table, so nothing is done.
-2. It waits for each group's hold to be let go, or its server to be gone, at most `settle.ms` (30 s): another server of this folder may still be closing its own group (DISK 2.14).
+1. It lets its own holds of the table go. An ask of the old id finds no table here from then on.
+2. It reads the id in the table's `start`. Another id, or none: a newer table, so nothing is done. A group that another live server holds (DISK 2.14): nothing is done either, since that server comes here at its own close.
 3. It renames `data/<table>/` to `data/#gone/<table>-<id>/` and flushes both folders. A rename onto a folder that holds something fails, and what was moved there is never emptied whole. So a table's folder moves once, and a second server that comes late moves nothing, not even a newer table.
-4. It makes the empty file `gone` in it. It removes the table's note, `#held/<table>`, if it holds this id. Then it deletes the groups' folders. The folder with its one empty file stays.
+4. It makes the empty file `gone` in it, then deletes the groups' folders. The folder with its one empty file stays.
+
+The table's note, `#held/<table>`, stays too. It says that a copy of that id must be there (DISK 2.9), which `#gone/` answers; the next table of the name writes its own over it. To delete it could take a newer table's.
 
 A log file is held back only by a `start` in a table's folder (DISK 2.8), so the lines of a dropped table hold nothing once its folder is gone; the file goes as any does.
 
-**At a start.** Each folder in `#gone/` with more in it than its one file is finished, from step 4. Each table whose id is marked, or has a folder in `#gone/`, and whose holder is not live, is freed from step 1, before its id is given to anyone. The listings of `data/` pass `#gone` by.
+**Whoever meets a marked id.** A take that finds the id of its table marked frees it as above, and then takes the name anew: the server that held it ended before it was done. A table open here, asked for again once lost or read for the first time, is told that it is gone, as by the last line.
+
+**At a start.** Each folder in `#gone/` with more in it than its one file is finished, from step 4. Each table whose id is marked is freed from step 1, before its id is given to anyone. The listings of `data/` pass `#gone` by.
 
 ## 5. A stop at each point
 
@@ -57,7 +61,7 @@ A log file is held back only by a `start` in a table's folder (DISK 2.8), so the
 | after **asked**, or **closed** in some groups | a table that refuses, in part or whole | each group's next leader, from its own records |
 | after the last **told**, before the mark | every door closed | the home's next leader makes the mark |
 | after the mark, before **gone** | a marked id | the home's next leader, whose mark is there already; or a start, which frees the table |
-| after **gone**, before the rename | as above | each server at its close, or its next start |
+| after **gone**, before the rename | as above | each server at its close or its next start, or the next open of the name |
 | after the rename | a folder in `#gone/` | the next start |
 
 An ask that had no answer is asked again, and finds the drop under way, or no such table, which is `done`.
@@ -81,7 +85,7 @@ Two forms of the store's ask are added to tape kind 5 (SHAPES 10.4): mark an id,
 Written before the code. Each is red with its rule off, or with the fault it names.
 
 - `crates/kernel/tests/drop.rs`, over one group and two, by hand: **D1** the order, line by line, with a thread for all and a thread a group; **D2** each door refuses a write, a call, a batch, a read and a subscription from its line on, at the log end and not at the apply, on a leader that won after the line was written too; **D3** a home leader lost at each point, and the next one carries on and writes no line twice that matters; **D4** asks at two servers, one drop, both answered; **D5** a copy saved and loaded in the middle knows where the drop is.
-- `crates/io/tests/drop.rs`, on a real folder: **F1** a drop, then the same name founded again: new id, no old row, the old folder gone, its note gone; **F2** a stop at each disk call of the mark, the rename and the deletes, then a start: the whole table, or none of it, and never one that is refused; **F3** two servers that free one table, one of them stopped between its look and its rename while the other frees it and a new table is founded: the new one keeps its folder; **F4** three folders and one store: the one that was down frees its copy at its start.
+- `crates/io/tests/drop.rs`, on a real folder: **F1** a drop, then the same name founded again: new id, no old row, the old folder gone, the note the new table's; **F2** a stop at each disk call of the mark, the rename and the deletes, then a start: the whole table, or none of it, and never one that is refused; **F3** two servers that free one table, one of them stopped between its look and its rename while the other frees it and a new table is founded: the new one keeps its folder; **F4** two folders and one store: the one that was down frees its copy at its start; **F5** an open of the name that a drop overtakes at each disk call of its take founds the name anew; **F6** two servers that share one folder's groups: the last to let go frees it; **F7** an ask of a dropped table's id is told that it is gone, whichever way it comes.
 - `client/test/drop.test.ts` and `server/test/drop.test.ts`: every line of section 3.
 - **The world `drop`** (SURFACE 5.1): clients that write, call and read a table that is dropped and founded again, under crashes and cuts, a home leader killed at each row of section 5. `no-done-after`: no ask of an old table is answered `done` once its drop has resolved. `no-old-row`: nothing read of the new table was written to the old one. `dropped-freed`: at the seed's end no server holds a dropped table's rows or files.
 - **SC-13's drop clause** (V5-64): from the ask to the last file gone, under `settle.ms`, read on a real server with 1,000 and 300,000 rows.

@@ -10,6 +10,7 @@ pub mod damage;
 pub mod drows;
 pub mod fault;
 pub mod frows;
+pub mod gonerows;
 pub mod grows;
 pub mod hrows;
 pub mod idrows;

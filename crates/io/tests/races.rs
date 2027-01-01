@@ -147,6 +147,7 @@ fn starter(w: &Arc<World>, dir: &Scratch, lives: &Mutex<[Lives; 2]>, pid: u32, s
             let takes = Takes {
                 disk,
                 root: dir.path().into(),
+                objects: dir.path().join("objects"),
                 word: life.word(),
                 member: life.member(),
                 me,
@@ -228,6 +229,7 @@ fn random_races_keep_every_life_in_order() {
         let takes = Takes {
             disk,
             root: dir.path().into(),
+            objects: dir.path().join("objects"),
             word: life.word(),
             member: life.member(),
             me,

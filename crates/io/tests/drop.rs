@@ -1,0 +1,47 @@
+//! A table dropped (spec/DROP.md 7): the rows of `common/gonerows.rs`, each a
+//! test here.
+
+mod common;
+
+/// Runs row `name` of the table.
+fn row(name: &str) {
+    let (_, r) = common::gonerows::GONE_ROWS.iter().find(|(n, _)| *n == name).expect("a row of the table");
+    if let Err(e) = r() {
+        panic!("{name}: {e}");
+    }
+}
+
+#[test]
+fn a_name_dropped_is_founded_again_with_a_new_id() {
+    row("a_name_dropped_is_founded_again_with_a_new_id");
+}
+
+#[test]
+fn an_ask_of_a_dropped_table_is_told_it_is_gone() {
+    row("an_ask_of_a_dropped_table_is_told_it_is_gone");
+}
+
+#[test]
+fn a_drop_stopped_at_any_call_leaves_the_whole_table_or_none() {
+    row("a_drop_stopped_at_any_call_leaves_the_whole_table_or_none");
+}
+
+#[test]
+fn a_start_that_hung_in_a_drop_moves_no_newer_table() {
+    row("a_start_that_hung_in_a_drop_moves_no_newer_table");
+}
+
+#[test]
+fn a_take_that_a_drop_overtakes_at_any_call_founds_the_name_anew() {
+    row("a_take_that_a_drop_overtakes_at_any_call_founds_the_name_anew");
+}
+
+#[test]
+fn the_last_start_to_hold_a_group_frees_the_table() {
+    row("the_last_start_to_hold_a_group_frees_the_table");
+}
+
+#[test]
+fn a_server_that_was_away_frees_its_copy_at_its_start() {
+    row("a_server_that_was_away_frees_its_copy_at_its_start");
+}

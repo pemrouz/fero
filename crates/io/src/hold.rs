@@ -44,7 +44,7 @@
 //! folder (2.1): a take of a folder this start holds for another table, or
 //! whose `start` names another table, is refused `config`, naming both.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -256,6 +256,8 @@ pub struct Takes {
     pub disk: Arc<dyn Disk>,
     /// The root.
     pub root: PathBuf,
+    /// The store's folder, where a table dropped is marked (`gone.rs`).
+    pub objects: PathBuf,
     /// This start's word.
     pub word: u64,
     /// The root's id.
@@ -270,8 +272,9 @@ pub struct Takes {
     /// The tables this start holds, by their folder's id: a folder is
     /// never taken for two (DISK 2.1).
     pub held: Arc<Mutex<Vec<(FileId, String)>>>,
-    /// The tables this start noted in `#held/`, or found there.
-    pub noted: Arc<Mutex<BTreeSet<String>>>,
+    /// The tables this start noted in `#held/`, or found there, and their
+    /// ids.
+    pub noted: Arc<Mutex<BTreeMap<String, [u8; 16]>>>,
     /// What its takes that wait are woken by.
     pub naps: Arc<Naps>,
 }
@@ -482,36 +485,43 @@ impl Takes {
 
     /// Notes for good that this root holds a copy of `table`, whose id is
     /// `id`: called before any copy of it opens here under that id (DISK
-    /// 2.9). The first note stands.
+    /// 2.9). A note of another id is of a table dropped since (`gone.rs`).
     ///
     /// # Errors
     /// The disk's error.
     fn remember(&self, table: &str, id: [u8; 16]) -> io::Result<()> {
-        if self.noted(table)? {
+        let note = self.noted_id(table)?;
+        if note == Some(id) {
             return Ok(());
         }
         let (d, data) = (&*self.disk, self.root.join(DATA));
         let held = data.join(HELD);
         make_dir(d, &held)?;
-        make_file(d, &self.note(table), self.word, &id, false)?;
-        self.seen().insert(String::from(table));
+        make_file(d, &self.note(table), self.word, &id, note.is_some())?;
+        self.seen().insert(String::from(table), id);
         d.sync_dir(&held)?;
         d.sync_dir(&data)
     }
 
     /// The tables noted here, as this start found or made the notes.
-    fn seen(&self) -> MutexGuard<'_, BTreeSet<String>> {
+    fn seen(&self) -> MutexGuard<'_, BTreeMap<String, [u8; 16]>> {
         self.noted.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Whether this root notes `table`, or did since this start: a delete
-    /// may take the note too. Then a group's folder with no hold or no
-    /// `start` was deleted, in part or whole. Off, no note is read.
+    /// Whether this root notes `table`, or did since this start. Then a
+    /// group's folder with no hold or no `start` was deleted, in part or
+    /// whole: but for a note of a table dropped, whose folder was moved.
     fn noted(&self, table: &str) -> io::Result<bool> {
-        if found(self.disk.file_id_of(&self.note(table)))?.is_some() {
-            self.seen().insert(String::from(table));
+        Ok(self.noted_id(table)?.map(|id| self.moved(table, id)).transpose()? == Some(false))
+    }
+
+    /// The id this root notes for `table`, or did since this start: a delete
+    /// may take the note too. Off, no note is read.
+    fn noted_id(&self, table: &str) -> io::Result<Option<[u8; 16]>> {
+        if let Some(note) = found(self.disk.read_small(&self.note(table)))? {
+            self.seen().insert(String::from(table), note.try_into().unwrap_or_default());
         }
-        Ok(rule!("disk-incarnation.2/note", self.seen().contains(table), off = false))
+        Ok(rule!("disk-incarnation.2/note", self.seen().get(table).copied(), off = None))
     }
 
     /// Makes `table`'s folder and its groups' where they are not there, and
@@ -526,7 +536,7 @@ impl Takes {
     fn make(&self, table: &str) -> Result<bool, Error> {
         let (d, data, own) = (&*self.disk, self.root.join(DATA), self.table(table));
         // Before the lists: another server may found the table meanwhile.
-        let noted = self.noted(table)?;
+        let noted = self.noted_id(table)?;
         let mut gone = None;
         for g in 0..2 {
             let folder = self.folder(table, g);
@@ -538,7 +548,8 @@ impl Takes {
             });
         }
         let Some(gone) = gone else { return Ok(true) };
-        if noted {
+        // Now, since a drop may have moved it after the note was read.
+        if noted.map(|id| self.moved(table, id)).transpose()? == Some(false) {
             let gone = if found(d.file_id_of(&own))?.is_some() { &gone } else { &own };
             return Err(missing(table, &gone.display().to_string()));
         }
@@ -1175,7 +1186,7 @@ fn let_go_of(disk: &dyn Disk, folder: &Path, m: u64) -> Result<Option<u64>, Erro
 
 /// `folder`'s newest `start`, read with no hold made; `None` for no such
 /// folder, or one with none yet.
-fn newest_in(disk: &dyn Disk, folder: &Path) -> io::Result<Option<Start>> {
+pub(crate) fn newest_in(disk: &dyn Disk, folder: &Path) -> io::Result<Option<Start>> {
     let names = match disk.list(folder) {
         Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => return Ok(None),
         names => names?,

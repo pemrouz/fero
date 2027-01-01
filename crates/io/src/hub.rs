@@ -75,6 +75,7 @@ use crate::names::Cluster;
 use crate::port::{Bell, Lane, PortBack, PortIn};
 use crate::reader::ReaderThread;
 use crate::room::Room;
+use crate::root::hex;
 use crate::server::{kernel_thread, node_of, DIGEST_EVERY};
 use crate::steps::StepTimes;
 use crate::tape::{Made, TapeWriter};
@@ -397,8 +398,7 @@ pub struct View {
 
 /// A group as a node record writes it: its resource's id and its number.
 fn named((id, g): ([u8; 16], u16)) -> String {
-    let hex: String = id.iter().map(|b| format!("{b:02x}")).collect();
-    format!("{hex}:{g}")
+    format!("{}:{g}", hex(&id))
 }
 
 /// What the front tells the hub, so the hub forgets a link's root calls in

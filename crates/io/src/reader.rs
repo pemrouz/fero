@@ -59,6 +59,7 @@ use crate::look::Told;
 use crate::parts::{self, BackRead};
 use crate::port::{Bell, PortIn, PortOut, Taker, Weigh};
 use crate::ranges::Reads;
+use crate::root::hex;
 use crate::saves::{Cursor, Run, SavedRows};
 use crate::share::Of;
 use crate::tables::{Held, Table, Tables};
@@ -202,9 +203,13 @@ impl JournalReader {
     /// here, is done.
     fn held(&self, of: Group) -> Result<(String, Arc<Held>), Not> {
         let (id, g) = (of.resource, of.group);
+        // A table dropped is held no more, whatever has its name by now.
+        if self.tables.gone(id) {
+            return Err(Not::Lost);
+        }
         let name = self.tables.name_of(id).ok_or_else(|| {
-            let id: String = id.iter().map(|b| format!("{b:02x}")).collect();
-            Not::Stop(Refused::journal_unreadable(format!("no table this server start opened has the id {id}")))
+            let why = format!("no table this server start opened has the id {}", hex(&id));
+            Not::Stop(Refused::journal_unreadable(why))
         })?;
         let wanted = self.tables.want(&name);
         wanted.map_err(|e| Not::Stop(Refused::dir_condemned(format!("the take of the table {name}: {e}"))))?;
@@ -287,6 +292,10 @@ impl JournalReader {
     pub fn restores(&self, asks: &[(&Restore, u64)]) -> Vec<Result<Option<Vec<Step>>, Refused>> {
         let mine = |r: &Restore, group: u16| {
             let of = Group { resource: r.resource, group };
+            // One this root held may have been dropped while it was not open
+            // here, or this server was away.
+            let looked = self.tables.is_gone(of.resource);
+            looked.map_err(|e| Not::Stop(Refused::dir_condemned(format!("the store: {e}"))))?;
             self.held(of).map(|(name, held)| Mine { of, anew: r.anew, name, held })
         };
         let all = |(r, _): &(&Restore, u64)| -> Result<Vec<Mine>, Not> {

@@ -47,7 +47,7 @@ use std::thread::{self, Thread};
 use std::time::Duration;
 
 use kernel::flow::Ask;
-use kernel::opens::{StoreAsk, GIVE, WRITE};
+use kernel::opens::{StoreAsk, FREE, GIVE, WRITE};
 use kernel::{Feed, HandTo, LogRead, Node, NodeIn, NodeOut, Restore, Tape};
 use rule::rule;
 use wire::tape::{Group, Hand};
@@ -1070,8 +1070,9 @@ impl Run {
             self.ask_logs();
         }
         for a in std::mem::take(&mut self.out.stores) {
-            // A table open here was lost, and is asked for again, or is given.
-            let lost = a.form == GIVE || a.form == WRITE && self.node.id(a.resource).is_some();
+            // A table open here was lost, and is asked for again, or is
+            // given; or one was dropped.
+            let lost = matches!(a.form, GIVE | FREE) || a.form == WRITE && self.node.id(a.resource).is_some();
             match rule!("dir-lease.16/place", lost, off = false) {
                 true => self.once_flushed(Held::Store(a)),
                 false => self.ask_store(a),

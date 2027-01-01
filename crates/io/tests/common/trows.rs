@@ -118,6 +118,7 @@ fn takes(root: &Path, word: u64, disk: Arc<dyn Disk>) -> Takes {
     Takes {
         disk,
         root: root.to_path_buf(),
+        objects: root.join("objects"),
         word,
         member: MEMBER,
         me,

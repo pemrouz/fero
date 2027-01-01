@@ -87,6 +87,7 @@ impl Opened {
         let me = life.lease().record().who.clone();
         let takes = Takes {
             disk,
+            objects: root.join("objects"),
             root,
             word: life.word(),
             member: life.member(),

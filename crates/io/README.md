@@ -27,6 +27,7 @@ Its design is [spec/SHELL.md](../../spec/SHELL.md); a number in brackets below i
 | `parts.rs` | a part of a group's log read from its files, for a read-back or a log reader: each file looked over once, with places to read on from |
 | `root.rs` | the root's tree: `data/`, `data/#log/`, the root's id, a start's `runs/` folder, and `read`, the root read with no server ([DISK](../../spec/DISK.md) 2.11) |
 | `store.rs` | the store thread's work: each ask answered from the table's `start` ([DISK](../../spec/DISK.md) 2.9); the store's exclusive create ([HEAL](../../spec/HEAL.md) 2.3); the store thread, which does each kernel thread's asks and answers them as tape kind 5 |
+| `gone.rs` | a dropped table ([DROP](../../spec/DROP.md) 4): its id marked in the store, its folder moved once and emptied, at a close or a start |
 | `tape.rs`, `stood.rs` | the tape writer thread, and what a later file begins with; `Made`, what a Node was made with; `Trace`, a root read back |
 | **The links** | |
 | `names.rs` | the members off `hosts`, their peer ids, and which of two dials |
@@ -124,6 +125,7 @@ A stopped server's dir, or a copy of a running one's, is a trace: `cargo run --r
 | `takes.rs` | the take as a library ([DISK](../../spec/DISK.md) 2.3): holds made, judged, beaten and let go, a `start` through a power cut, the read of what a `start` names and a missing file |
 | `holds.rs` | the disk form's rows ([DISK](../../spec/DISK.md) 5): servers sharing a root, the take killed and held up at each call, `data/` deleted under them, each order of the look and the deletes; and sweeps: a server's life stopped at its disk calls, each file harmed, a delete or a copy in any order |
 | `store.rs` | the store's rows: an id file and a create, with a power cut, a crash or a pause at each step; the thread's answers, each to the thread that asked |
+| `drop.rs` | a dropped table's files: a stop at each disk call, a start that hangs and wakes late, two starts on one folder |
 | `server.rs`, `line.rs` | one server's threads in this process; the same driven as the addon drives it |
 | `shared.rs` | the rows of several kernel threads again, on shared ones (`IO_GROUP_ROW=<name>` runs one) |
 | `three.rs`, `watch.rs` | three `bare` processes: leaders killed (`IO_THREE_SEED` is the seed); subscribers served by a follower |

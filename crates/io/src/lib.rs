@@ -29,6 +29,8 @@ pub mod disk;
 #[cfg(target_os = "linux")]
 mod follow;
 #[cfg(target_os = "linux")]
+mod gone;
+#[cfg(target_os = "linux")]
 pub mod hold;
 #[cfg(target_os = "linux")]
 pub mod hosts;

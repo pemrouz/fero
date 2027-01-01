@@ -13,6 +13,11 @@
 //!   folder flushed. The answer is the id the store holds after it; a kept
 //!   id in `start` answers kept with no create.
 //! - A keep: the id marked kept in each group's `start`.
+//! - A table dropped (spec/DROP.md 4, `gone.rs`): its id marked, looked for,
+//!   and its files freed, none of which waits for its table. Every other ask
+//!   looks first whether the id it is for is marked, and is answered as a
+//!   look is when it is; and a take that finds a marked id frees the table,
+//!   and takes the name anew.
 //! - [`StoreThread`]: the store thread, one a server, which answers each
 //!   kernel thread's asks once the table is taken, each to the thread that
 //!   asked, as tape kind 5 (SHAPES 10.4). While a take waits for a live
@@ -42,7 +47,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::thread::{self, Thread};
 
-use kernel::opens::{StoreAsk, CREATE, GIVE, KEEP, WRITE};
+use kernel::opens::{StoreAsk, CREATE, FREE, GIVE, KEEP, LOOK, MARK, WRITE};
 use rule::rule;
 use wire::file::Header;
 use wire::ids::{put_store_id, read_store_id, StoreId};
@@ -50,12 +55,12 @@ use wire::start::Table as Mark;
 
 use crate::dir::Files;
 use crate::disk::{found, Disk};
-use crate::hold::Waits;
+use crate::hold::{id_of, Waits};
 use crate::kthread::Halt;
 use crate::lease::live_now;
 use crate::port::{Bell, PortIn, Taker};
 use crate::refuse::Refused;
-use crate::root::{link, make_dir, word_name, LOG};
+use crate::root::{hex, link, make_dir, word_name, LOG};
 use crate::segment::{full, AGAIN};
 use crate::tables::{Held, Table, Tables};
 
@@ -86,7 +91,7 @@ impl From<io::Error> for Bad {
 /// A name's hash, as file names carry it.
 #[must_use]
 pub fn name_hash(project: &str, name: &str) -> String {
-    kernel::name_hash(project, name).iter().map(|b| format!("{b:02x}")).collect()
+    hex(&kernel::name_hash(project, name))
 }
 
 /// The store thread's state: the tables, this start's folder, the
@@ -98,8 +103,8 @@ pub struct Store {
     objects: PathBuf,
     project: String,
     made: u64,
-    /// Whether an ask waits for room.
-    full: bool,
+    /// Whether an ask waits for room, or for another server's close.
+    again: bool,
 }
 
 impl Store {
@@ -122,7 +127,7 @@ impl Store {
                 found(d.remove_file(&objects.join(&name)))?;
             }
         }
-        Ok(Store { tables, files, objects: objects.to_path_buf(), project: project.into(), made: 0, full: false })
+        Ok(Store { tables, files, objects: objects.to_path_buf(), project: project.into(), made: 0, again: false })
     }
 
     fn header(&self) -> Header {
@@ -130,7 +135,9 @@ impl Store {
     }
 
     /// The exclusive create of `name` with `id`: the id the store holds
-    /// after it, `id` itself when the name was free.
+    /// after it, `id` itself when the name was free. A name whose id is
+    /// marked gone is free again at the next name in line,
+    /// `id-<name hash>.<that id>`: no name is ever taken away.
     ///
     /// # Errors
     /// Another project's object or another name's; the disk's error.
@@ -139,7 +146,7 @@ impl Store {
         let object = StoreId { header: self.header(), project: &self.project, name, id };
         put_store_id(&mut bytes, &object);
         let hash = name_hash(&self.project, name);
-        let target = self.objects.join(format!("id-{hash}"));
+        let mut target = self.objects.join(format!("id-{hash}"));
         let d = self.files.disk();
         // `store-calls.1`: the object is whole before it is named. Off, it
         // is written under its own name, so a cut can leave it torn.
@@ -167,14 +174,21 @@ impl Store {
         drop(h);
         // `genesis-conditional-create.1`: the create takes only a free
         // name. Off, it is put over what the name held.
-        let linked = written.and_then(|()| {
-            rule!("genesis-conditional-create.1", link(d, &side, &target), off = d.rename(&side, &target))
+        let answer = written.map_err(Bad::from).and_then(|()| loop {
+            let linked = rule!("genesis-conditional-create.1", link(d, &side, &target), off = d.rename(&side, &target));
+            match linked {
+                Ok(()) => break Ok(id),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => break Err(e.into()),
+            }
+            let stored = self.stored(&target, name)?;
+            // `resource-drop.2`'s `io` site. Off, the name of a table dropped
+            // gives its id again.
+            if !rule!("resource-drop.2/name", self.tables.is_gone(stored)?, off = false) {
+                break Ok(stored);
+            }
+            target = self.objects.join(format!("id-{hash}.{}", hex(&stored)));
         });
-        let answer = match linked {
-            Ok(()) => Ok(id),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => self.stored(&target, name),
-            Err(e) => Err(e.into()),
-        };
         // The side name goes whatever the answer; the off form of `.1`
         // moved it already.
         found(d.remove_file(&side))?;
@@ -221,11 +235,6 @@ impl From<Bad> for io::Error {
             Bad::Project(why) | Bad::Collision(why) | Bad::Unread(why) => io::Error::other(why),
         }
     }
-}
-
-/// Bytes as lowercase hex digits.
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The word of a side name `id-<hash>.<member>.<word>.<n>` of member
@@ -385,14 +394,10 @@ fn serve(mut store: Store, rx: &Receiver<Asked>) {
         loop {
             match rx.try_recv() {
                 Ok(mut asked) => {
-                    let wanted = match asked.ask.form {
-                        GIVE => store.tables.give(&asked.ask.name, asked.group, asked.upto),
-                        _ => store.tables.want(&asked.ask.name),
-                    };
-                    if let Err(e) = wanted {
-                        return tell(&asked, Err(Bad::Disk(e).halt()));
-                    }
                     if asked.ask.form == GIVE {
+                        if let Err(e) = store.tables.give(&asked.ask.name, asked.group, asked.upto) {
+                            return tell(&asked, Err(Bad::Disk(e).halt()));
+                        }
                         asked.ask.form = WRITE;
                     }
                     wait(&mut waiting, asked);
@@ -411,7 +416,7 @@ fn serve(mut store: Store, rx: &Receiver<Asked>) {
         while k < waiting.len() {
             let w = &mut waiting[k];
             let ask = &w.asked.ask;
-            match store.step(ask, w.asked.group, &mut w.told) {
+            match store.step(&w.asked, &mut w.told) {
                 Step::Wait => k += 1,
                 Step::Told(address) => {
                     tell(&w.asked, Ok(Stored::Holder(ask.resource, address)));
@@ -419,6 +424,9 @@ fn serve(mut store: Store, rx: &Receiver<Asked>) {
                 }
                 Step::Broken => {
                     tell(&w.asked, Ok(Stored::Holder(ask.resource, String::new())));
+                    waiting.remove(k);
+                }
+                Step::Over => {
                     waiting.remove(k);
                 }
                 Step::Lost if ask.form == KEEP => {
@@ -440,7 +448,7 @@ fn serve(mut store: Store, rx: &Receiver<Asked>) {
                 }
             }
         }
-        match std::mem::take(&mut store.full) {
+        match std::mem::take(&mut store.again) {
             true => thread::park_timeout(AGAIN),
             false => thread::park(),
         }
@@ -456,56 +464,126 @@ enum Step {
     Told(String),
     /// Its table is lost.
     Lost,
+    /// Done, with no answer.
+    Over,
     /// Its table is broken, for the life of this start.
     Broken,
     /// Answered: the answer's form and id, or what stops the server.
     Done(Result<(u8, [u8; 16]), Bad>),
 }
 
+/// An ask waits for the live server at `address`, if one is known: told
+/// once each time it changes.
+fn holder(told: &mut Option<String>, address: Option<String>) -> Step {
+    if *told == address {
+        return Step::Wait;
+    }
+    told.clone_from(&address);
+    address.map_or(Step::Wait, Step::Told)
+}
+
 impl Store {
-    /// Ask `a` against group `g` of its table, as the take left it.
-    fn step(&mut self, a: &StoreAsk, g: u16, told: &mut Option<String>) -> Step {
+    /// Ask `w`, as far as its group's take has come.
+    fn step(&mut self, w: &Asked, told: &mut Option<String>) -> Step {
+        let (a, g) = (&w.ask, w.group);
+        if matches!(a.form, MARK | LOOK | FREE) {
+            return self.dropped(a, w.upto);
+        }
         let tables = Arc::clone(&self.tables);
+        match tables.is_gone(a.id) {
+            Ok(true) => return Step::Done(Ok((LOOK, a.id))),
+            looked => {
+                if let Err(e) = looked.and_then(|_| tables.want(&a.name)) {
+                    return Step::Done(Err(e.into()));
+                }
+            }
+        }
         let held = tables.with(&a.name, g, |t| {
             Err(match t {
                 Table::Taking(Some(Waits { follows: Some(id), .. })) => Step::Done(Ok((KEEP, *id))),
-                Table::Taking(w) => {
-                    let holder = w.as_ref().map(|w| w.address.clone());
-                    if *told == holder {
-                        Step::Wait
-                    } else {
-                        told.clone_from(&holder);
-                        holder.map_or(Step::Wait, Step::Told)
-                    }
-                }
+                Table::Taking(w) => holder(told, w.as_ref().map(|w| w.address.clone())),
                 Table::Broken(_) => Step::Broken,
                 Table::Stopped(r) => Step::Done(Err(Bad::Refused(r.clone()))),
                 Table::Lost => Step::Lost,
                 Table::Held(h) => return Ok(Arc::clone(h)),
             })
         });
-        let held = match held.unwrap_or(Err(Step::Wait)) {
-            Ok(held) => held,
+        let held = held.unwrap_or(Err(Step::Wait));
+        let named = match &held {
+            Ok(held) => id_of(held.hold().start.table),
+            Err(Step::Done(Ok((_, id)))) => Some(*id),
+            Err(_) => None,
+        };
+        match named.map_or(Ok(None), |id| self.freed(&a.name, id)) {
+            Ok(None) => {}
+            Ok(Some(address)) => return holder(told, address),
+            Err(e) => return self.failed(a, e.into(), told),
+        }
+        let done = match held {
+            Ok(held) => self.ask(a, &held),
             Err(step) => return step,
         };
-        let done = self.ask(a, &held).transpose();
-        let no_room = match &done {
-            Some(Err(Bad::Disk(e))) if full(e) => Some(e),
-            _ => None,
-        };
-        tables.full(&a.name, no_room);
-        if no_room.is_some() {
-            self.full = true;
-            if a.form == KEEP || told.as_deref() == Some("") {
-                return Step::Wait;
+        match done {
+            Ok(done) => {
+                tables.full(&a.name, None);
+                if let Some((_, id)) = &done {
+                    tables.note(*id, &a.name);
+                }
+                done.map_or(Step::Lost, |done| Step::Done(Ok(done)))
             }
-            *told = Some(String::new());
-            return Step::Told(String::new());
+            Err(e) => self.failed(a, e, told),
         }
-        if let Some(Ok((_, id))) = &done {
-            tables.note(*id, &a.name);
+    }
+
+    /// Ask `a` met `e`: it waits for room, told to an open, or the server
+    /// stops.
+    fn failed(&mut self, a: &StoreAsk, e: Bad, told: &mut Option<String>) -> Step {
+        match e {
+            Bad::Disk(e) if full(&e) => {
+                self.tables.full(&a.name, Some(&e));
+                self.again = true;
+                if a.form == KEEP {
+                    return Step::Wait;
+                }
+                holder(told, Some(String::new()))
+            }
+            e => Step::Done(Err(e)),
         }
-        done.map_or(Step::Lost, Step::Done)
+    }
+
+    /// Frees the table `name` once its id `id` is marked gone: its last
+    /// holder ended before it did. The name is taken anew, or waits for the
+    /// live start that holds a group of it still, by its address, `None`
+    /// when none is known. Nothing for a table not gone.
+    fn freed(&mut self, name: &str, id: [u8; 16]) -> io::Result<Option<Option<String>>> {
+        if !self.tables.is_gone(id)? {
+            return Ok(None);
+        }
+        let address = self.tables.free(name, id, 0)?;
+        match address {
+            Some(_) => self.again = true,
+            None => self.tables.want(name)?,
+        }
+        Ok(Some(address))
+    }
+
+    /// An ask of a table dropped: to mark it, to look whether it is marked,
+    /// or to free its files, with `upto` as for one given.
+    fn dropped(&mut self, a: &StoreAsk, upto: u64) -> Step {
+        let done = match a.form {
+            MARK => self.tables.takes().mark_gone(a.id).map(|()| Some(a.id)),
+            LOOK => self.tables.is_gone(a.id).map(|gone| Some(if gone { a.id } else { [0; 16] })),
+            // One that holds a group of it still frees it at its own close.
+            _ => self.tables.free(&a.name, a.id, upto).map(|_| None),
+        };
+        match done {
+            Ok(id) => id.map_or(Step::Over, |id| Step::Done(Ok((a.form, id)))),
+            Err(e) if full(&e) => {
+                self.again = true;
+                Step::Wait
+            }
+            Err(e) => Step::Done(Err(e.into())),
+        }
     }
 
     /// One ask of a kernel thread, of a group this start holds: the form and

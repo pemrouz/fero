@@ -53,6 +53,7 @@ impl Holding {
         let takes = Takes {
             disk,
             root: at.into(),
+            objects: Path::new(at).join("objects"),
             word: life.word(),
             member: life.member(),
             me,

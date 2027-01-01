@@ -182,6 +182,11 @@ pub trait Disk: Send + Sync + fmt::Debug {
     /// # Errors
     /// The system's error (`NotFound` when there is no such name).
     fn remove_file(&self, path: &Path) -> io::Result<()>;
+    /// Removes an empty folder.
+    ///
+    /// # Errors
+    /// The system's error (`NotFound` when there is no such folder).
+    fn remove_dir(&self, path: &Path) -> io::Result<()>;
     /// Makes a folder, its owner's alone.
     ///
     /// # Errors
@@ -427,6 +432,10 @@ impl Disk for RealDisk {
         fs::remove_file(path)
     }
 
+    fn remove_dir(&self, path: &Path) -> io::Result<()> {
+        fs::remove_dir(path)
+    }
+
     fn create_dir(&self, path: &Path) -> io::Result<()> {
         DirBuilder::new().mode(0o700).create(path)
     }
@@ -511,6 +520,7 @@ pub enum Op {
     HardLink,
     Rename,
     RemoveFile,
+    RemoveDir,
     CreateDir,
     SyncDir,
     List,
@@ -641,6 +651,10 @@ impl<F: Fn(Op, &Path) -> io::Result<()> + Send + Sync> Disk for Hooked<F> {
     fn remove_file(&self, path: &Path) -> io::Result<()> {
         (self.hook)(Op::RemoveFile, &shown(path))?;
         RealDisk.remove_file(path)
+    }
+    fn remove_dir(&self, path: &Path) -> io::Result<()> {
+        (self.hook)(Op::RemoveDir, &shown(path))?;
+        RealDisk.remove_dir(path)
     }
     fn create_dir(&self, path: &Path) -> io::Result<()> {
         (self.hook)(Op::CreateDir, &shown(path))?;

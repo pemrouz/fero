@@ -56,23 +56,28 @@ pub const ID_ROWS: &[(&str, Row)] = &[
     ("a_slow_disk_call_holds_up_no_look_at_rest", a_slow_disk_call_holds_up_no_look_at_rest),
 ];
 
-const ME: u32 = 4201;
-const NEXT: u32 = 4202;
-const OTHER: u32 = 4203;
-const C1: [u8; 16] = [0xc1; 16];
-const C2: [u8; 16] = [0xc2; 16];
+pub(super) const ME: u32 = 4201;
+pub(super) const NEXT: u32 = 4202;
+pub(super) const OTHER: u32 = 4203;
+pub(super) const C1: [u8; 16] = [0xc1; 16];
+pub(super) const C2: [u8; 16] = [0xc2; 16];
 
 /// A life of `dir` on `disk`, and its store at `objects`.
-fn life(disk: &Arc<FaultDisk>, dir: &Scratch, objects: &Scratch) -> Result<(Opened, Store), String> {
+pub(super) fn life(disk: &Arc<FaultDisk>, dir: &Scratch, objects: &Scratch) -> Result<(Opened, Store), String> {
     let (o, _, s) = life_of(disk, dir, objects)?;
     Ok((o, s))
 }
 
 /// The same, and its tables.
-fn life_of(disk: &Arc<FaultDisk>, dir: &Scratch, objects: &Scratch) -> Result<(Opened, Arc<Tables>, Store), String> {
+pub(super) fn life_of(
+    disk: &Arc<FaultDisk>,
+    dir: &Scratch,
+    objects: &Scratch,
+) -> Result<(Opened, Arc<Tables>, Store), String> {
     let life = open(disk, dir).map_err(|e| format!("not opened: {e}"))?;
     let d: Arc<dyn Disk> = Arc::clone(disk) as Arc<dyn Disk>;
-    let o = Opened::new(life, d, dir.path().to_path_buf(), 1);
+    let mut o = Opened::new(life, d, dir.path().to_path_buf(), 1);
+    o.takes.objects = objects.join("objects");
     // The journal gives its takes a place once its first file is named, and
     // goes: no row here writes a line.
     let feed = Journal::start(o.files(), Start { next: 1, ..Start::default() }, JD).map_err(|e| e.to_string())?.feed();
@@ -84,7 +89,11 @@ fn life_of(disk: &Arc<FaultDisk>, dir: &Scratch, objects: &Scratch) -> Result<(O
 }
 
 /// The same, with the store on its thread and one kernel thread's ends.
-fn thread_life(disk: &Arc<FaultDisk>, dir: &Scratch, objects: &Scratch) -> Result<(Opened, StoreThread, Ends), String> {
+pub(super) fn thread_life(
+    disk: &Arc<FaultDisk>,
+    dir: &Scratch,
+    objects: &Scratch,
+) -> Result<(Opened, StoreThread, Ends), String> {
     let (o, s) = life(disk, dir, objects)?;
     let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
     let ends = t.ends();
@@ -93,7 +102,7 @@ fn thread_life(disk: &Arc<FaultDisk>, dir: &Scratch, objects: &Scratch) -> Resul
 
 /// Asks `form` with `id` of `orders`, and waits for its answer: the form
 /// and the id, or `None` when the thread answered what stops the server.
-fn asked(ends: &Ends, form: u8, id: [u8; 16]) -> Result<Option<(u8, [u8; 16])>, String> {
+pub(super) fn asked(ends: &Ends, form: u8, id: [u8; 16]) -> Result<Option<(u8, [u8; 16])>, String> {
     let bell = Bell::new();
     check!(ends.ask(ask(1, form, id), (0, 0), &bell), "the store thread is gone");
     match answers(ends, 1)?.pop() {
@@ -121,7 +130,7 @@ fn next_life(w: &Arc<World>, before: &Arc<FaultDisk>, dir: &Scratch) -> Result<V
 }
 
 /// The store folder's names.
-fn objects_of(objects: &Scratch) -> Vec<String> {
+pub(super) fn objects_of(objects: &Scratch) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(objects.join("objects"))
         .map(|r| r.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect())
         .unwrap_or_default();
@@ -587,12 +596,12 @@ fn a_failed_ask_stops_the_thread() -> Result<(), String> {
 }
 
 /// A store ask of open `resource`.
-fn ask(resource: u64, form: u8, id: [u8; 16]) -> StoreAsk {
+pub(super) fn ask(resource: u64, form: u8, id: [u8; 16]) -> StoreAsk {
     StoreAsk { resource, form, name: "orders".into(), id }
 }
 
 /// The next `n` answers on `ends`, waited for up to 10 s.
-fn answers(ends: &Ends, n: usize) -> Result<Vec<store::Done>, String> {
+pub(super) fn answers(ends: &Ends, n: usize) -> Result<Vec<store::Done>, String> {
     let end = Instant::now() + Duration::from_secs(10);
     let mut got = Vec::new();
     while got.len() < n {

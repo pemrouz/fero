@@ -1,0 +1,347 @@
+//! A table dropped (spec/DROP.md 4 and 7, `gone.rs`): its id marked in the
+//! store, its folder moved once and emptied, the name founded anew; and a
+//! stop, or another start of the root, at each disk call of it. Each row is
+//! one or two roots on a real temporary folder, each a `FaultDisk` process,
+//! and one store folder they share.
+
+use std::sync::Arc;
+
+use ::io::hold::{Says, Taken};
+use ::io::naps::Pace;
+use ::io::port::Bell;
+use ::io::reader::JournalReader;
+use ::io::store::{name_hash, Done, Ends, StoreThread, Stored};
+use kernel::opens::{CREATE, FREE, KEEP, LOOK, MARK, WRITE};
+use kernel::Restore;
+use wire::start::Table;
+
+use super::fault::{FaultDisk, Keep, Op, World};
+use super::idrows::{answers, ask, asked, life, life_of, objects_of, thread_life, C1, C2, ME, NEXT, OTHER};
+use super::jr::{Opened, JD};
+use super::*;
+use crate::check;
+
+/// Every row, by name.
+pub const GONE_ROWS: &[(&str, Row)] = &[
+    ("a_name_dropped_is_founded_again_with_a_new_id", a_name_dropped_is_founded_again_with_a_new_id),
+    ("an_ask_of_a_dropped_table_is_told_it_is_gone", an_ask_of_a_dropped_table_is_told_it_is_gone),
+    (
+        "a_drop_stopped_at_any_call_leaves_the_whole_table_or_none",
+        a_drop_stopped_at_any_call_leaves_the_whole_table_or_none,
+    ),
+    ("a_start_that_hung_in_a_drop_moves_no_newer_table", a_start_that_hung_in_a_drop_moves_no_newer_table),
+    (
+        "a_take_that_a_drop_overtakes_at_any_call_founds_the_name_anew",
+        a_take_that_a_drop_overtakes_at_any_call_founds_the_name_anew,
+    ),
+    ("the_last_start_to_hold_a_group_frees_the_table", the_last_start_to_hold_a_group_frees_the_table),
+    ("a_server_that_was_away_frees_its_copy_at_its_start", a_server_that_was_away_frees_its_copy_at_its_start),
+];
+
+const C3: [u8; 16] = [0xc3; 16];
+
+fn hex(id: [u8; 16]) -> String {
+    id.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Founds `orders` with `id`, kept.
+fn found(ends: &Ends, id: [u8; 16]) -> Result<(), String> {
+    for form in [WRITE, CREATE, KEEP] {
+        let got = asked(ends, form, id)?;
+        check!(got == Some((form, id)), "the ask of form {form} was answered {got:?}");
+    }
+    Ok(())
+}
+
+/// Founds `orders` with `id`, what each ask waits for passed over.
+fn founded(ends: &Ends, id: [u8; 16]) -> Result<(), String> {
+    for form in [WRITE, CREATE, KEEP] {
+        check!(ends.ask(ask(7, form, id), (0, 0), &Bell::new()), "the store thread is gone");
+        let got = answered(ends)?;
+        check!(matches!(got, Ok(Stored::Id(7, f, of)) if (f, of) == (form, id)), "form {form} was answered {got:?}");
+    }
+    Ok(())
+}
+
+/// The next answer that is no word of a holder; an error for a broken table.
+fn answered(ends: &Ends) -> Result<Done, String> {
+    loop {
+        match answers(ends, 1)?.pop().ok_or("no answer")? {
+            Ok(Stored::Holder(_, address)) => check!(!address.is_empty(), "the table is broken"),
+            got => return Ok(got),
+        }
+    }
+}
+
+/// Marks `orders`, whose id is `id`, and frees it: whether both were done,
+/// which a look asked after them tells.
+fn dropped(ends: &Ends, id: [u8; 16]) -> Result<bool, String> {
+    if asked(ends, MARK, id)? != Some((MARK, id)) {
+        return Ok(false);
+    }
+    check!(ends.ask(ask(1, FREE, id), (0, 0), &Bell::new()), "the store thread is gone");
+    Ok(asked(ends, LOOK, id)? == Some((LOOK, id)))
+}
+
+fn names(path: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(path)
+        .map(|r| r.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+/// The one file of `orders`' folder of `#gone/` for `id`, and nothing else.
+fn emptied(dir: &Scratch, id: [u8; 16]) -> Result<(), String> {
+    let left = names(&dir.join("data").join("#gone").join(format!("orders-{}", hex(id))));
+    check!(left == ["gone"], "what was moved holds {left:?}");
+    Ok(())
+}
+
+/// Takes group 1 of `orders`, which is free.
+fn take_1(o: &Opened) -> Result<Taken, String> {
+    let (own_from, mut pace) = (|| o.own_from(), Pace::default());
+    let says = Says { own_from: &own_from, waiting: &|_, _| {}, mine: &|_| true, seen: &|_| None };
+    loop {
+        if let Some(taken) = o.takes.take("orders", &[1], &mut pace, says).map_err(|e| format!("the take: {e}"))? {
+            return Ok(taken);
+        }
+    }
+}
+
+/// The tables and ids the next start of `dir` reads at its boot.
+fn boot(disk: &Arc<FaultDisk>, dir: &Scratch, objects: &Scratch) -> Result<Vec<(String, Table)>, String> {
+    let (o, _) = life(disk, dir, objects)?;
+    o.takes.boot().map_err(|e| format!("the boot: {e}"))
+}
+
+/// A name dropped and opened again is a new table: its own id at the next
+/// name of the store, its own folder and note, and nothing of the old one
+/// but the file that says it went. So again, and the next start reads the
+/// last.
+fn a_name_dropped_is_founded_again_with_a_new_id() -> Result<(), String> {
+    let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
+    let a = process(&w, who(ME));
+    let (_o, _t, ends) = thread_life(&a, &dir, &objects)?;
+    found(&ends, C1)?;
+    for (old, new) in [(C1, C2), (C2, C3)] {
+        let looked = asked(&ends, LOOK, old)?;
+        check!(looked == Some((LOOK, [0; 16])), "a look at a table that stands was answered {looked:?}");
+        check!(dropped(&ends, old)?, "the drop is not done");
+        check!(!dir.join("data").join("orders").exists(), "the folder is still there");
+        emptied(&dir, old)?;
+        found(&ends, new)?;
+        let note = fs::read(dir.join("data").join("#held").join("orders")).map_err(|e| e.to_string())?;
+        check!(note == new, "the note names {}", hex(note.try_into().unwrap_or_default()));
+    }
+    let hash = name_hash("shop", "orders");
+    let mut want = vec![format!("id-{hash}"), format!("id-{hash}.{}", hex(C1)), format!("id-{hash}.{}", hex(C2))];
+    want.extend([C1, C2].map(|id| format!("gone-{}", hex(id))));
+    want.sort();
+    check!(objects_of(&objects) == want, "the store holds {:?}", objects_of(&objects));
+    w.kill(ME);
+    let known = boot(&FaultDisk::after(&a, who(NEXT)), &dir, &objects)?;
+    check!(known == [("orders".into(), Table::Kept(C3))], "the next start reads {known:?}");
+    Ok(())
+}
+
+/// A table dropped while this server had it open and lost, or had read its
+/// id and not opened it: what asks for it by its id is told that it is gone,
+/// and reads no newer table of the name.
+fn an_ask_of_a_dropped_table_is_told_it_is_gone() -> Result<(), String> {
+    let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
+    let a = process(&w, who(ME));
+    let (o, tables, s) = life_of(&a, &dir, &objects)?;
+    let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
+    let ends = t.ends();
+    found(&ends, C1)?;
+    o.takes.mark_gone(C1).map_err(|e| e.to_string())?;
+    for form in [WRITE, CREATE, KEEP] {
+        let got = asked(&ends, form, C1)?;
+        check!(got == Some((LOOK, C1)), "the ask of form {form} was answered {got:?}");
+    }
+    let reader = JournalReader::new(Arc::clone(&tables), JD.piece);
+    let restore = |id| Restore { resource: id, group: Some(0), last: 1, anew: true };
+    found(&ends, C2)?;
+    let (old, new) = (reader.restore(&restore(C1), 1), reader.restore(&restore(C2), 1));
+    check!(matches!(&old, Ok(Some(steps)) if steps.is_empty()), "a restore of the old one gives {old:?}");
+    check!(matches!(&new, Ok(Some(steps)) if !steps.is_empty()), "a restore of the new one gives {new:?}");
+    Ok(())
+}
+
+/// A drop killed, or cut by the power, at each of its disk calls. The next
+/// start has the whole table, its id not marked, or none of it, and an open
+/// of the name then founds a new one.
+fn a_drop_stopped_at_any_call_leaves_the_whole_table_or_none() -> Result<(), String> {
+    for power in [false, true] {
+        let mut ends = (0, 0);
+        for at in 0.. {
+            let (more, whole) = drop_stopped(at, power).map_err(|e| format!("call {at}, power {power}: {e}"))?;
+            *(if whole { &mut ends.0 } else { &mut ends.1 }) += 1;
+            if !more {
+                break;
+            }
+        }
+        check!(ends.0 > 0 && ends.1 > 5, "power {power}: {} whole, {} gone", ends.0, ends.1);
+    }
+    Ok(())
+}
+
+/// One drop stopped at call `at`, then the next start, whose own drop is
+/// stopped there too, and the one after it: whether it made such a call, and
+/// whether the table was whole.
+fn drop_stopped(at: u64, power: bool) -> Result<(bool, bool), String> {
+    let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
+    let stop = |d: &FaultDisk, n: u64| {
+        if power {
+            d.cut_at_call(n, Keep::Nothing);
+        } else {
+            d.crash_at_call(n);
+        }
+    };
+    let a = process(&w, who(ME));
+    a.track();
+    let (_o, _t, ends) = thread_life(&a, &dir, &objects)?;
+    found(&ends, C1)?;
+    let from = a.calls();
+    stop(&a, from + at);
+    let done = dropped(&ends, C1)?;
+    let more = a.calls() > from + at;
+    check!(done || more, "the drop is not done, and no call stopped it");
+    a.kill();
+    w.kill(ME);
+    // The next start's own work, from its boot on, stops there too.
+    let b = FaultDisk::after(&a, who(OTHER));
+    b.track();
+    let (o, _) = life(&b, &dir, &objects)?;
+    stop(&b, b.calls() + at);
+    let _ = o.takes.boot();
+    b.kill();
+    w.kill(OTHER);
+    let c = FaultDisk::after(&b, who(NEXT));
+    let (o, _t, ends) = thread_life(&c, &dir, &objects)?;
+    let marked = o.takes.is_marked(C1).map_err(|e| e.to_string())?;
+    let known = o.takes.boot().map_err(|e| format!("the boot: {e}"))?;
+    let whole = known == [("orders".into(), Table::Kept(C1))];
+    check!(whole || known.is_empty(), "the next start reads {known:?}");
+    check!(whole != marked, "whole {whole}, and marked {marked}");
+    if whole {
+        let got = asked(&ends, WRITE, C2)?;
+        check!(got == Some((KEEP, C1)), "the open of a whole table was answered {got:?}");
+    } else {
+        check!(!dir.join("data").join("orders").exists(), "the folder is still there");
+        emptied(&dir, C1)?;
+        found(&ends, C2)?;
+    }
+    Ok((more, whole))
+}
+
+/// Two starts of one root free one table. The first hangs between its look
+/// at the id and its rename; the other frees the table, and founds the name
+/// anew. The first one's rename then moves nothing.
+fn a_start_that_hung_in_a_drop_moves_no_newer_table() -> Result<(), String> {
+    let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
+    let (a, b) = (process(&w, who(ME)), process(&w, who(OTHER)));
+    let (_oa, _ta, one) = thread_life(&a, &dir, &objects)?;
+    found(&one, C1)?;
+    check!(asked(&one, MARK, C1)? == Some((MARK, C1)), "the mark");
+    let hangs = a.pause(&[Op::Rename], "orders");
+    check!(one.ask(ask(1, FREE, C1), (0, 0), &Bell::new()), "the store thread is gone");
+    check!(hangs.arrived(), "the first never moves the folder");
+    let (_ob, tables, s) = life_of(&b, &dir, &objects)?;
+    let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
+    found(&t.ends(), C2)?;
+    hangs.go();
+    check!(asked(&one, LOOK, C1)? == Some((LOOK, C1)), "the first is not done");
+    emptied(&dir, C1)?;
+    let held = tables.held("orders", 0).ok_or("the new table is not held")?;
+    check!(held.watch.holds(0), "the new table's folder went");
+    check!(matches!(held.hold().start.table, Table::Kept(C2)), "the new table is {:?}", held.hold().start.table);
+    Ok(())
+}
+
+/// Another start of the root opens the name while the table is there, or is
+/// being dropped: it stops at each disk call of its open in turn, and the
+/// drop runs whole meanwhile. Its open then founds the name anew, or had the
+/// old table, and is told that it is gone.
+fn a_take_that_a_drop_overtakes_at_any_call_founds_the_name_anew() -> Result<(), String> {
+    for at in 0.. {
+        if !overtaken(at).map_err(|e| format!("call {at}: {e}"))? {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// One open overtaken at its call `at`: whether it made such a call.
+fn overtaken(at: u64) -> Result<bool, String> {
+    let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
+    let (a, b) = (process(&w, who(ME)), process(&w, who(OTHER)));
+    let (_oa, _ta, one) = thread_life(&a, &dir, &objects)?;
+    found(&one, C1)?;
+    let (_ob, _tb, two) = thread_life(&b, &dir, &objects)?;
+    let from = b.calls();
+    let hangs = b.pause_at_call(from + at);
+    check!(two.ask(ask(7, WRITE, C2), (0, 0), &Bell::new()), "the store thread is gone");
+    // The drop runs while the open hangs, or waits for the live holder.
+    while b.calls() <= from + at && b.calls() < from + 400 {
+        thread::sleep(Duration::from_micros(200));
+    }
+    let made = b.calls() > from + at && hangs.arrived();
+    check!(dropped(&one, C1)?, "the drop is not done");
+    hangs.go();
+    match answered(&two)? {
+        Ok(Stored::Id(7, WRITE, C2)) => {}
+        // The old table, by its holder's lines: its first read asks again.
+        Ok(Stored::Id(7, KEEP, C1)) => {
+            let got = asked(&two, WRITE, C1)?;
+            check!(got == Some((LOOK, C1)), "the old table's next ask was answered {got:?}");
+        }
+        got => return Err(format!("the open was answered {got:?}")),
+    }
+    founded(&two, C2)?;
+    emptied(&dir, C1)?;
+    Ok(made && at < 120)
+}
+
+/// Two starts of one root each hold a group of one table. The first to
+/// close it leaves the files to the other, which moves them.
+fn the_last_start_to_hold_a_group_frees_the_table() -> Result<(), String> {
+    let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
+    let (a, b) = (process(&w, who(ME)), process(&w, who(OTHER)));
+    let (oa, tables, s) = life_of(&a, &dir, &objects)?;
+    let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
+    found(&t.ends(), C1)?;
+    let (ob, _) = life(&b, &dir, &objects)?;
+    let held = tables.held("orders", 1).ok_or("group 1 is not held")?;
+    oa.takes.let_go([&*held.hold()], 0).map_err(|e| e.to_string())?;
+    let taken = take_1(&ob)?;
+    oa.takes.mark_gone(C1).map_err(|e| e.to_string())?;
+    let first = tables.free("orders", C1, 0).map_err(|e| e.to_string())?;
+    check!(first.as_deref() == Some(ADDRESS), "the first was told {first:?}");
+    check!(dir.join("data").join("orders").exists(), "the folder went under the other");
+    ob.takes.let_go(&taken.holds, 0).map_err(|e| e.to_string())?;
+    let last = ob.takes.free("orders", C1).map_err(|e| e.to_string())?;
+    check!(last.is_none(), "the last was told {last:?}");
+    emptied(&dir, C1)
+}
+
+/// Two servers with a folder each, one of them away while the other drops
+/// the table: its copy goes at its next start, and its own id is given to
+/// no open.
+fn a_server_that_was_away_frees_its_copy_at_its_start() -> Result<(), String> {
+    let (one, two, objects, w) = (Scratch::new(), Scratch::new(), Scratch::new(), World::new());
+    let (a, b) = (process(&w, who(ME)), process(&w, who(OTHER)));
+    let (_oa, _ta, ends) = thread_life(&a, &one, &objects)?;
+    found(&ends, C1)?;
+    let (_ob, _tb, away) = thread_life(&b, &two, &objects)?;
+    asked(&away, WRITE, C2)?;
+    check!(asked(&away, CREATE, C2)? == Some((CREATE, C1)), "the other founded a table of its own");
+    asked(&away, KEEP, C1)?;
+    b.kill();
+    w.kill(OTHER);
+    check!(dropped(&ends, C1)?, "the drop is not done");
+    let known = boot(&FaultDisk::after(&b, who(NEXT)), &two, &objects)?;
+    check!(known.is_empty(), "the one that was away reads {known:?}");
+    emptied(&two, C1)
+}

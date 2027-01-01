@@ -334,6 +334,7 @@ impl Server {
         let takes = Takes {
             disk: Arc::clone(&o.disk),
             root: o.dir.clone(),
+            objects: o.objects.clone(),
             word: life.word(),
             member: life.member(),
             me: life.lease().record().who.clone(),
@@ -344,8 +345,9 @@ impl Server {
             naps: Arc::default(),
         };
         // The ids this start knows at boot, from each table's newest start
-        // (DISK 2.9); what the take then finds answers the opener.
-        let known = takes.known()?;
+        // (DISK 2.9); what the take then finds answers the opener. None of a
+        // table dropped, whose files go first (spec/DROP.md 4).
+        let known = takes.boot()?;
         takes.sweep();
         let ids: Vec<Id> = known
             .iter()

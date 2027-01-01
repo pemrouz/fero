@@ -101,6 +101,9 @@ const PLANTS: &[(&str, &str)] = &[
     ("dir-lease.7", "a_long_step_on_a_group_thread_keeps_the_lease"),
     // The store thread's (`common/idrows.rs`).
     ("store-calls.1", "a_create_in_flight_is_never_read_half_made"),
+    // A table dropped (`common/gonerows.rs`).
+    ("resource-drop.1/free", "a_name_dropped_is_founded_again_with_a_new_id"),
+    ("resource-drop.2/name", "a_name_dropped_is_founded_again_with_a_new_id"),
 ];
 
 /// Ids whose marker is the kernel's, and whose bite needs `io`'s threads:
@@ -145,6 +148,7 @@ fn every_row_is_green_and_each_marker_bites() {
             common::calls::CALL_ROWS,
             common::drows::DIR_ROWS,
             common::idrows::ID_ROWS,
+            common::gonerows::GONE_ROWS,
             common::trows::TAKE_ROWS,
             common::hrows::LOOK_ROWS,
             common::hrows::fresh::FRESH_ROWS,
