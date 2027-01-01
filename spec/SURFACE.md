@@ -104,7 +104,7 @@ Slice 4 makes no need of the hosted stage harder:
 - *An expiry is a record* (pick 4). So every copy removes the row at one place in the log, and no copy reads a clock.
 
 **Not built yet:**
-- **Smaller gaps** of ops (5.6: `max` and `min` on texts), of rooms (7.2 item 19) and of `ttl` and `touch` (5.13).
+- **Smaller gaps** of ops (5.6: `max` and `min` on texts), of rooms (GROUPED.md 6) and of `ttl` and `touch` (5.13).
 
 ### 2.2 App rules
 
@@ -240,20 +240,21 @@ Slice 4 holds **157 rules, of the 160 its cap allows** ([card 0023](cards/0023-m
 
 ### 5.1 The world
 
-No world but `judge` draws an op, a batch, a merge, a ttl, a touch, or a guard but `version`, and none a room write. The tests of the kernel, of `wire`, of the client and of the server hold those parts alone (5.5 to 5.16).
+No world but `judge` and `grouped` draws an op, a batch, a merge, a ttl, a touch, or a guard but `version`, and `grouped` alone draws rows in groups and room writes. The tests of the kernel, of `wire`, of the client and of the server hold those parts alone (5.5 to 5.16).
 
 **New configurations.** Each gets its monitors and its planted mistakes before its step's code. Each must be green on seeds 1 to 200 twice, with the same lines.
 
 | Configuration | What it draws | What its monitors hold |
 |---|---|---|
-| `judge` | ops, value guards, `touch`, merges, rooms, batches and expiry on two groups, with a lagging commit and leader kills. Among the guards, `absent` and `present` (kinds 3 and 4) on rows and on fields; the plain model learns them then | `log-end`: each judged answer is a plain model's at the log end. `ttl`: no copy reads an expired row after the position where it ended. `room`: a room's rows are the set given |
+| `judge` | ops, value guards, `touch`, merges, batches and expiry on two groups, with a lagging commit and leader kills. Among the guards, `absent` and `present` (kinds 3 and 4) on rows and on fields; the plain model learns them then | `log-end`: each judged answer is a plain model's at the log end. `ttl`: no copy reads an expired row after the position where it ended |
+| `grouped` | rows in groups: `judge`'s writes on them, whole rooms set and emptied, methods on a room and on a row, links and reads of a row, a room and the whole | `judge`'s on each room, `alone`, `room-live` and `room-read` ([GROUPED](GROUPED.md) 4) |
 | `steps` | methods on rows and partitions that read one row, several, or the whole, beside other writers, slow commits, clashes, holds and leader kills | `alone`: the answers and the rows are those of a plain model that runs each taken step whole, one by one, in log order |
 | `pace` | readers that grant little, a reconnect storm (every client's links cut at one tick), credits given back on a retry | `credit`: no link has more out than it granted, but one frame sent when none was (5.19) |
 | `log` | log readers from versions, cursors, counts back and times, below the ring's floor too | `log-exact`: a reader's records are exactly the log's (`past-reader.5`) |
 | `reads` | fresh reads, waits, callbacks and loops ended each way, lingers | `fresh-read`, `loop-last` (spec/READS.md) |
 | `drop` | drops under writes and live links, a home leader killed at each point of the drop, a copy that is down across it, a name opened again | `no-old-row`; `dropped-freed`: every copy frees it within `settle.ms`; `no-done-after`: no ask to a dropped resource is answered `done` once the drop has resolved |
 
-**`judge`'s frame**, written before its code (`world/judge.ts`). It draws no room yet (7.2 item 19). Locks and ties keep their own tests (5.16, 5.17).
+**`judge`'s frame**, written before its code (`world/judge.ts`). Rooms are `grouped`'s. Locks and ties keep their own tests (5.16, 5.17).
 
 - *Its world* is `methods`' in the module, with no calls: three servers, two clients, two groups, crashes, cuts and lost frames, and no scripted client. The apps do what `base`'s do. Beside it each client writes to four rows of `orders` that nothing else writes, two in each group, so client 0's link on the whole table folds what they make too.
 - *What is drawn.* At each tick before the heal, with a chance of 300 in 1,000 and at most 4 a client not answered: one write, or one time in five a batch of 2 to 4 on one row. A write is a set, a remove, a merge, a push, an add with and without bounds, a max, a min, a `now` or a touch, of the row or of a field one or two steps down, some below a parent that is missing or a text. One in three has a guard: `version`, `absent`, `present`, `equals` or `expired`. One whole-row write in three has a ttl of 20 to 400 ms. Values are few, so guards pass and fail both.
@@ -936,7 +937,7 @@ The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is th
 - **6. The one-box store's delete-if-equal** (2.13). Closes at A14's frame, with the store's table under the power-cut sweep.
 - **7. A replayed kernel that judges one ask without applying it** (2.14), so the debugger can say what a new write would have been answered. It is built as a test-only input under `sim`, or left to the hosted stage's forks. Closes at A15's frame.
 - **8. How a client hears `f.cluster`'s numbers** (2.8). Closes at A10's frame.
-- **19. The big world draws no rows in groups yet**: the rest of steps 6 and 7 of [GROUPED.md](GROUPED.md).
+- **19. A `get()` of one row in a room brings its whole room** over the wire ([GROUPED.md](GROUPED.md) 6).
 - **30. A take past 4 GiB stops the kernel thread.** While something listens, a take holds each changed row twice in one buffer with `u32` offsets, and its item's length is a `u32` too (SHAPES 10.3). So about 32 rows near 64 MiB, changed in one take, reach it. The window's saved copies have the same bound at about 64 such rows, listening or not. The thread panics, so no wrong answer goes out. Closes with `row-store.8` in slice 2 ([HEAL](HEAL.md) 2.16). A read-again item of more than 64 such rows would meet the same `u32`, and a wider item is a byte shape, the owner's.
 - **32. A hand edit in `data`'s built files is not caught.** `tools/data.mjs --check` compares build ids, so an edit inside `dist/` that still loads passes. It needs `data`'s build to write a list of its files' hashes.
 - **35. The fence table has no bound** (5.16): an applied fence stays (`fence-tokens.2`), and a cap that dropped one would let an older holder through. The bound is in how the lock library names locks, and closes with it (slice 6).

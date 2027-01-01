@@ -13,7 +13,7 @@ import { type Cutting, type Read, logExact } from '../readers.ts'
 
 const SLOT = slotOfText('a')
 const record = (k: number): Rec => ({
-  group: 0, at: k, batch: k, index: k + 1, nth: 0, time: 1010 + k * 10, slot: SLOT, seq: k + 1, kind: 'change', stream: null, number: null, row: 'a',
+  group: 0, at: k, batch: k, index: k + 1, nth: 0, time: 1010 + k * 10, slot: SLOT, seq: k + 1, kind: 'change', stream: null, number: null, row: 'a', rows: ['a'],
   value: k === 0 ? { n: 1 } : k + 1, path: k === 0 ? [] : ['n'], refusal: null, record: {} as Rec['record'],
 })
 const records = Array.from({ length: 9 }, (_, k) => record(k))

@@ -21,7 +21,7 @@ const log = (resource: string, group: number, parts: readonly Part[]): GroupLog 
   group,
   times: [],
   indexes: [],
-  records: parts.map((p, at) => ({ group, at, batch: at, index: at + 1, nth: 0, time: 0, slot: 1, seq: at, stream: null, number: null, row: null, path: [], value: undefined, refusal: null, record: undefined as never, ...p })),
+  records: parts.map((p, at) => ({ group, at, batch: at, index: at + 1, nth: 0, time: 0, slot: 1, seq: at, stream: null, number: null, row: null, rows: [], path: [], value: undefined, refusal: null, record: undefined as never, ...p })),
 })
 
 const lease = (time: number, value: unknown): Part => ({ kind: 'change', row: ROW, value, time })

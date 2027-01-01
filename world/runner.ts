@@ -28,7 +28,8 @@ import { type LapseCounts, type LeaseCounts, LapseRed, checkLapse, checkLease } 
 import { KIND, lineOver } from './line.ts'
 import { Fold, LogFault, readLog } from './log.ts'
 import { logExact } from './readers.ts'
-import { type JudgeCounts, JUDGED_ON, judgedHold } from './judge.ts'
+import { type JudgeCounts, judgedHold, judgedOn } from './judge.ts'
+import { HALL_METHODS, type Mirror, roomLate, roomsHold } from './rooms.ts'
 import { READS, loopLast } from './reads.ts'
 import { type Checked, checksHold, worldCheck } from './checked.ts'
 import { type Final, MonitorRed, behindOf, checkSeed, flowOf } from './monitor.ts'
@@ -116,7 +117,7 @@ export interface Counts {
   peeked: number
   /** On `checked`: what `check-holds` and `check-saw` held (checked.ts). */
   checked: Checked
-  /** On `judge`: what `log-end` and `ttl` held, by verb, guard and code (judge.ts). */
+  /** On `judge` and `grouped`: what `log-end` and `ttl` held, by verb, guard and code (judge.ts), and on `grouped` what its rooms' monitors did (rooms.ts). */
   judged: JudgeCounts
   /** The answers that carried each refusal code, by the code's number, and the hand-offs a Node stepped, by form. */
   refused: number[], hands: number[]
@@ -285,9 +286,9 @@ export class Runner {
         rank = r
         if (it.kind === MORE) st.more = true
         if (it.kind === OPENED && it.number !== undefined) s.opened.add(it.number)
-        // A listened notice or a kind 8 item only where an app reads `data`, on `text-key` (2.8):
+        // A listened notice or a kind 8 item only where an app reads `data`, on `text-key` (2.8) and `grouped`:
         // elsewhere nothing listens, so notices hold flags, row and version alone (5.4).
-        if (((it.kind === NOTICES && it.listened === true) || it.kind === AGAIN) && this.#config !== 'text-key' && !(this.#config === 'still' && this.#o.still.listen !== 'none')) {
+        if (((it.kind === NOTICES && it.listened === true) || it.kind === AGAIN) && this.#config !== 'text-key' && this.#config !== 'grouped' && !(this.#config === 'still' && this.#o.still.listen !== 'none')) {
           throw new Error(`a ${it.kind === AGAIN ? 'kind 8 item' : 'listened notice'} on ${this.#config}, where nothing listens`)
         }
         if ((it.kind === NOTICES || it.kind === AGAIN) && it.group !== undefined) {
@@ -494,7 +495,7 @@ export class Runner {
       p.app.tally(this.counts.tally)
       // CL2 (client DESIGN 5.5): each attempt, a write's or a call's, encoded once over all its
       // copies; the lease's register and renews too, which no app made (client DESIGN 5.1).
-      const attempts = this.#history.writes.filter((x) => x.process === p.at && x.stream !== null).length + this.#history.calls.filter((x) => x.process === p.at && x.stream !== null).length + (p.app.judges?.asks.length ?? 0) + p.client.leaseWrites
+      const attempts = this.#history.writes.filter((x) => x.process === p.at && x.stream !== null).length + this.#history.calls.filter((x) => x.process === p.at && x.stream !== null).length + (p.app.judges?.asks.length ?? 0) + (p.app.rooms?.calls.length ?? 0) + p.client.leaseWrites
       if (p.client.tally.encodes !== attempts) throw new Red(`tick ${this.#tick}`, `monitor: CL2: client ${p.at} encoded ${p.client.tally.encodes} times for ${attempts} attempts`)
       // CL3's lane calls and commit objects a run, and CL6, from the client's own counts.
       const f = p.client.folds
@@ -632,7 +633,12 @@ export class Runner {
         for (const k of Object.keys(c) as (keyof Checked)[]) this.counts.checked[k] += c[k]
       }
       // `log-end` and `ttl` (judge.ts), over both clients' judged writes.
-      if (config === 'judge') judgedHold(folds.get(JUDGED_ON) as Fold, this.#endpoints.flatMap((p) => p.app.judges?.asks ?? []), this.counts.judged)
+      const on = judgedOn(config)
+      if (on !== null) judgedHold(folds.get(on.resource) as Fold, this.#endpoints.flatMap((p) => p.app.judges?.asks ?? []), this.counts.judged)
+      // `alone`, `room-live` and `room-read` (rooms.ts), over the links of every life, a dead one's ended.
+      if (config === 'grouped') {
+        roomsHold(folds, this.#endpoints.flatMap((p) => p.app.rooms ?? []), this.#mirrors(), this.counts.judged)
+      }
       // `loop-last` (spec/READS.md, "The world"): each link left open, against the plain fold.
       for (const { reads } of this.#endpoints.map((p) => p.app)) {
         if (reads === null) continue
@@ -766,7 +772,13 @@ export class Runner {
         if (behind !== null) return `client ${p.at}: ${behind}`
       }
     }
-    return null
+    return this.#config === 'grouped' ? roomLate([...this.#endpoints.flatMap((p) => p.app.rooms?.mirrors ?? []), ...this.#mirrors()], v.folds) : null
+  }
+
+  /** On `grouped`, the link of each server life on the whole of `rooms`, a dead one's ended. */
+  #mirrors(): Mirror[] {
+    for (const a of this.#apps) if (a.mirror !== null) a.mirror.open = this.#servers.some((s) => s.app === a)
+    return this.#apps.flatMap((a) => a.mirror ?? [])
   }
 
   /** Steps to `End`. */
@@ -927,7 +939,7 @@ export class Runner {
     const extra = this.sim.extra(s.at)
     // The Rust stand-in's clients call no method, so its `totals` has none: with some, their writes are `methods-only`.
     const scripts = this.#o.clients === 'typescript'
-    const methods = !scripts || !callsMethods(this.#config) ? [] : shares(this.#config) ? [...METHODS, PEEK] : METHODS
+    const methods = !scripts || !callsMethods(this.#config) ? [] : this.#config === 'grouped' ? Object.keys(HALL_METHODS) : shares(this.#config) ? [...METHODS, PEEK] : METHODS
     s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, scripts, s.life, methods, deriving, cfg.points === true, this.#config === 'short', extra === null ? null : START_MS + extra, () => this.sim.wakeOwed(s.at), scripts && this.#config === 'checked')
     this.#apps.push(s.app)
     if (shares(this.#config)) s.app.holds = (name) => this.sim.holds(s.at, cfg.resources.indexOf(name))

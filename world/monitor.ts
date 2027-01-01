@@ -10,7 +10,7 @@ import { putRecord } from '../client/test/server-half.ts'
 import { Writer, sameBytes } from '../client/src/codec/num.ts'
 import { BACKPRESSURE, MOVED, RETRY, codeName, codeNumber } from '../client/src/codec/code.ts'
 import { type Place } from '../client/src/codec/cursor.ts'
-import { type Fold, type GroupLog, type PlaceLike, type Rec, type Version, past } from './log.ts'
+import { type Fold, type GroupLog, type PlaceLike, type Rec, type Version, partOf, past } from './log.ts'
 import { type CallbackOp, type CallOp, type DoneOp, type History, type WriteOp } from './history.ts'
 import { type CallTrips, type Subscription, type Watch, type WriteTrip, callKey, cl3Of, isStill } from './watch.ts'
 
@@ -351,7 +351,8 @@ const move = (w: Watch): void => {
 
 /**
  * M-order: each stream's change records in one slot have rising numbers, in log order; a record
- * of a slot leader's own stream, 0, has its slot sequence for its number (`stream-numbers.12`);
+ * of a slot leader's own stream, 0, has its slot sequence for its number, a room write's its
+ * first record's (`stream-numbers.12`);
  * and the numbers a stream skips are its writer's holes, and asks behind a call keep their order.
  */
 const order = (v: SeedView): void => {
@@ -366,7 +367,7 @@ const order = (v: SeedView): void => {
         const what = `${res} group ${log.group} record ${r.at}`
         const id = `${r.stream}/${r.slot}`
         const n = big(r.number) as bigint
-        if (r.stream === 0n && n !== BigInt(r.seq)) throw new MonitorRed('M-order', null, null, `${what}: the slot leader's own stream in slot ${r.slot} has number ${n} at sequence ${r.seq}`)
+        if (r.stream === 0n && !one && n !== BigInt(r.seq)) throw new MonitorRed('M-order', null, null, `${what}: the slot leader's own stream in slot ${r.slot} has number ${n} at sequence ${r.seq}`)
         const was = last.get(id)
         if (was !== undefined && (n < was || (n === was && !one))) throw new MonitorRed('M-order', null, null, `${what}: stream ${r.stream.toString(16)} slot ${r.slot} commits number ${n} after ${was}`)
         last.set(id, n)
@@ -524,7 +525,7 @@ const sums = (row: string): boolean => !row.startsWith('j')
 
 /** The rows a link holds at a place by the plain fold: every row, or the partition's alone. */
 const wantAt = (fold: Fold, place: PlaceLike, part: string | null): Map<string, Version> => {
-  const all = fold.rowsAt(place, slotOfStep)
+  const all = fold.rowsAt(place)
   if (part === null) return all
   const w = all.get(part)
   return w === undefined ? new Map() : new Map([[part, w]])
@@ -747,8 +748,8 @@ const mono = (v: SeedView): void => {
 /** A record's slot as a reader finds it: its row's, or a bare mark's own. */
 const slotOfRecord = (rec: LogRecord): number | null => {
   const b = rec.body
-  if (b.kind === 'change') return b.change.rows.length === 1 ? slotOfStep(b.change.rows[0] as string | number) : null
-  if (b.kind === 'outcome') return b.rows.length === 1 ? slotOfStep(b.rows[0] as string | number) : null
+  if (b.kind === 'change') return slotOfStep(b.change.rows[0] as string | number)
+  if (b.kind === 'outcome') return slotOfStep(b.rows[0] as string | number)
   if (b.kind === 'mark') return b.slot
   return null
 }
@@ -785,7 +786,7 @@ export const flowOf = (v: Pick<SeedView, 'folds' | 'nameOf'>, w: Watch): string 
     const log: GroupLog | undefined = fold.logs[s.group]
     if (log === undefined) throw new MonitorRed('M-flow', p, s.at, `${where}: a SUB of group ${s.group} of ${name}`)
     if (s.selector !== WHOLE && s.key === null) throw new MonitorRed('M-flow', p, s.at, `${where}: a selector ${s.selector} with no key`)
-    const mine = (row: string | null): boolean => (s.selector === WHOLE ? true : row === s.key)
+    const mine = (row: string | null): boolean => (s.selector === WHOLE ? true : row !== null && partOf(row) === s.key)
     if (s.pictures.length > 1) throw new MonitorRed('M-flow', p, s.at, `${where}: ${s.pictures.length} pictures on one subscription`)
     const pic = s.pictures[0]
     for (const pi of s.pictures) picture(s, pi, fold, where, mine)
@@ -853,12 +854,12 @@ const picture = (s: Subscription, pic: NonNullable<Subscription['pictures'][numb
     const held = wrote.map((x) => `${x.slot} at ${x.seq}`).join(', ')
     if (said !== held) throw new MonitorRed('M-flow', p, pic.at, `${where}: a picture names slots ${said}, the fold's at its entry are ${held}`)
   }
-  for (const [row, w] of fold.rowsAt(place, slotOfStep)) {
-    if (groupOf(slotOfStep(row)) === s.group && mine(row)) want.set(row, w)
+  for (const [row, w] of fold.rowsAt(place)) {
+    if (groupOf(slotOfStep(partOf(row))) === s.group && mine(row)) want.set(row, w)
   }
   const got = new Set<string>()
   for (const row of pic.rows) {
-    const key = row.key.length === 1 ? String(row.key[0]) : JSON.stringify(row.key)
+    const key = row.key.join('/')
     got.add(key)
     const w = want.get(key)
     if (w === undefined) throw new MonitorRed('M-flow', p, pic.at, `${where}: a picture holds row ${key}, which the fold at its place does not`)

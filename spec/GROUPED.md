@@ -1,8 +1,8 @@
 # Rows in groups
 
-A resource can hold its rows in groups: a key is then a group, such as a chat room, and a row in it. This page says what a user writes, how each part of fero knows of it, what is fixed before the code, and the checks. It closes [SURFACE.md](SURFACE.md) 7.2 item 19. SURFACE 5.9 holds the room writes, [METHODS.md](METHODS.md) and [STEPS.md](STEPS.md) the methods.
+A resource can hold its rows in groups: a key is then a group, such as a chat room, and a row in it. This page says what a user writes, how each part of fero knows of it, what is fixed before the code, and the checks. [SURFACE.md](SURFACE.md) 5.9 holds the room writes, [METHODS.md](METHODS.md) and [STEPS.md](STEPS.md) the methods.
 
-**State.** The choice of `rows: 'grouped'`, and of two levels and no more, is V5-88. Steps 1 to 5 of section 5 are built: the word is in the answer and in the log, the kernel and the server refuse another, the kernel finds a room's rows by the room, a client reads and writes them, a server's handle and its methods read them, and TypeScript knows them ([TYPES.md](TYPES.md)). `fero.world` and the command line take them too. The big world does not draw them yet.
+**State.** The choice of `rows: 'grouped'`, and of two levels and no more, is V5-88. It is all built: the word is in the answer and in the log, the kernel and the server refuse another, the kernel finds a room's rows by the room, a client reads and writes them, a server's handle and its methods read them, and TypeScript knows them ([TYPES.md](TYPES.md)). `fero.world` and the command line take them too, the big world draws them (`grouped`), and [example 17](../examples/17-rooms/README.md) shows them. Section 6 says what is left for later.
 
 ## 1. What a user writes
 
@@ -69,7 +69,7 @@ Written before the code. Each plant must turn the named check red.
 - **G4, the client's rows** (`client/test/grouped.test.ts`): `get`, `connect`, the loop, `changes`, `set(fn)`, `ttl`, `while`, a batch, on a row, a field, a room and the whole, against a plain object of objects, seeded. The window with no server: each kind of ask made before the answer, with the word and without. Plants: the diff's `partition` and `key` swapped; a row link handed another row's commit (`commit-object.3`).
 - **G5, a server's rows** (`server/test/`): the handle's `data` in groups against the kernel's rows; a method at a row and at a room; the other word refused.
 - **G6, the big world** (`world/`): a configuration `grouped`: rooms written by row, by field and whole, by batches and by methods, links on a row, a room and the whole, with kills and moves of leaders, both thread settings, 1 to 1,000. The plain model holds each room. `judge` gains `room`. No kept line of another configuration moves by the client's half.
-- **G7, one app** (`examples/24-rooms`): rooms, a method on a room, a page's link on one; its check run as the others.
+- **G7, one app** (`examples/17-rooms`): rooms, a method on a room and on a row, a link on one; its check run as the others.
 
 **`grouped`'s frame**, written before its code (`world/rooms.ts`, `world/judge.ts`).
 
@@ -81,6 +81,7 @@ Written before the code. Each plant must turn the named check red.
 - *`room-read`*: a `get()` of a room or of a row gives what the log had after some whole write, at or past the last version the client was told `done` there.
 - *Must be met* in seeds 1 to 200: what `judge` must, each kind of room write on a room with rows and on one with none, a batch over several rows, each method, each kind of link, and each kind of read with rows and with none.
 - *Plants*, each red within 20 seeds: a room write that leaves the rows not given; the places of a room's rows with one left out; a row's link handed another row's commit; a step that reads the room after its own writes; a picture of a room cut in two commits.
+- *As run.* Seeds 1 to 200 green under each thread setting, all of the above met. The plants are red within three seeds: the first is `room-write.1` switched off, the third `commit-object.3`.
 
 **The costs, each before and after.** A write to a plain resource: instructions counted at 64 writers, no more than now. A new row in a room: one lookup, timed at 100,000 rooms of 10 rows. A room's `get()` at 100 rows in a group of 100,000: within twice a plain `get()` of a 100-row value. `data`'s fold at two levels: its own bars (D3).
 

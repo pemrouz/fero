@@ -5,7 +5,8 @@ import { codeName } from '../client/src/codec/code.ts'
 import { type CallCounts, callsLine } from './calls.ts'
 import type { Reach } from './derive.ts'
 import { AGAIN, ANSWERS, CALL, CHECK } from './items.ts'
-import { JUDGE_MUST } from './judge.ts'
+import { JUDGE_MUST, ROOMS_MUST, judgedOn } from './judge.ts'
+import { ROOM_MUST } from './rooms.ts'
 import type { Options } from './options.ts'
 import type { Counts, Runner } from './runner.ts'
 import { type TapeCounts, tapeLine } from './tape.ts'
@@ -177,8 +178,8 @@ const ROWS: readonly Row[] = [
   { when: (x) => x.config === 'checked' && x.client !== null,
     line: (x, { counts: { checked: c, kinds } }) => `checked ${x.config}: ${kinds[CHECK] ?? 0} looks, ${c.changes} changes in the log held to the check, ${c.writes} writes and ${c.calls} calls turned down\n`,
     reach: (x, { counts: { checked: c } }) => never(x, 'checked', c.changes, 'no change held') ?? never(x, 'checked', c.writes, 'no write turned down') ?? never(x, 'checked', c.calls, 'no call turned down') },
-  { when: (x) => x.config === 'judge' && x.client !== null, line: (x, { counts: { judged } }) => letters('judged', x, judged),
-    reach: (x, { counts: { judged } }) => zero('judged', x, judged, JUDGE_MUST) },
+  { when: (x) => judgedOn(x.config) !== null && x.client !== null, line: (x, { counts: { judged } }) => letters('judged', x, judged),
+    reach: (x, { counts: { judged } }) => zero('judged', x, judged, x.config === 'judge' ? JUDGE_MUST : [...ROOMS_MUST, ...ROOM_MUST]) },
   { when: (x) => shares(x.config) && x.client !== null, line: (x, { counts: { peeked } }) => `peek ${x.config}: ${peeked} fresh reads answered inside a handler\n`,
     reach: (x, { counts: { peeked } }) => never(x, 'peek', peeked, 'no fresh read answered inside a handler') },
   { when: (x) => readsFresh(x.config) && x.client !== null, line: (x, { counts: { reads } }) => letters('got', x, reads),

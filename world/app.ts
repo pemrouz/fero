@@ -46,11 +46,12 @@ import { slotOfText } from '../client/src/codec/slot.ts'
 import { type Parts, putPosition, readVersionText } from '../client/src/codec/version.ts'
 import { seeded } from '../client/src/world.ts'
 import { isCheck } from './checked.ts'
-import { JUDGED_ON, type Judges } from './judge.ts'
+import { type Judges } from './judge.ts'
 import { type History, type ReadOp, type WriteOp, placeOfCursor } from './history.ts'
-import { past } from './log.ts'
+import { GROUPED, past } from './log.ts'
 import { type Final, MonitorRed, insideFault, rywFault } from './monitor.ts'
 import { type Reads } from './reads.ts'
+import { type Rooms } from './rooms.ts'
 import type { Wrote } from './server-app.ts'
 import { PARTS } from './wasm.ts'
 
@@ -187,6 +188,8 @@ export class App {
   readonly #process: number
   readonly #hosts: string[]
   readonly #resources: readonly string[]
+  /** Those its own writes and reads go to: not one whose rows are in groups. */
+  readonly #plain: readonly string[]
   readonly #draw: Draw
   /** The reads' own draws, so the writes keep theirs. */
   readonly #reads: Draw
@@ -238,8 +241,11 @@ export class App {
   /** On `reads`, its fresh reads, waits and pairs of links (reads.ts), set by the endpoint; null elsewhere. */
   reads: Reads | null = null
 
-  /** On `judge`, its judged writes (judge.ts); null elsewhere. */
+  /** On `judge` and `grouped`, its judged writes (judge.ts); null elsewhere. */
   judges: Judges | null = null
+
+  /** On `grouped`, its links, reads and calls in rooms (rooms.ts); null elsewhere. */
+  rooms: Rooms | null = null
 
   /** On `dirhost`, client 1's: its opens wait until this says the host's machine is killed (spec/HEAL.md 5.1). */
   opensWhen: (() => boolean) | null = null
@@ -252,6 +258,7 @@ export class App {
     this.#process = process
     this.#hosts = servers.map((_, k) => servers[(index + k) % servers.length] as string)
     this.#resources = resources
+    this.#plain = resources.filter((name) => !GROUPED.includes(name))
     this.#draw = draw
     this.#reads = reads
     this.#client = client
@@ -289,8 +296,9 @@ export class App {
     if (this.#churn !== null && this.games && this.#index === 1 && !healing) this.#cycle(this.#churn)
     if (this.takeAway !== null && !healing) this.#take(this.takeAway)
     if (!healing) this.reads?.tick()
-    const judged = this.#opened.get(JUDGED_ON)
+    const judged = this.#opened.get(this.judges?.resource ?? '')
     if (!healing && judged !== undefined) this.judges?.tick(judged, () => this.#history.at)
+    if (!healing) this.rooms?.tick()
     if (this.#still !== null) {
       if (!healing) this.#write(healing)
       return
@@ -430,7 +438,7 @@ export class App {
     let part: number
     if (still === null) {
       if (!this.#draw.chance(300)) return
-      name = this.#resources[this.#draw.below(this.#resources.length)] as string
+      name = this.#plain[this.#draw.below(this.#plain.length)] as string
       part = this.#draw.below(PARTS.length)
       // On `churn`, row `p3` once taken away is not written again (`TakeAway`).
       if (this.takeAway?.retired === true && name === 'orders' && PARTS[part] === PART_LINK) return
@@ -544,7 +552,7 @@ export class App {
   /** A read of a drawn row, with a chance of 50 in 1,000, while none waits. */
   #read(): void {
     if (this.#reading !== null || !this.#reads.chance(50)) return
-    const name = this.#resources[this.#reads.below(this.#resources.length)] as string
+    const name = this.#plain[this.#reads.below(this.#plain.length)] as string
     this.#readRow(name, PARTS[this.#reads.below(PARTS.length)] as string)
   }
 
@@ -691,7 +699,9 @@ export class App {
   #open(name: string): void {
     this.#opening++
     // With no servers given, it finds them through the world's directory (spec/HEAL.md 5.1).
-    open(name, this.#hosts.length === 0 ? this.keys : { ...this.keys, hosts: this.#hosts }).then((f) => {
+    // Client 0 says that rows are in groups; client 1 learns it (spec/GROUPED.md 2.2).
+    const rows = this.#index === 0 && GROUPED.includes(name) ? { rows: 'grouped' as const } : {}
+    open(name, { ...this.keys, ...rows, ...(this.#hosts.length === 0 ? {} : { hosts: this.#hosts }) }).then((f) => {
       this.#opening--
       this.#opened.set(name, f)
       if (this.#still === null && this.#index === 0 && name === 'orders') {
@@ -733,7 +743,19 @@ export class App {
    */
   started(): boolean {
     return this.#opening > 0 || this.#connect === 'made' || this.#partConnect === 'made' || this.#reading !== null || this.#writes.some((w) => w.answer === null && w.handle.settled) ||
-      this.#calls.some((c) => !c.read && c.handle.settled) || this.reads?.started() === true || this.judges?.started() === true
+      this.#calls.some((c) => !c.read && c.handle.settled) || this.#beside().some((x) => x.started())
+  }
+
+  /** What it does beside its own writes, reads and calls. */
+  #beside(): readonly (Reads | Judges | Rooms)[] { return [this.reads, this.judges, this.rooms].filter((x) => x !== null) }
+
+  /** What the heal still waits for of that, or of its links; null with none. */
+  #waits(): string | null {
+    for (const x of this.#beside()) {
+      const what = x.unsettled()
+      if (what !== null) return what
+    }
+    return this.notReady()
   }
 
   /**
@@ -742,7 +764,7 @@ export class App {
    * lost late in a seed sends its SUB again, and its picture may still be on its way.
    */
   settled(): boolean {
-    return this.#opening === 0 && this.#asked && this.#reading === null && this.#writes.every((w) => w.handle.settled) && this.#calls.every((c) => c.read) && (this.reads?.unsettled() ?? this.judges?.unsettled() ?? this.notReady()) === null
+    return this.#opening === 0 && this.#asked && this.#reading === null && this.#writes.every((w) => w.handle.settled) && this.#calls.every((c) => c.read) && this.#waits() === null
   }
 
   /** What is still open, for a seed that does not settle. */
@@ -755,7 +777,7 @@ export class App {
     if (w !== undefined) return `a write to ${w.resource} row ${this.#key(w.part)} not answered`
     const c = this.#calls.find((x) => !x.read)
     if (c !== undefined) return `a call of ${c.method} on ${CALLED}.${PARTS[c.part]} not ended (call-ends)`
-    return this.reads?.unsettled() ?? this.judges?.unsettled() ?? this.notReady()
+    return this.#waits()
   }
 
   /**
