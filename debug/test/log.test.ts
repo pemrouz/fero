@@ -178,7 +178,7 @@ test('who asked: a client\'s write or call, by its method\'s name, refused or no
     assert.deepEqual(ends.map(({ code, value }) => [code === 0, value]), [[true, undefined], [true, undefined], [false, 'taken'], [true, undefined], [true, undefined]])
     assert.ok(servers.lines().every((l) => servers.story(l).every((h) => h.server === host)))
     // A server that stops in the tick of its last write led too: its recording ends with that tick.
-    const last = servers.lines().reduce((a, b) => (b.time > a.time ? b : a)), runs = path.join(dir, 'runs')
+    const last = servers.lines({ table: 'chat' }).at(-1)!, runs = path.join(dir, 'runs')
     servers.close()
     for (const f of (fs.readdirSync(runs, { recursive: true }) as string[]).filter((f) => /tape-\d+-\d+$/.test(f)).map((f) => path.join(runs, f))) {
       const later = [...eventsOf(f)].find((e) => e.kind === TICK && new Reader(e.body, 8).u64OrBig() > last.time)
