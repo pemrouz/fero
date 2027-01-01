@@ -165,7 +165,7 @@ pub const END_AT: u8 = 1;
 pub const ROW_CAP: u64 = 1 << 26;
 
 /// The codes an `END` brings, beside [`code::END`] (SHAPES 7.6).
-pub use crate::code::{BACKPRESSURE, BAD_CURSOR, EXPIRED, MOVED, REDEPLOYED, RETRY, VIEW_TOO_BIG};
+pub use crate::code::{BACKPRESSURE, BAD_CURSOR, DROPPED, EXPIRED, MOVED, REDEPLOYED, RETRY, VIEW_TOO_BIG};
 
 /// A `SUB`, read strictly, or to write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1005,7 +1005,10 @@ pub fn end(flags: u8, body: &[u8]) -> Result<End<'_>, Refused> {
     let mut r = Reader::new(body);
     let sub = r.varint()?;
     let code = r.u8()?;
-    if !matches!(code, MOVED | EXPIRED | RETRY | code::END | BACKPRESSURE | BAD_CURSOR | REDEPLOYED | VIEW_TOO_BIG) {
+    if !matches!(
+        code,
+        MOVED | EXPIRED | RETRY | code::END | BACKPRESSURE | BAD_CURSOR | REDEPLOYED | VIEW_TOO_BIG | DROPPED
+    ) {
         return Err(Refused::BadCode);
     }
     let whole = flags & END_AT != 0;

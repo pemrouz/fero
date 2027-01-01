@@ -372,6 +372,7 @@ const CASES: &[&str] = &[
     "msg-end-bad-cursor",
     "msg-end-redeployed",
     "msg-end-view-too-big",
+    "msg-end-dropped",
     "bad-msg-end-code-50",
     "bad-msg-end-code-0",
     "bad-msg-end-code-103",

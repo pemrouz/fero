@@ -2,6 +2,6 @@
 05                       # SHAPES 10.4 field 1 kind: 5, store call done (11.10)
 12                       # SHAPES 10.4 field 2 length: varint, 18 bytes of body
 01                       # SHAPES 10.4 body: call 8's resource number varint, 1
-04                       # SHAPES 10.4 body: form u8, 4: not 1 written, 2 stored or 3 kept; refused
+04                       # SHAPES 10.4 body: form u8, 4: an ask answered as 1 is; refused
 a0 a1 a2 a3 a4 a5 a6 a7  # SHAPES 10.4 body: an id16
 a8 a9 aa ab ac ad ae af  # SHAPES 10.4 body: (the id's last 8 bytes)

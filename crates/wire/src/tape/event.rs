@@ -57,9 +57,10 @@ pub enum Event<'a> {
     Store {
         /// Call 8's resource number.
         resource: u64,
-        /// 1 written, 2 stored, 3 kept.
+        /// 1 written, 2 stored, 3 kept, 5 marked, 6 looked for its mark.
         form: u8,
-        /// The candidate written, the id the store holds, or the id kept.
+        /// The candidate written, the id the store holds, or the id kept or
+        /// marked; for form 6, 0 when the id has no mark.
         id: [u8; 16],
     },
     /// Kind 6: one piece of the rows a restore read. The rows are in the
@@ -135,6 +136,12 @@ pub enum Event<'a> {
     },
     /// Kind 14, close: call 8 closing a resource.
     Close {
+        /// The resource's number.
+        resource: u64,
+    },
+    /// Kind 14, close: call 8 closing a resource whose table was dropped
+    /// (spec/DROP.md 2).
+    Dropped {
         /// The resource's number.
         resource: u64,
     },
@@ -355,7 +362,7 @@ impl Event<'_> {
             Event::Take { .. } => kind::TAKE,
             Event::Listen { .. } => kind::LISTEN,
             Event::Read { .. } => kind::READ,
-            Event::Open { .. } | Event::Close { .. } => kind::OPEN,
+            Event::Open { .. } | Event::Close { .. } | Event::Dropped { .. } => kind::OPEN,
             Event::Drain { .. } => kind::DRAIN,
             Event::Health { .. } => kind::HEALTH,
             Event::Digest { .. } => kind::DIGEST,
@@ -398,7 +405,7 @@ impl Event<'_> {
                 let n = len64(name.as_bytes());
                 1 + v(n) + n + len64(options)
             }
-            Event::Close { resource } => 1 + v(*resource),
+            Event::Close { resource } | Event::Dropped { resource } => 1 + v(*resource),
             Event::Fresh { resource } => v(*resource),
             Event::Step { resource, room, asks, .. } => v(*resource) + 2 + v(*room) + len64(asks),
             Event::LinkDown { .. } => 4,
@@ -474,8 +481,8 @@ pub fn put_event(out: &mut Vec<u8>, e: &Event<'_>) {
             put_text(out, name);
             out.extend_from_slice(options);
         }
-        Event::Close { resource } => {
-            out.push(2);
+        Event::Close { resource } | Event::Dropped { resource } => {
+            out.push(2 + u8::from(matches!(e, Event::Dropped { .. })));
             put_varint(out, *resource);
         }
         Event::LinkDown { link } => put_u32(out, *link),

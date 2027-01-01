@@ -55,7 +55,7 @@
 // one as the step from the run before, never 0 (BadCount).
 //
 // **END**: the sub number, the code (u8): moved (141), expired (104), retry (142), end (143),
-// backpressure (72), bad-cursor (105), redeployed (106) or view-too-big (107); where (text) with
+// backpressure (72), bad-cursor (105), redeployed (106), view-too-big (107) or dropped (147); where (text) with
 // moved; the earliest place still kept (3.3 fields 4 to 6, at least one slot) with expired, or with
 // flag bit 0, a whole resource's and expired's alone (BadFlags), the last entry gone (a position).
 //
@@ -75,7 +75,7 @@
 // message has passed. Each writer puts a whole message, refuses what the read refuses, puts a
 // field only with the code or part that carries it (Unencodable otherwise), and leaves the
 // writer as it was.
-import { BACKPRESSURE, BAD_CURSOR, END_CODE, EXPIRED, MOVED, REDEPLOYED, RETRY, VIEW_TOO_BIG } from './code.ts'
+import { BACKPRESSURE, BAD_CURSOR, DROPPED, END_CODE, EXPIRED, MOVED, REDEPLOYED, RETRY, VIEW_TOO_BIG } from './code.ts'
 import { Reader, Writer, Refused, SAFE_END, checkList, checkUint, isWide } from './num.ts'
 import { readBytes, readText, putText } from './text.ts'
 import { readValue } from './value.ts'
@@ -120,7 +120,7 @@ export const SNAP_AT = 16, DELTA_AT = 1
 export const ROW_CAP = 2 ** 26
 
 /** The codes an END takes (7.6). */
-const END_CODES: readonly number[] = [MOVED, EXPIRED, RETRY, END_CODE, BACKPRESSURE, BAD_CURSOR, REDEPLOYED, VIEW_TOO_BIG]
+const END_CODES: readonly number[] = [MOVED, EXPIRED, RETRY, END_CODE, BACKPRESSURE, BAD_CURSOR, REDEPLOYED, VIEW_TOO_BIG, DROPPED]
 
 /**
  * A SUB. `cursor` may be empty ("from now"), one slot at most for kind 2; `at` stands in its

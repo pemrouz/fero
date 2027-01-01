@@ -77,6 +77,8 @@ pub mod item {
     pub const WAITS: u8 = 15;
     /// `writes to check` (spec/RULES.md 3).
     pub const CHECK: u8 = 16;
+    /// `a table dropped`, for the main thread to close (spec/DROP.md 2).
+    pub const DROPPED: u8 = 17;
 }
 
 /// The kinds of health row (SHAPES 10.5).

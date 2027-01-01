@@ -191,7 +191,8 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-read-key-empty", BadEvent(Bad::Field(Refused::EmptyKey))),
     ("tape-open", Case::Event(Event::Open { name: "orders", options: &[0x08, 0x01, 0x01, b'a', 0x05, 0x02] })),
     ("tape-close", Case::Event(Event::Close { resource: 300 })),
-    ("bad-tape-open-code-3", BadEvent(Bad::OpenCode)),
+    ("tape-close-dropped", Case::Event(Event::Dropped { resource: 300 })),
+    ("bad-tape-open-code-4", BadEvent(Bad::OpenCode)),
     ("bad-tape-open-name-utf8", BadEvent(Bad::Field(Refused::NotUtf8))),
     ("bad-tape-open-options-duplicate", BadEvent(Bad::Field(Refused::DuplicateKey))),
     ("bad-tape-open-options", BadEvent(Bad::Field(Refused::BadTag))),
@@ -335,7 +336,7 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-call-11", BadEvent(Bad::Call)),
     ("bad-tape-call-threads-twice", BadEvent(Bad::Call)),
     ("bad-tape-call-fresh-trailing", BadEvent(Bad::Trailing)),
-    ("bad-tape-call-open-code-3", BadEvent(Bad::OpenCode)),
+    ("bad-tape-call-open-code-4", BadEvent(Bad::OpenCode)),
     ("tape-part", Case::Event(Event::Part { link: 7, list: &[1, 1], of: 2, part: ONE_OF_TWO_PINGS })),
     ("bad-tape-part-empty", BadEvent(Bad::Part)),
     ("bad-tape-part-every", BadEvent(Bad::Part)),
@@ -504,6 +505,7 @@ mod json {
                 format!("{{\"kind\":\"open\",\"name\":{},\"options\":{}}}", text(name), hex(options))
             }
             Event::Close { resource } => format!("{{\"kind\":\"close\",\"resource\":{}}}", num(resource)),
+            Event::Dropped { resource } => format!("{{\"kind\":\"dropped\",\"resource\":{}}}", num(resource)),
             Event::Drain { room } => format!("{{\"kind\":\"drain\",\"room\":{}}}", num(room)),
             Event::Health { room } => format!("{{\"kind\":\"health\",\"room\":{}}}", num(room)),
             Event::Digest { inputs, digest } => {

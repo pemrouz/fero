@@ -88,7 +88,7 @@ pub enum Bad {
     Fields,
     /// A read's form other than 1 to 5.
     Form,
-    /// An open or close's code other than 1 (open) or 2 (close).
+    /// An open or close's code other than 1 (open), 2 (close) or 3 (dropped).
     OpenCode,
     /// A local subscription that is not one `SUB` or `END` message: another
     /// verb, or not as long as its length says.
@@ -103,7 +103,7 @@ pub enum Bad {
     /// number is past its last, but one with no row, not before more, whose
     /// last is one less.
     Boot,
-    /// A store call done (kind 5) of a form other than 1 to 3.
+    /// A store call done (kind 5) of a form other than 1 to 3, 5 and 6.
     Store,
     /// A save's step or a save loaded (kind 29) of a form other than 1 or
     /// 2, or a run of a part other than 1 to 3, of no byte, or that ends
@@ -343,7 +343,7 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
         }
         kind::STORE => {
             let (resource, form) = (b.varint()?, b.u8()?);
-            if !(1..=3).contains(&form) {
+            if !matches!(form, 1..=3 | 5 | 6) {
                 return Err(Bad::Store);
             }
             Event::Store { resource, form, id: b.id16()? }
@@ -382,6 +382,7 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
         kind::OPEN => match b.u8()? {
             1 => Event::Open { name: b.text()?, options: b.value(keys)? },
             2 => Event::Close { resource: b.varint()? },
+            3 => Event::Dropped { resource: b.varint()? },
             _ => return Err(Bad::OpenCode),
         },
         kind::DRAIN => Event::Drain { room: b.varint()? },

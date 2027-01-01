@@ -42,6 +42,7 @@ export const EXPIRED = 104
 export const BAD_CURSOR = 105
 export const REDEPLOYED = 106
 export const VIEW_TOO_BIG = 107
+export const DROPPED = 147
 export const WRONG_CLUSTER = 124
 export const NO_LEADER = 140
 export const MOVED = 141
