@@ -490,8 +490,7 @@ impl<'a> Iterator for Records<'a> {
     type Item = (u8, &'a [u8], &'a [u8]);
 
     fn next(&mut self) -> Option<Self::Item> {
-        let (&call, rest) = self.0.split_first()?;
-        let mut rest = rest;
+        let (&call, mut rest) = self.0.split_first()?;
         let mut part = || {
             let (len, after) = rest.split_first_chunk::<4>().expect("io: a record left is whole");
             let (part, after) = after.split_at(usize::try_from(u32::from_le_bytes(*len)).unwrap_or(usize::MAX));
@@ -916,10 +915,7 @@ impl Door for At<'_> {
     }
 
     fn lapses(&mut self) -> (Vec<u64>, Vec<u64>) {
-        let threads = match &self.change {
-            Some(Change::Open { threads, .. }) => *threads,
-            _ => panic!("io: form 4 outside an open"),
-        };
+        let Some(Change::Open { threads, .. }) = self.change else { panic!("io: form 4 outside an open") };
         let opening = self.relay.open(std::mem::take(&mut self.k.made), threads);
         let lists = opening.lists();
         self.opening = Some(opening);
