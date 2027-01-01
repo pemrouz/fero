@@ -1116,7 +1116,7 @@ impl Load {
         let Err(hole) = found else {
             panic!("kernel: a snapshot holds a key twice, the row of version {:?}", r.version)
         };
-        let row = g.share.give(c, r.key);
+        let row = g.share.give(c, &g.big, r.key);
         let p = c.place_mut(row);
         let here = r.here();
         p.make(&mut g.big, r.key, r.bytes, r.version, (r.version, here));

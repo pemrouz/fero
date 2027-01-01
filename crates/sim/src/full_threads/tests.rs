@@ -301,8 +301,8 @@ fn part(g: u16) -> String {
 }
 
 /// The `n`th partition of group `g`, from 0.
-fn nth(g: u16, n: usize) -> String {
-    (0u32..).map(|k| format!("p{k}")).filter(|p| of_group(p) == g).nth(n).expect("partitions of each group")
+fn nth(g: u16, n: u64) -> String {
+    (0u32..).map(|k| format!("p{k}")).filter(|p| of_group(p) == g).nth(wire::num::ix64(n)).expect("a partition")
 }
 
 fn sealed(messages: &[Vec<u8>]) -> Vec<u8> {
@@ -886,7 +886,7 @@ fn a_line_view_gives_what_the_main_thread_was_given() {
     let link = s.dial(0);
     for n in 0..16u64 {
         let g = u16::from(n % 2 == 1);
-        s.send(link, &[write(n + 1, "orders", &[&nth(g, wire::num::ix64(n / 2))], 20 + n, 1)]);
+        s.send(link, &[write(n + 1, "orders", &[&nth(g, n / 2)], 20 + n, 1)]);
     }
     s.run(30);
     s.took.clear();

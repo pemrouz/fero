@@ -389,11 +389,15 @@ impl Place {
     /// Whether the place's key is `k`'s.
     #[must_use]
     pub fn key_is(&self, big: &Big, k: &KeyWords<'_>) -> bool {
-        let klen = self.key_len();
-        if klen != k.len {
+        self.key_len() == k.len && self.starts(big, k)
+    }
+
+    /// Whether the key's bytes start with `k`'s.
+    pub(crate) fn starts(&self, big: &Big, k: &KeyWords<'_>) -> bool {
+        if self.key_len() < k.len {
             return false;
         }
-        let head = klen.min(INLINE);
+        let head = k.len.min(INLINE);
         let (full, rest) = (head / 8, head % 8);
         let mine = self.bytes();
         if mine[..ix(full)] != k.w[..ix(full)] {
@@ -402,7 +406,7 @@ impl Place {
         if rest != 0 && (mine[ix(full)] ^ k.w[ix(full)]) & low_bytes(rest) != 0 {
             return false;
         }
-        klen <= INLINE || self.big().is_some_and(|n| big.bytes(n)[ix(INLINE)..ix(klen)] == k.key[ix(INLINE)..])
+        k.len <= INLINE || self.big().is_some_and(|n| big.bytes(n)[ix(INLINE)..ix(k.len)] == k.key[ix(INLINE)..])
     }
 
     /// The key's bytes: from the long row's buffer, or unpacked into `out`
@@ -578,6 +582,14 @@ impl<'k> KeyWords<'k> {
         let mut w = [0; 11];
         put(&mut w, 0, &key[..ix(len.min(INLINE))]);
         KeyWords { w, len, key }
+    }
+
+    /// What every key of a room starts with: a count of 2, then the
+    /// partition's step, the one `start` has after its own count.
+    pub(crate) fn room(start: &'k [u8]) -> KeyWords<'k> {
+        let mut k = KeyWords::pack(start);
+        k.w[0] = k.w[0] & !0xff | 2;
+        k
     }
 
     /// The key's bytes.

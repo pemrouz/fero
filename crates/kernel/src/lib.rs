@@ -98,6 +98,7 @@ mod relay;
 pub mod repair;
 mod resource;
 mod retell;
+mod rooms;
 mod route;
 mod rowless;
 mod run_stream;

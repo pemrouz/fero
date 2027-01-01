@@ -104,7 +104,7 @@ Slice 4 makes no need of the hosted stage harder:
 - *An expiry is a record* (pick 4). So every copy removes the row at one place in the log, and no copy reads a clock.
 
 **Not built yet:**
-- **Smaller gaps** of ops (5.6: `max` and `min` on texts), of rooms (7.2 items 18 and 19) and of `ttl` and `touch` (5.13).
+- **Smaller gaps** of ops (5.6: `max` and `min` on texts), of rooms (7.2 item 19) and of `ttl` and `touch` (5.13).
 
 ### 2.2 App rules
 
@@ -474,7 +474,7 @@ The judge reads the row once for the whole merge (5.12), and a copy applies its 
 - Any other form is refused `BadRoom`, a room write in a batch among them. As on any write, a row key of no step is `EmptyKey` and a more-flags byte that is not drawn, bits 5 and 6 together among them, is `BadKind`.
 - The object of the rows is one value and counts as one level of nesting. So a row given in `room.set` nests at most 59 deep, where the same row written alone nests 60. Past that it is `unencodable` on a client and in a handler, and `TooDeep` at the strict read. Taking 60 would move SHAPES 1's limit for this write alone (7.3 item 21).
 
-**How the leader finds the rows it holds in the room** (`room-write.1`). It walks every row of the group's store, then every key judged that the store does not hold yet (the overlay). A row of the room is a key of exactly two steps whose first is the room's, there at the log end. So a row that is judged and not yet committed counts, and one whose remove is judged does not. The second step is compared with the given rows' keys by its bytes, as text: a client writes every number step as text (`write-surface.1`). It costs every row of the group, not of the room (7.2 item 18). A plain write pays nothing.
+**How the leader finds the rows it holds in the room** (`room-write.1`). It walks the room's own places in the store, which the kernel keeps in a list (`rooms.rs`), then every key judged that the store does not hold yet (the overlay). A row of the room is a key of exactly two steps whose first is the room's, there at the log end. So a row that is judged and not yet committed counts, and one whose remove is judged does not. The second step is compared with the given rows' keys by its bytes, as text: a client writes every number step as text (`write-surface.1`). So it costs the rows the room was given, a removed one's place among them, whatever the group holds. A plain write pays nothing.
 
 **The order of the records.** First a set for each row given, in the order the value's bytes hold them. Then a remove for each row held and not given, in the walk's order. All are in the room's slot, carry the ask's stream, number and floor, and go in one entry. A room write that makes no record (`room.remove()` or `room.set({})` on an empty room) logs one outcome record, as a remove of nothing does (`judged-writes.4`), so its stream's mark commits with a record.
 
@@ -938,7 +938,6 @@ The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is th
 - **6. The one-box store's delete-if-equal** (2.13). Closes at A14's frame, with the store's table under the power-cut sweep.
 - **7. A replayed kernel that judges one ask without applying it** (2.14), so the debugger can say what a new write would have been answered. It is built as a test-only input under `sim`, or left to the hosted stage's forks. Closes at A15's frame.
 - **8. How a client hears `f.cluster`'s numbers** (2.8). Closes at A10's frame.
-- **18. A room write walks every row of its group**, as do a server's read of one room and its picture, since no index goes from a partition to its rows. It is not timed. Closes before any bar reads a room write: an index by partition that the apply keeps, or a reading that shows the walk is cheap enough at the sizes the owner names.
 - **19. No user resource has depth 2 yet**, keys of a partition and a row. The client holds each at depth 1 (`depthOf` in `client/src/key.ts`), so an app cannot reach a room. Only the tests can, by a list of names held at depth 2. It needs slice 2's settings record (`data`'s two levels are at the pin), and no step builds it: which one does is the owner's (7.3 item 22).
 - **30. A take past 4 GiB stops the kernel thread.** While something listens, a take holds each changed row twice in one buffer with `u32` offsets, and its item's length is a `u32` too (SHAPES 10.3). So about 32 rows near 64 MiB, changed in one take, reach it. The window's saved copies have the same bound at about 64 such rows, listening or not. The thread panics, so no wrong answer goes out. Closes with `row-store.8` in slice 2 ([HEAL](HEAL.md) 2.16). A read-again item of more than 64 such rows would meet the same `u32`, and a wider item is a byte shape, the owner's.
 - **32. A hand edit in `data`'s built files is not caught.** `tools/data.mjs --check` compares build ids, so an edit inside `dist/` that still loads passes. It needs `data`'s build to write a list of its files' hashes.
@@ -946,7 +945,6 @@ The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is th
 - **37. The snapshot's fences, ends and ties** (SHAPES 9, field 8). Table 2 holds the fences, by slot and then name, rising; no table holds a row's end (5.13) or its tie (5.17) yet. The cut writes the applied layer and the load fills both. Until then a copy loaded from one has none of them, so its rows never expire nor go with their session; no running server loads one yet. Closes with the healing lane's next change to `snap.rs`.
 - **39. A server with no copy of a `#sessions` group** never knows that group's sessions, so it refuses their tied writes `retry`, and it is fed no lapse of them either. In slice 1 every server holds every group. Closes with slice 2's placement (`presence-rows.6`'s one follow a process).
 - **40. A client cannot tell a stream** (5.18 pick 5): its `get` and `connect` read no rows where `stream-rows.2` refuses them. It needs the settings record to reach a client (7.3 item 22).
-- **41. Two servers that open one name with other `rows`** fold it differently, until an open is checked against the settings record (`version::open`, HEAL 2.14).
 - **42. The cut's last time** (V5-105 item 1): slice 2's trim has `LogFrom` name the writer time of the last batch it took, so a time's start at the log's first kept entry goes on where nothing after the time was lost (LOG.md pick 6). Until then it ends `expired`.
 - **43. A reader below a row sent again** after a lost link asks at the row's field, so the server walks for the lens's whole value, though the reader holds it: twice the reading, and `expired` where a cut took that value (V5-105 item 7). Asked at the row, from its place, it would need no walk and no new byte (LOG.md pick 6).
 

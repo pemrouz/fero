@@ -74,6 +74,7 @@ const FILES: &[&str] = &[
     "time.rs",
     "big.rs",
     "chunks.rs",
+    "rooms.rs",
     "window.rs",
     "shape.rs",
     "fences.rs",
@@ -98,6 +99,10 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
     ("chunks.rs", "pub struct Chunks {", "the list of chunks, by its type"),
     ("chunks.rs", "pub fn take(&mut self, after: Option<u32>) -> u32 {", "a new chunk of places, which only new keys reach"),
     ("chunks.rs", "pub fn back(self, chunks: &mut Chunks) {", "a region's chunks given back as its table is lost"),
+    ("chunks.rs", "pub fn new(key: Key) -> Share {", "a new group's share of the chunks"),
+    ("rooms.rs", "pub(crate) struct Rooms {", "the blocks of its words, by their type"),
+    ("rooms.rs", "pub(crate) fn new(key: Key) -> Rooms {", "a group's rooms, made with its first row in groups"),
+    ("rooms.rs", "pub(crate) fn add(", "a new place's words, a block a chunk, which only new keys reach"),
     ("window.rs", "pub(crate) fn new() -> Window {", "a new group's window, made once"),
     ("time.rs", "pub(crate) fn new(servers: u32) -> Readings {", "a Node's clock readings, made once"),
     (
@@ -793,6 +798,7 @@ mod room {
         use wire::Keys;
 
         use super::super::common::peers::hello;
+        use super::super::common::IN_GROUPS;
         use super::{put_write, steady, Seeded, KEYS, PER, STREAMS};
 
         const IDS: [[u8; 16]; 3] = [[1; 16], [2; 16], [3; 16]];

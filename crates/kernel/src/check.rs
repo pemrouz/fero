@@ -225,7 +225,7 @@ impl Group {
     /// [`Group::pairs`] of a room write: each row there before it or after,
     /// in the order of their keys.
     fn room_pairs(&mut self, c: &mut Chunks, a: &Ask<'_>, w: &Write<'_>, held: &dyn Held, fx: &mut Effects) -> bool {
-        let room = &w.change.rows().bytes()[1..];
+        let room = w.change.rows().bytes();
         let ((mut there, mut buf), mut pairs) = (core::mem::take(&mut self.whole.walked), Pairs::new());
         for side in 0..2 {
             if side == 1 {

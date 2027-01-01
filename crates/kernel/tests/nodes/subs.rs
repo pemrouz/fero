@@ -34,7 +34,7 @@ enum F {
 }
 
 /// Two partitions whose slots fall in group 0's half.
-fn parts0() -> (String, String) {
+pub(super) fn parts0() -> (String, String) {
     let mut p = (b'a'..=b'z').map(|c| String::from(char::from(c))).filter(|p| slot(p) < 2048);
     (p.next().unwrap(), p.next().unwrap())
 }

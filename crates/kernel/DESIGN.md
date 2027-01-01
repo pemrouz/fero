@@ -96,6 +96,7 @@ One `Group` is one group on one copy. `Chunks`, the resource's list of places, i
 |---|---|
 | `input.rs`, `effect.rs`, `group.rs`, `view.rs` | the door and the read views (2.4) |
 | `chunks.rs`, `place.rs`, `big.rs` | the rows: a list of chunks that grows by a chunk and never copies a place (a row number is chunk × `CHUNK` + index), one row's place (2.3), and a longer row's bytes kept apart in reused buffers |
+| `rooms.rs` | in a group whose rows are in groups, each room's places: a ring in the order given, one word a place, and the newest found by the partition's hash. A picture, a pass and a room write walk it in place of the group |
 | `index.rs`, `overlay.rs` | the key index, a key's hash to its row number or overlay id; and the keys judged with no place yet. A key leaves the overlay at its first whole-row record applied, and its place takes its log-end facts, so no count of pending records is kept |
 | `end.rs` | a key's log-end facts: from its place, else the overlay, else (0, 0) and not there |
 | `streams.rs`, `seq.rs`, `time.rs` | applied and at the log end: each `(slot, stream)`'s mark and kept answers, slot sequences, writer time; and the members' clock readings |
@@ -114,7 +115,7 @@ One `Group` is one group on one copy. `Chunks`, the resource's list of places, i
 
 Both of the kernel's hash tables start their probes from a hash under a key that no client holds. With an open hash a client could pick keys that all share one start, and each probe would walk them all; even ordinary keys, such as big-endian counters, can crowd one. A bound on a probe's length would refuse innocent keys beside picked ones.
 
-- **The hash** is SipHash-1-3 over the row key's bytes, folded to 32 bits (`index::hash`). The top 6 bits pick the table. The judge hashes each ask's key once, and an apply from bytes each record's. A leader's apply from its tail rows hashes nothing (CP4).
+- **The hash** is SipHash-1-3 over the row key's bytes, folded to 32 bits (`index::hash`). The top 6 bits pick the table. The judge hashes each ask's key once, and an apply from bytes each record's. A leader's apply from its tail rows hashes no key (CP4); a new row in groups has its partition's step hashed once, to go in its room (`rooms.rs`).
 - **The key** is the group's, `GroupOpts.key`. Node makes it from the life's key, `NodeOpts.index_key`, with the resource's id and the group's number (`Key::group`). So one group's key tells nothing of another's or of the life's.
 - **The side tables' second layer** (`side.rs`; 2.5, "Rows with an end") starts its probes from a row number, which a writer can foresee, since places are given in order: the top bits of the row number times an odd multiplier made from the group's key (`index::place_key`), a universal hash that keeps rows given in order spread. SipHash there would cost a write with a ttl, which finds its row in it up to three times, past SURFACE 5.13's line.
 - **Where the life's key lives.** The server draws it once a life from its random source, apart from `NodeOpts.seed`, which is not secret. It is written only in the life's `node-<E>` record (SHAPES 6.1), so a replay makes the same tables. It is on no tape, and no `Debug` prints it, so a shared tape gives no one the key. The simulator, the tests and the bench use `Key::FIXED`.
@@ -331,7 +332,7 @@ Both are expanded by the judge into records it makes itself, judged as a batch's
 
 **In a batch or a step** either gives its records to the batch around it and starts none of its own, so the put back is that one's, and only its last record is an entry of the batch's list (`Taken::part`).
 
-**A room write** (`room-write.1`, `.2`): a set of each row given, in the order given, then a remove of each row the room holds at the log end that was not given. A given row that is `undefined` refuses it all `unencodable`. The held rows are found by a walk of every row of the group (SURFACE 7.2 item 18). The removes are reckoned as they are made. If the batch fills, all is put back: `room-too-large` if an empty batch could not hold it, else it waits for the seal. One that makes no record logs one outcome record, and answers with that record's own version.
+**A room write** (`room-write.1`, `.2`): a set of each row given, in the order given, then a remove of each row the room holds at the log end that was not given. A given row that is `undefined` refuses it all `unencodable`. The held rows are found by a walk of the room's own places (`rooms.rs`). The removes are reckoned as they are made. If the batch fills, all is put back: `room-too-large` if an empty batch could not hold it, else it waits for the seal. One that makes no record logs one outcome record, and answers with that record's own version.
 
 #### Marks
 
@@ -736,7 +737,7 @@ These pins are counts, so they bite the same on any machine. The counters are th
 | CP1 | In steady state no heap allocation a record, and at most one a batch (the buffer Raft keeps). The frame is below. | `tests/alloc.rs` |
 | CP2 | A record's bytes are written into the batch once, and its change is copied from the ask once. The keys made for a merge or a room write are copied twice, their values once; whether that stands is the owner's (SURFACE 7.3 item 23). | counters in the record writer; `COPY_SITES` in `tests/rules.rs` |
 | CP3 | A judged record makes one key-index find and one stream-table find. The slots a find reads are counted too, so a walk begun again shows. A bare mark makes one stream find and no key find. | `tests/judge.rs`, `tests/tail.rs` |
-| CP4 | A leader's apply of its own entry hashes no key and parses no record. | `tests/tail.rs`; a scan |
+| CP4 | A leader's apply of its own entry hashes no key and parses no record. A new row in groups alone has its partition's step hashed, once. | `tests/tail.rs`; a scan |
 | CP5 | While nothing listens, a notice is flags, place and version, 40 bytes in memory (`row-store.4`). | `window.rs` |
 | CP6 | The bench runs with `kernel::SWITCHED` and `kernel::TALLIED` false, checked as it compiles. The kernel's own graph has no package with `switch` on. | the bench; `tools/kernel-switch.mjs` |
 | CP7 | The kernel has no lock, atomic, `Arc`, static or use of an address, and builds without `std`. The one atomic is in `crates/raft/src/seeded.rs`, touched by the kernel thread alone. | a scan in `tests/rules.rs` |

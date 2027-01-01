@@ -140,7 +140,7 @@ impl Group {
             next: 1,
             next_end: 1,
             term: None,
-            share: Share::new(),
+            share: Share::new(o.key),
             index: Index::new(o.key),
             big: Big::new(),
             window: Window::new(),

@@ -411,7 +411,7 @@ fn build_asks_over(rows: u32) -> (Asks, Vec<Op>) {
 /// `u0` to `u{n-1}`, each `best::value::put_row(i)` at version 0: the rows
 /// best's `fill` makes.
 fn fill_words(n: u32) -> Words {
-    let mut s = Words { chunks: Chunks::new(), share: Share::new(), index: Index::new(KEY), big: Big::new() };
+    let mut s = Words { chunks: Chunks::new(), share: Share::new(KEY), index: Index::new(KEY), big: Big::new() };
     let mut v = Vec::new();
     for i in 0..n {
         let key = format!("u{i}");
@@ -423,7 +423,7 @@ fn fill_words(n: u32) -> Words {
             s.index.find(index::hash(&KEY, key.as_bytes()), |id| is_row(id, |r| chunks.place(r).key_is(big, &k)));
         let Err(hole) = found else { panic!("u{i} twice") };
         // A key of one step.
-        let row = s.share.give(&mut s.chunks, &[1]);
+        let row = s.share.give(&mut s.chunks, &s.big, &[1]);
         s.chunks.place_mut(row).make(&mut s.big, key.as_bytes(), &v, Version::ZERO, (Version::ZERO, true));
         s.index.put(hole, Id::Row(row));
     }

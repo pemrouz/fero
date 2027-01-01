@@ -5,7 +5,7 @@
 use kernel::index::Key;
 use kernel::judge::FENCED;
 use kernel::snap::{installed, keeps, Cut, Keep, Load, Log as Span, Piece, Size, Trim, PIECE};
-use kernel::{Chunks, Input, Share, TableItem, BAD_SHAPE};
+use kernel::{Big, Chunks, Input, Share, TableItem, BAD_SHAPE};
 use wire::answer::LAPSED;
 use wire::record::Ending;
 use wire::snapshot::{read, Answer as Kept, Rows, HAS_CURRENT, HAS_VERSION};
@@ -420,9 +420,9 @@ fn copies_with_another_index_key_or_chunks_cut_the_same_bytes() -> Result<(), St
     // Chunks another group took places from first.
     let mut shared = Copy::new(&OPTS);
     shared.c = Chunks::new();
-    let mut other = Share::new();
+    let mut other = Share::new(Key::FIXED);
     for _ in 0..1_500 {
-        other.give(&mut shared.c, &[1]);
+        other.give(&mut shared.c, &Big::new(), &[1]);
     }
     shared.follow(&l.log, 1, l.last());
     let want = snapshot(&f, PIECE);

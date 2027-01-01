@@ -40,7 +40,7 @@ use wire::answer::{Answer as Said, Shape, DONE};
 use wire::ask::ask as read_ask;
 use wire::frame::{flags_named, ASK};
 use wire::line::{health, item, NOTES_VERB, ROOT_END_VERB, WORD_VERB};
-use wire::num::{ix, ix64, len64, put_u16, put_u32, put_u64, put_varint, varint_len};
+use wire::num::{ix, ix64, len64, put_u16, put_u32, put_u64, put_varint};
 use wire::slot::{slot_group, SLOT_MASK};
 use wire::tape::{Event, Hand};
 use wire::text::put_text;
@@ -626,9 +626,7 @@ impl Node {
             // 1's, and its cursor holds the group above bit 32.
             3 => {
                 let from = rd.varint().expect(bad);
-                // The partition's step as written, and its group: a row's
-                // key holds the step first, after its count, and steps end
-                // themselves.
+                // The partition's key, and its group.
                 let part = (rd.u8().expect(bad) != 0).then(|| {
                     let part = rd.steps().expect(bad);
                     assert!(
@@ -637,22 +635,17 @@ impl Node {
                         part.left()
                     );
                     let slot = part.slot(SLOT_MASK).expect("kernel: a partition has its step");
-                    (&part.bytes()[ix(varint_len(1))..], u64::from(slot_group(slot)))
+                    (part.bytes(), u64::from(slot_group(slot)))
                 });
                 // The groups the pass may give, the cursor's group and its
                 // place there.
-                let (step, last, mut g, start) = match part {
-                    Some((step, g)) => (step, g + 1, g, from),
+                let (one, last, mut g, start) = match part {
+                    Some((one, g)) => (one, g + 1, g, from),
                     None => (&[][..], len64(&r.groups), from >> 32, from & u64::from(u32::MAX)),
                 };
                 let mut gave = false;
                 let at_group = core::cell::Cell::new(0u16);
                 let mut visit = |row: u32, key: &[u8], version: Version, bytes: &[u8]| {
-                    let mut k = Reader::new(key);
-                    let count = k.varint().expect("kernel: a row's key reads");
-                    if count == 0 || !k.rest().starts_with(step) {
-                        return true;
-                    }
                     let at = o.len();
                     o.push(1);
                     o.extend_from_slice(key);
@@ -674,7 +667,7 @@ impl Node {
                 while let Some(k) = place.filter(|_| g < last) {
                     at_group.set(u16::try_from(g).unwrap_or_default());
                     next = match &r.groups[ix64(g)] {
-                        Some(h) => h.g.read_pass_from(&r.chunks, k, &mut visit).map(|k| (g, k)),
+                        Some(h) => h.g.read_pass_from(&r.chunks, one, k, &mut visit).map(|k| (g, k)),
                         None => None,
                     };
                     g += 1;

@@ -53,21 +53,30 @@ pub const WALK_BYTES: u64 = 64 << 10;
 /// 16 bytes for each of its two blocks, rounded up.
 pub const COPY: u64 = 128;
 
-/// A picture walked across steps: its group, the next place its walk
-/// reads, how many places the group had given at its start (a place at or
-/// past it was made since, and is not walked), and the rows saved before
-/// an apply changed them, by place, with what they cost as `flow` counts
-/// them in the link's queue.
+/// A picture walked across steps: its group, the key of the partition it
+/// is of, empty for the whole group's, the next place its walk reads, how
+/// many places the group had given at its start (a place at or past it was
+/// made since, and is not walked), and the rows saved before an apply
+/// changed them, by place, with what they cost as `flow` counts them in
+/// the link's queue.
 #[derive(Debug)]
 pub(crate) struct Hold {
     group: GroupNo,
-    next: u32,
+    one: Vec<u8>,
+    next: Option<u32>,
     to: u32,
     saved: BTreeMap<u32, Saved>,
     bytes: u64,
 }
 
 impl Hold {
+    /// Whether the walk has place `k` before it, of the row whose key's
+    /// bytes are `key`.
+    fn waits(&self, k: u32, key: &[u8]) -> bool {
+        let of = self.one.get(1..).unwrap_or_default();
+        k < self.to && self.next.is_some_and(|n| k >= n) && key.get(1..).is_some_and(|steps| steps.starts_with(of))
+    }
+
     /// How many rows the hold has saved.
     pub(crate) fn saved(&self) -> u32 {
         u32::try_from(self.saved.len()).unwrap_or(u32::MAX)
@@ -436,14 +445,14 @@ impl Node {
 
     /// A picture: Node holds a place in the group's places given now, from
     /// the first, and walks it at once, within what is left of the step's
-    /// bound. A partition's and a one-time read's walk its one row's place
-    /// alone, and the whole group in a resource of rooms, where `flow`
-    /// keeps the partition's rows. A hold its sub number had goes.
+    /// bound. A partition's and a one-time read's walk its rows' places
+    /// alone: its one row's, or its room's. A hold its sub number had goes.
     fn picture(&mut self, link: LinkId, sub: u64, group: GroupNo) {
         let r = self.resources.get(&u64::from(group.res)).expect("kernel: flow asks a picture of an open resource");
         let g = &r.groups[ix(u32::from(group.group))].as_ref().expect(crate::resource::HELD).g;
-        let (next, to) = g.span(&r.chunks, self.flow.one(link, sub).as_deref());
-        self.holds.insert((link, sub), Hold { group, next, to, saved: BTreeMap::new(), bytes: 0 });
+        let one = self.flow.one(link, sub).unwrap_or_default();
+        let (next, to) = (g.from(&r.chunks, &one, 0), g.places());
+        self.holds.insert((link, sub), Hold { group, one, next, to, saved: BTreeMap::new(), bytes: 0 });
         self.walk((link, sub));
     }
 
@@ -464,13 +473,10 @@ impl Node {
         p.limit(WALK_BYTES.saturating_sub(walked.1));
         let (mut key, mut value) = (Vec::new(), Vec::new());
         let took = loop {
-            if h.next >= h.to {
-                break None;
-            }
+            let Some(k) = h.next.filter(|&k| k < h.to) else { break None };
             if walked.0 >= WALK_PLACES || walked.1.saturating_add(p.spent()) >= WALK_BYTES {
                 break Some(Took::Wait);
             }
-            let k = h.next;
             let row = match h.saved.get(&k) {
                 Some(s) => s.row.as_ref().map(|(v, b)| (s.key.as_slice(), *v, b.as_slice())),
                 None => g.place_at(&r.chunks, k, &mut key, &mut value).and_then(|(kb, v, b)| Some((kb, v, b?))),
@@ -486,7 +492,7 @@ impl Node {
                 h.bytes = h.bytes.saturating_sub(s.cost());
                 p.copies(h.bytes);
             }
-            h.next += 1;
+            h.next = g.after(&h.one, k);
         };
         walked.1 = walked.1.saturating_add(p.spent());
         match took {
@@ -561,7 +567,7 @@ impl Node {
         for rec in b.records() {
             let Some((row, _, Some(_))) = crate::apply::parts(&rec.body) else { continue };
             let Some(k) = g.place_of(&r.chunks, row.bytes()) else { continue };
-            for h in holds.values_mut().filter(|h| h.group == no && k >= h.next && k < h.to) {
+            for h in holds.values_mut().filter(|h| h.group == no && h.waits(k, row.bytes())) {
                 let Slot::Vacant(slot) = h.saved.entry(k) else { continue };
                 if let Some((kb, v, b)) = g.place_at(&r.chunks, k, &mut key, &mut value) {
                     let s = Saved { key: kb.to_vec(), row: b.map(|b| (v, b.to_vec())) };
