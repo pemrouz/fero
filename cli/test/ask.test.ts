@@ -7,14 +7,15 @@ import { valueOf } from '../rows.ts'
 const command = (more: Partial<Command>): Command => ({ name: 'set', words: '<resource> <row> [field...] <value>', about: '', run: () => Promise.resolve(0), ...more })
 
 test('names, flags, settings and the user\'s own words are told apart', () => {
-  const c = command({ name: 'run', words: '[file]', passes: 'after --', flags: { copies: { value: '<n>', about: '' }, quiet: { about: '' } } })
-  const a = read(c, ['server.ts', '--copies', '3', '--fero.dir', '/d', '--fero.server', '--quiet', '--json', '--', '--copies', '9', '--'])
+  const c = command({ name: 'run', words: '[file]', passes: 'after --', flags: { servers: { value: '<n>', about: '', was: 'copies' }, quiet: { about: '' } } })
+  const a = read(c, ['server.ts', '--servers', '3', '--fero.dir', '/d', '--fero.server', '--quiet', '--json', '--', '--servers', '9', '--'])
   assert.deepEqual(a.names, ['server.ts'])
-  assert.deepEqual(a.flags, { copies: '3', quiet: '', json: '' })
+  assert.deepEqual(a.flags, { servers: '3', quiet: '', json: '' })
   assert.deepEqual(a.settings, ['--fero.dir', '/d', '--fero.server'])
-  assert.deepEqual(a.rest, ['--copies', '9', '--'])
+  assert.deepEqual(a.rest, ['--servers', '9', '--'])
   assert.equal(a.json, true)
-  assert.equal(read(c, ['--copies=3']).flags['copies'], '3')
+  assert.equal(read(c, ['--servers=3']).flags['servers'], '3')
+  assert.throws(() => read(c, ['--copies', '3']), (e) => e instanceof Asked && /has no flag --copies/.test(e.message) && e.hint === 'Did you mean --servers?', 'a flag by the name it had')
 })
 
 test('a command that starts a program hands on every word from its name', () => {

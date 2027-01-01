@@ -6,7 +6,7 @@ import { project } from './project.ts'
 
 test('every server is killed at once, and `fero run` goes on from the log with every answered write', { timeout: 90_000 }, async (t) => {
   const p = await project(t)
-  const a = p.run('--copies', '3')
+  const a = p.run('--servers', '3')
   await until('ready', () => a.saw('ready') === 1)
   // Three writers, so that the kill meets writes on their way.
   const answered: string[] = []

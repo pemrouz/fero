@@ -25,15 +25,17 @@ const took = async (folder: string, more: Partial<Wanted> = {}): Promise<Place> 
 }
 const isConfig = (re: RegExp) => (e: unknown): boolean => e instanceof FeroError && e.code === 'config' && re.test(e.message)
 
-test('a run keeps its ports, and how many they are', async () => {
+test('a run keeps its ports, and has as many servers as last time, or as it is told', async () => {
   const d = scratch()
-  const a = await took(d, { copies: 3 })
+  const a = await took(d, { servers: 3 })
   assert.deepEqual([a.run, a.project, path.relative(d, a.folder).split(path.sep)[0]], ['1', SHOP, '.fero'])
   assert.equal(new Set(a.hosts).size, 3)
   for (const h of a.hosts) assert.match(h, /^127\.0\.0\.1:(2[1-9]|3[01])\d{3}$/)
   assert.deepEqual((await took(d)).hosts, a.hosts, 'the same run again')
-  assert.deepEqual((await took(d, { copies: 3 })).hosts, a.hosts)
-  await assert.rejects(took(d, { copies: 5 }), isConfig(/this run was started with 3 servers, and their number can't change yet/))
+  const five = await took(d, { servers: 5 })
+  assert.deepEqual([five.hosts.slice(0, 3), new Set(five.hosts).size], [a.hosts, 5], 'two more beside them')
+  assert.deepEqual((await took(d, { servers: 2 })).hosts, a.hosts.slice(0, 2))
+  assert.deepEqual((await took(d)).hosts, a.hosts.slice(0, 2), 'as many as last time')
   const b = await took(d, { run: 'b' })
   assert.deepEqual([b.project, b.hosts.length], [`${SHOP}@b`, 1], 'one server when nothing is said')
   assert.deepEqual(fs.readdirSync(doors()), [], 'a place let go, or refused, leaves no door')
@@ -47,34 +49,53 @@ test('every name above the rows is flushed before a server starts, at each start
   t.after(() => { fs.fsyncSync = real })
   for (const when of ['the first start', 'one that found its folders there']) {
     flushed = []
-    await took(d, { copies: 3 })
+    await took(d, { servers: 3 })
     const ino = (f: string): number => fs.statSync(path.join(d, f)).ino
-    assert.deepEqual(flushed.slice(-3), ['.fero/1', '.fero', '.'].map(ino), when)
-    if (when === 'the first start') assert.deepEqual(flushed.slice(0, -3), ['.fero/project.json', '.fero/1/run.json'].map(ino), when)
+    assert.deepEqual(flushed.slice(-2), ['.fero', '.'].map(ino), when)
+    if (when === 'the first start') assert.deepEqual(flushed.slice(0, -2), ['.fero/project.json', '.fero/1/run.json'].map(ino), when)
   }
 })
 
-test('a port another program took is named', async () => {
+test('a port another program took is named, and stops only the servers that need it', async () => {
   const d = scratch()
-  const { hosts: [h = ''] } = await took(d)
-  const s = net.createServer()
-  await new Promise<void>((resolve) => { s.listen(Number(h.split(':')[1]), '127.0.0.1', resolve) })
-  await assert.rejects(took(d), isConfig(new RegExp(`${h}, the address of the run in .*, is taken`)))
-  s.close()
+  const { hosts } = await took(d, { servers: 3 })
+  const takes = async (h = ''): Promise<net.Server> => {
+    const s = net.createServer()
+    await new Promise<void>((resolve) => { s.listen(Number(h.split(':')[1]), '127.0.0.1', resolve) })
+    return s
+  }
+  const second = await takes(hosts[1])
+  await assert.rejects(took(d), isConfig(new RegExp(`${hosts[1]}, the address of the run in .*, is taken`)))
+  const lone = await inFolder({ home: home(d), project: SHOP, run: undefined }, 'orders')
+  lone.end()
+  const first = await takes(hosts[0])
+  await assert.rejects(inFolder({ home: home(d), project: SHOP, run: undefined }, 'orders'), isConfig(new RegExp(`${hosts[0]}, the address of the run in .*, is taken`)))
+  second.close()
+  first.close()
 })
 
 test('what stops a place being taken is a config error, and leaves no door', async () => {
   const d = scratch()
   const { folder } = await took(d)
-  fs.rmSync(path.join(folder, 'm1'), { recursive: true })
-  fs.writeFileSync(path.join(folder, 'm1'), '')
+  fs.rmSync(folder, { recursive: true })
+  fs.writeFileSync(folder, '')
   await assert.rejects(took(d), isConfig(/no run could start in .*EEXIST/))
-  fs.writeFileSync(path.join(folder, 'run.json'), '{ "hos')
-  await assert.rejects(took(d), isConfig(/run\.json names no hosts/))
   const file = scratch()
   fs.writeFileSync(path.join(file, '.fero'), '')
   await assert.rejects(took(file), isConfig(/no run could start in /))
   assert.deepEqual(fs.readdirSync(doors()), [])
+})
+
+test('a run whose servers had a folder each, as an older fero kept them, is refused and stays as it is', async () => {
+  const d = scratch()
+  const { folder } = await took(d)
+  // The first may have been deleted by hand.
+  for (const m of ['m2', 'm1']) {
+    fs.mkdirSync(path.join(folder, m, 'data'), { recursive: true })
+    await assert.rejects(took(d), (e) => e instanceof FeroError && e.code === 'dir-version' && /a folder for each server, m1 and on/.test(e.message))
+    assert.ok(fs.existsSync(path.join(folder, m, 'data')))
+  }
+  assert.equal((await took(d, { run: 'b' })).run, 'b')
 })
 
 /** A process that opens the door of the project it is told, `''` for none, and says whether it has it. */
@@ -132,7 +153,7 @@ test('the first run that is not up is taken; one that is up, or another folder\'
   assert.equal((await took(d)).run, '1')
 })
 
-test('a server of its folder\'s own answers at its door, and takes no place among three', async () => {
+test('a server of its folder\'s own answers at its door, and goes on with the rows of three', async () => {
   const d = scratch()
   const at = await inFolder({ home: home(d), project: SHOP, run: undefined }, 'orders')
   assert.deepEqual([at.run, at.settings.project, at.settings.me], ['1', SHOP, 0])
@@ -143,7 +164,10 @@ test('a server of its folder\'s own answers at its door, and takes no place amon
   assert.deepEqual([s?.home, s?.pid, s?.servers.map((x) => [x.server, x.address, x.state])], [d, process.pid, [[1, at.settings.hosts[0], 'starting']]])
   at.end()
   const three = scratch()
-  await took(three, { copies: 3 })
-  await assert.rejects(inFolder({ home: home(three), project: SHOP, run: undefined }, 'orders'), isConfig(/the rows in .* are of 3 servers, and this is one/))
+  const { folder, hosts } = await took(three, { servers: 3 })
+  const lone = await inFolder({ home: home(three), project: SHOP, run: undefined }, 'orders')
+  assert.deepEqual([lone.settings.dir, lone.settings.hosts], [folder, hosts.slice(0, 1)])
+  lone.end()
+  assert.deepEqual((await took(three)).hosts, hosts, 'the next fero run has three again')
   assert.deepEqual(fs.readdirSync(doors()), [])
 })
