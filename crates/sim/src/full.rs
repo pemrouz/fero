@@ -532,7 +532,7 @@ pub(crate) struct Thr {
     pub(crate) pinged: BTreeMap<u32, u64>,
     /// How many calls of each group a drop had ended unheard at the last
     /// gather.
-    unheard: BTreeMap<(u64, u16), u64>,
+    pub(crate) unheard: BTreeMap<(u64, u16), u64>,
 }
 
 /// What one kernel thread of a life leaves, kept to the next `reset`.
@@ -2057,22 +2057,6 @@ impl FullWorld {
         let s = &self.servers[ix(server)];
         let held = s.numbers.keys().flat_map(|&n| (0..2u16).filter_map(move |g| s.holder(n, g)?.group(n, g)));
         held.map(|(g, _)| g.tally().let_go).sum::<u64>() + s.hub.ahead.let_go
-    }
-
-    /// The calls of thread `thread`'s groups that the drop of their table
-    /// ended since its last gather: each was an item at a wake, which that
-    /// gather finds no more (spec/DROP.md 2).
-    pub(crate) fn unheard(&mut self, server: u32, thread: u32) -> u64 {
-        let Srv { threads, numbers, .. } = &mut self.servers[ix(server)];
-        let t = &mut threads[ix(thread)];
-        let mut new = 0;
-        for at in numbers.keys().flat_map(|&n| [(n, 0), (n, 1)]) {
-            if let Some((g, _)) = t.node.group(at.0, at.1) {
-                let count = g.tally().unheard;
-                new += count - core::mem::replace(t.unheard.entry(at).or_default(), count);
-            }
-        }
-        new
     }
 
     /// Call 3's message: a `SUB` in log mode starts a watch, an `END` ends

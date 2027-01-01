@@ -20,7 +20,7 @@ use kernel::found::{Dir, Held};
 use kernel::opens::{StoreAsk, CREATE, FREE, KEEP, LEAVE, LOOK, MARK, WRITE};
 
 use crate::exec::Out;
-use crate::full::{FullWorld, In, Msg};
+use crate::full::{FullWorld, In, Msg, Srv};
 use crate::full_journal::Journal;
 use crate::num::ix;
 
@@ -155,6 +155,22 @@ impl FullWorld {
         if name == "#sessions" {
             self.monitor.sessions_opened(id);
         }
+    }
+
+    /// The calls of thread `thread`'s groups that the drop of their table
+    /// ended since its last gather: each was an item at a wake, which that
+    /// gather finds no more (spec/DROP.md 2).
+    pub(crate) fn unheard(&mut self, server: u32, thread: u32) -> u64 {
+        let Srv { threads, numbers, .. } = &mut self.servers[ix(server)];
+        let t = &mut threads[ix(thread)];
+        let mut new = 0;
+        for at in numbers.keys().flat_map(|&n| [(n, 0), (n, 1)]) {
+            if let Some((g, _)) = t.node.group(at.0, at.1) {
+                let count = g.tally().unheard;
+                new += count - core::mem::replace(t.unheard.entry(at).or_default(), count);
+            }
+        }
+        new
     }
 
     /// A start of `server` frees each table that went while it was down, as
