@@ -14,7 +14,8 @@ const TICK = 3, DIGEST = 17, CALLED = 24, HELD = 27
 export const GAVE = 30
 
 /** A line call's tape kind, by its number (SHAPES 10.1). */
-const CALLS: Readonly<Record<number, number>> = { 1: KIND.handIn, 2: KIND.take, 3: KIND.sub, 4: KIND.health, 5: KIND.drainTape, 6: KIND.read, 7: KIND.listen, 8: KIND.open, 9: KIND.fresh, 10: KIND.step }
+export const OPENS = 8
+const CALLS: Readonly<Record<number, number>> = { 1: KIND.handIn, 2: KIND.take, 3: KIND.sub, 4: KIND.health, 5: KIND.drainTape, 6: KIND.read, 7: KIND.listen, [OPENS]: KIND.open, 9: KIND.fresh, 10: KIND.step }
 
 /**
  * A front's record of a line call (kind 24): the call's tape kind and its input, and the threads a

@@ -128,7 +128,7 @@ The first two a server writes for its own safety and replay; a saved call is cut
 
 Each word is one call of the library ([words.ts](words.ts)), and answers one plain value that goes out as JSON: `list`, `show`, `row`, `run`, `save`; `watch` gives an entry at a time. The command's text, the studio and the hosted dashboard are all drawn from that.
 
-**An entry** is one thing asked of a table and all it left: a call, a write, or a row that fero itself took away (`reason` says by which rule: `ttl`, `max`, ...). It holds who asked, the call or the write, the changes it made, and how it ended, with the app's own word where it was refused. So a call that wrote five rows is one entry, and one that was refused and wrote none is one too.
+**An entry** is one thing asked of a table and all it left: a call, a write, or a row that fero itself took away (`reason` says by which rule: `ttl`, `max`, ...). It holds who asked, the call or the write, the changes it made, and how it ended, with the app's own word where it was refused. A change the log does not have is as it was asked: a value, or the operation with its bounds. So a call that wrote five rows is one entry, and one that was refused and wrote none is one too.
 
 | An entry | Its name |
 |---|---|
@@ -137,7 +137,9 @@ Each word is one call of the library ([words.ts](words.ts)), and answers one pla
 
 An entry that has ended keeps its name for good, so an answer kept, or asked of another server, means the same entry. The `#4` a person types is the command's own count of what it printed.
 
-**Which asks leave no line:** a plain write that was refused, and every call on the whole table (`stream-numbers.12`). A refused call on a row leaves the line that it was taken. The others are found on the recording alone, so `list` says how far back that goes. Beside the log's entries they stand where the clock of the server they came to puts them. One that no recording saw the end of says `gone` once a second has passed.
+**Which asks leave no line:** a plain write that was refused, and every call on the whole table (`stream-numbers.12`). A refused call on a row leaves the line that it was taken. The others are found on the recording alone, so `list` says how far back that goes. Beside the log's entries they stand where they came between its asks, or, where no one thread had both, where their server's clock puts them. Of a call from before the recordings the log has only the line that it was taken, so it is listed for what it changed or not at all.
+
+**One that did not end** says `gone`: a write a second after it came, if no recording says more, and a call once its server is over, since until then it may still end. A server that runs touches its start's record each second (DISK 2.1), so one untouched for 10 s is over.
 
 **`watch`** gives each entry once, when it has ended and all there is to know of it is there. A line is in the log before the recording says who asked, since each of a server's threads hands its own recording on by itself, so what is a second old is taken as it is.
 
@@ -159,7 +161,12 @@ A line comes from the log's rows in the server's journal, and its asker from the
 
 **Several servers of one folder.** The servers that `fero run` starts share a folder (DISK 2.13), each with a recording of its own in it. So a server is named by its address, which its recording's settings hold. One of them leads each table: where the entry's method ended, or where its last copy came and was not passed on from.
 
-**Why a write was refused** is what the server that passed it on was told, and for the app's `check`, the check's own word on the leader's recording.
+**Why a write was refused.** What a server tells its client is no input of its, so it is on no recording. These say it, the first that does:
+
+1. What the server that passed it on was told.
+2. The table's methods, for a client's plain write: the server it came to refuses it itself (METHODS pick 19), and a recording says with which methods each table was opened.
+3. The row as the log had it when the leader judged it: a condition, a bound or a row not there is judged again, in the leader's own order ([judge.ts](judge.ts)). Which line came before the write is told by the leader's recording, where both asks are. Where that leaves more than one state, and they do not agree, nothing is said.
+4. The word of the app's `check`, on the leader's recording. It is asked only of what the leader would take, so it comes last.
 
 **A story** is told from inputs alone, each step by the clock of the server it happened on:
 

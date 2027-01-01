@@ -8,13 +8,19 @@ import { type Parts, versionText } from '../client/src/codec/version.ts'
 import type { Call } from './cut.ts'
 import type { Question, RowRead, Said } from './questions.ts'
 
+/** What a change was asked as where its writer did not say the value itself: `incr`, 2, and with what it makes no less than `min`. A bound is null where there is none. */
+export interface Op { readonly name: 'incr' | 'max' | 'min' | 'merge' | 'push' | 'now' | 'touch', readonly value: unknown, readonly min: unknown, readonly max: unknown }
+
 /** A change of a row: as the log has it, or, where it was not kept, as it was asked. */
 export interface Change {
   readonly row: readonly Step[]
   readonly type: 'update' | 'insert' | 'remove'
   /** Where in the row; no step for all of it. */
   readonly path: readonly Step[]
+  /** Undefined where `op` is there. */
   readonly value: unknown
+  /** The operation it was asked as, what came of it not said here; null in the log, which has the value. */
+  readonly op: Op | null
   /** The row's version after it; null where it was not kept, or is not said. */
   readonly version: string | null
 }
@@ -50,8 +56,16 @@ export const textOf = (p: Parts | null): string | null => (p === null ? null : v
 export const endOf = (code: number, value: unknown): End =>
   code === 0 ? { ...DONE, returned: value } : { ...DONE, code: codeName(code) ?? String(code), reason: typeof value === 'string' && value !== '' ? value : null }
 
+export const opOf = ({ change: { value }, op }: AskWrite): Op | null =>
+  op === undefined ? null
+    : op.kind === 'bounded' ? { name: 'incr', value, min: op.min?.value ?? null, max: op.max?.value ?? null }
+      : { name: op.kind === 'add' ? 'incr' : op.kind, value, min: null, max: null }
+
 /** What writes ask for, none of it kept yet. */
-export const askedFor = (writes: readonly AskWrite[]): Change[] => writes.map(({ change: c }) => ({ row: c.rows, type: c.type, path: c.path, value: c.value, version: null }))
+export const askedFor = (writes: readonly AskWrite[]): Change[] => writes.map((w) => {
+  const { change: c } = w, op = opOf(w)
+  return { row: c.rows, type: c.type, path: c.path, value: op === null ? c.value : undefined, op, version: null }
+})
 
 const readIn = (row: readonly Step[], path: readonly Step[], got: RowRead): Read =>
   ({ row, path, value: got === null || got.left > 0 ? undefined : got.value, version: got === null ? null : textOf(got.at) })

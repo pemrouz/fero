@@ -6,8 +6,8 @@ import type { LogRecord } from '../client/src/codec/record.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
 import { Folder, peerOf } from './disk.ts'
 import type { Found } from './front.ts'
-import { type Ask, type Line, Log, NotHere, type Place, type RowAt, byMethod, keyOf, removesRow } from './log.ts'
-import { type Arrival, type Ended, type Name, Recording, type Word, namesOf } from './tape.ts'
+import { type Ask, type Line, Log, NotHere, type Place, type RowAt, type Was, byMethod, keyOf, removesRow } from './log.ts'
+import { type Arrival, type Ended, type Name, Recording, type Word, type Writer, apart, namesOf } from './tape.ts'
 
 /** A line; what names the ask that made it; that ask's copies that came; and who asked: the first of them. None, and null, where no recording says. */
 export interface Asked extends Line { readonly name: Name | null, readonly came: readonly Came[], readonly asked: Arrival | null }
@@ -51,7 +51,7 @@ export class Servers {
   readonly #servers: readonly Server[]
   readonly #log: Log
   /** What methods wrote to one row in one tick: their lines' places, and their calls. */
-  readonly #ticks = new Map<string, { places: string[], calls: Name[] }>()
+  readonly #ticks = new Map<string, { places: string[], calls: Writer[] }>()
 
   constructor(roots: readonly string[]) {
     this.#servers = roots.map((r) => {
@@ -170,8 +170,33 @@ export class Servers {
   /** How the call of these copies ended; null where no recording says. */
   ended(came: readonly Came[]): Ended | null { return came.map((a) => this.#ended(a)).findLast((e) => e !== null) ?? null }
 
-  /** What the check said no to where `a` came, in `slot`, in the first `within` ms. */
-  words(a: Came, slot: number, within: number): Word[] { return a.at.recording.words(a, slot, within) }
+  /** What the check of `table` said no to where `a` came, in `slot`, in the first `within` ms. */
+  words(a: Came, table: string, slot: number, within: number): Word[] { return a.at.recording.words(a, table, slot, within) }
+
+  /** The names of the methods `table` had where `a` came; null for none. */
+  methodsOf(a: Came, table: string): string | null { return a.at.recording.methodsOf(a, table) }
+
+  /** Whether a server that one of these came to still runs. */
+  isUp(came: readonly Came[]): boolean { return came.some((a) => a.at.folder.isUp(a.start)) }
+
+  /** Each state of the rows of `keys`, by the key's JSON; of none where the folders do not go back to their first lines. */
+  histories(table: string, keys: readonly (readonly Step[])[]): Map<string, Was[]> { return this.#log.histories(table, keys) }
+
+  /** Of all the states of a row, those it may have been in when the leader judged the ask `came`: one, where its recording says which ask was before which. */
+  then(came: readonly Came[], all: readonly Was[]): Was[] {
+    const last = came.at(-1) as Came, a = came.findLast((c) => c.from === 'server' && c.copy === last.copy) ?? last
+    const from = all.findLastIndex((s) => this.#isBefore(s, a) === true)
+    return all.slice(Math.max(0, from)).filter((s, i) => i === 0 || this.#isBefore(s, a) === null)
+  }
+
+  /** Whether the row was so before `a` was judged; null where nothing here says. A line is made a little after its ask came, so times do not tell two that are near. */
+  #isBefore({ line }: Was, a: Came): boolean | null {
+    if (line === null || line.time < a.time - SKEW) return true
+    if (line.time > a.time + SKEW) return false
+    const orders = byMethod(line.record) ? [this.#callOf(line)?.order] : this.came(this.#askOf(line), line.time).map((c) => c.order)
+    const by = orders.flatMap((o) => (o === undefined ? [] : apart(o, a.order) ?? []))
+    return by.length === 0 ? null : by.every((d) => d < 0) ? true : by.every((d) => d > 0) ? false : null
+  }
 
   /** The call on the whole of `table` in whose run `a` was asked; null for none. */
   runOf(a: Came, table: string): Name | null {
@@ -201,17 +226,17 @@ export class Servers {
    * leader's recording is not here. Of several calls that wrote the row in one tick it is the one in
    * the line's place, if each write left a line; else which it was is not known, and not guessed.
    */
-  #callOf(line: Line): Name | null {
+  #callOf(line: Line): Writer | null {
     const key = keyOf(line.record), removes = removesRow(line.record)
     const tick = `${line.table} ${JSON.stringify(key)} ${removes} ${line.time}`
     const { places, calls } = this.#ticks.get(tick) ?? { places: this.#log.among(line), calls: this.#servers.flatMap((s) => s.recording.callsOf({ table: line.table, key, removes }, line.time)) }
     this.#ticks.set(tick, { places, calls })
     if (calls.length === places.length) return calls[places.indexOf(`${line.index}.${line.k}`)] ?? null
-    return new Set(calls.map((c) => `${c.stream}/${c.number}`)).size === 1 ? calls[0] as Name : null
+    return new Set(calls.map(({ name: c }) => `${c.stream}/${c.number}`)).size === 1 ? calls[0] as Writer : null
   }
 
   /** What names the ask that made a line. */
-  #askOf(line: Line): Name | null { return byMethod(line.record) ? this.#callOf(line) : nameOf(line.table, line.record, keyOf(line.record)) }
+  #askOf(line: Line): Name | null { return byMethod(line.record) ? this.#callOf(line)?.name ?? null : nameOf(line.table, line.record, keyOf(line.record)) }
 
   close(): void { for (const s of this.#servers) s.folder.close() }
 }

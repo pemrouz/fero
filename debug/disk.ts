@@ -273,6 +273,8 @@ export class Copy {
 interface Reading { readonly copy: Copy, hold: number, start: Start, key: string, range: number, chain: number }
 
 const WORD = /^([0-9a-f]{16})-(\d+)$/
+/** How long a start's record may go untouched before its server is over, in ms (SHELL 2.1, `lease_ns`). */
+const LEASE = 10_000
 
 /** The newest number among `names` of the form `hold-<n>` or `start-<n>-<word>`, and its name. */
 const newest = (names: readonly string[], re: RegExp): { n: number, name: string } | null => {
@@ -412,6 +414,16 @@ export class Folder {
       r.range++
       r.chain = 0
     }
+  }
+
+  /** Whether the server that began at `made`, its folder's name in `runs/`, still runs: it touches its start's record each second, and takes it away as it stops. */
+  isUp(made: string): boolean {
+    const dir = path.join(this.root, 'data', '#log')
+    for (const name of list(dir).filter((n) => /^[0-9a-f]{16}$/.test(n))) {
+      const record = whole(path.join(dir, name))
+      if (record !== null && Buffer.from(record).toString().includes(` made=${made} `)) return Date.now() - (fs.statSync(path.join(dir, name), { throwIfNoEntry: false })?.mtimeMs ?? 0) < LEASE
+    }
+    return false
   }
 
   close(): void { for (const files of this.#log.values()) for (const f of files) f.close() }

@@ -4,6 +4,7 @@ import type { Step } from '../client/src/codec/change.ts'
 import { type From, type RowsAt, keep, rerun } from './again.ts'
 import { type Call, hasEnd } from './cut.ts'
 import { valuesOf } from './hide.ts'
+import { NotHere } from './log.ts'
 import { type Saved, savedIn } from './saved.ts'
 import { type Did, didOf, stepsOf } from './tries.ts'
 import type { Entry, List, Row, Story, Which } from './words.ts'
@@ -77,18 +78,18 @@ export class Case {
     return { entry, lacks: null, steps: [...stepsOf(this.#call, null), ...end] }
   }
 
-  row(at: string): Row { throw new Error(`${this.#is(at).at} is one call, and holds no history of a row`) }
+  row(at: string): Row { throw new NotHere(`${this.#is(at).at} is one call, and holds no history of a row`) }
 
   run(at: string, file: string): Promise<Ran> { this.#is(at); return ranOf(this.#call, this.#text, file) }
 
   save(at: string, file: string, hide?: readonly string[]): Promise<Kept> { this.#is(at); return keptOf(this.#text, file, hide) }
 
-  watch(): AsyncGenerator<Entry> { throw new Error('a saved call has no more entries to come') }
+  watch(): AsyncGenerator<Entry> { throw new NotHere('a saved call has no more entries to come') }
 
   close(): void {}
 
   #is(at: string): Entry {
-    if (at !== this.#entry.at) throw new Error(`there is no entry ${at} in this file, which holds ${this.#entry.at}`)
+    if (at !== this.#entry.at) throw new NotHere(`there is no entry ${at} in this file, which holds ${this.#entry.at}`)
     return this.#entry
   }
 }

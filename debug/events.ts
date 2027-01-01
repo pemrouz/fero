@@ -10,7 +10,7 @@ export const STOOD = 31
 /** How much is read at once of a file that is walked, and of one of which an event or two are. */
 const PIECE = 1 << 20
 export const FEW = 1 << 12
-const NEARBY = 1 << 16
+const NEARBY = 1 << 16, PIECES = 4
 
 /** One event: its kind and its body, a view into the piece; and where it is in the file, its end past it. */
 export interface Event { readonly kind: number, readonly body: Uint8Array, readonly at: number, readonly end: number }
@@ -74,30 +74,33 @@ export function* eventsOf(file: string, at = FILE_HEAD, piece = PIECE): Generato
   }
 }
 
-/** Single events of one file, which are mostly asked for near one another: the piece around the last is kept. */
+/** Single events of one file, which are mostly asked for near one another: the pieces around the last few are kept, since an ask and how it ended lie apart. */
 export class Piece {
   readonly #file: string
-  #at = 0
-  #bytes = new Uint8Array(0)
+  #pieces: { readonly at: number, readonly bytes: Uint8Array }[] = []
 
   constructor(file: string) { this.#file = file }
 
   /** The event at byte `at`; null for one that is not whole, or a file that is gone. */
   event(at: number): Event | null {
-    for (const kept of [true, false]) {
-      if (!kept) {
-        const fd = open(this.#file)
-        if (fd === null) return null
-        const b = new Uint8Array(NEARBY)
-        this.#at = Math.max(FILE_HEAD, at - NEARBY / 4)
-        this.#bytes = b.subarray(0, fs.readSync(fd, b, 0, NEARBY, this.#at))
-        fs.closeSync(fd)
-      }
-      const from = at - this.#at
-      if (from < 0 || from >= this.#bytes.length) continue
-      const { value } = eventsIn(this.#bytes.subarray(from), this.#bytes.length - from, at).next()
-      if (typeof value === 'object') return value
+    const whole = (p: { readonly at: number, readonly bytes: Uint8Array }): Event | null => {
+      const from = at - p.at
+      if (from < 0 || from >= p.bytes.length) return null
+      const { value } = eventsIn(p.bytes.subarray(from), p.bytes.length - from, at).next()
+      return typeof value === 'object' ? value : null
     }
+    for (const p of this.#pieces) {
+      const e = whole(p)
+      if (e !== null) return e
+    }
+    const fd = open(this.#file)
+    if (fd === null) return null
+    const b = new Uint8Array(NEARBY), start = Math.max(FILE_HEAD, at - NEARBY / 4)
+    const piece = { at: start, bytes: b.subarray(0, fs.readSync(fd, b, 0, NEARBY, start)) }
+    fs.closeSync(fd)
+    this.#pieces = [piece, ...this.#pieces.slice(0, PIECES - 1)]
+    const e = whole(piece)
+    if (e !== null) return e
     // Longer than a piece, or not whole yet.
     for (const e of eventsOf(this.#file, at)) return e
     return null

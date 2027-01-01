@@ -43,15 +43,14 @@ export const readRootEnd = (b: Uint8Array): RootEnd => {
   return { link, ask, code, value, places }
 }
 
-/** A check's word that turns a write down: its slot, its row, and why; null for one that takes all it was shown. */
-export const readWord = (b: Uint8Array): { slot: number, word: { key: readonly Step[], code: number, reason: string } } | null => {
+/** A check's word that turns a write down: the number its server gave the table, the slot, the row, and why; null for one that takes all it was shown. */
+export const readWord = (b: Uint8Array): { open: number, slot: number, word: { key: readonly Step[], code: number, reason: string } } | null => {
   const r = new Reader(b)
-  r.varint()
-  const slot = r.u16()
+  const open = r.varint(), slot = r.u16()
   r.varint()
   r.varint()
   const code = r.u8()
-  return code === 0 ? null : { slot, word: { key: readSteps(r), code, reason: readText(r) } }
+  return code === 0 ? null : { open, slot, word: { key: readSteps(r), code, reason: readText(r) } }
 }
 
 /** One note: its call, and what the run was given or how its read went. */
