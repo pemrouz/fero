@@ -398,9 +398,11 @@ fn lines_read_under_a_hold_that_fell_are_not_given() -> Result<(), String> {
     let mut f = Follower::start(&mut m, JD)?;
     f.asks()?;
     f.gives(&all, Ends::Now)?;
-    // The next start takes the table, not the follower.
+    // The next start takes the table, not the follower, whose own take tells
+    // it of no later hold.
     let held = f.d.pause(&[Op::HardLink], "hold-*");
     a.dies(&m);
+    check!(held.arrived(), "the follower makes no hold");
     let mut b = Holder::start(&mut m, 2, JD)?;
     let late = a.rows.entries(G0, 2, 100);
     a.writes(&late)?;
@@ -616,7 +618,7 @@ fn a_take_goes_on_from_its_followers_line() -> Result<(), String> {
     check!(files.len() > 2 && missed.is_empty(), "of {} files these are not flushed: {missed:?}", files.len());
     h.rows.next = f.o.next;
     let cut = h.rows.cut(G1, 3);
-    write_all(&f.j, &[cut.clone()], 1)?;
+    write_all(&f.j, core::slice::from_ref(&cut), 1)?;
     let file = m.seg(h.life + 1, cut.chain);
     let at = offset_of(&file, cut.chain).ok_or("the cut is not in the log")?;
     let bytes = fs::read(&file).map_err(|e| e.to_string())?;
