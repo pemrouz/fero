@@ -145,7 +145,7 @@ An entry that has ended keeps its name for good, so an answer kept, or asked of 
 
 **One that did not end** says `gone`: a write a second after it came, if no recording says more, and a call once its server is over, since until then it may still end. A server that runs touches its start's record each second (DISK 2.1), so one untouched for 10 s is over.
 
-**`watch`** gives each entry once, when it has ended and all there is to know of it is there. A line is in the log before the recording says who asked, since each of a server's threads hands its own recording on by itself, so what is a second old is taken as it is. Only a call that is done and wrote waits longer, 10 s at most, for the line of what it changed, which a busy disk is late with.
+**`watch`** gives each entry once, when it has ended and all there is to know of it is there. A line is in the log before the recording says who asked, since each of a server's threads hands its own recording on by itself, so what is a second old is taken as it is. Only a call on a row whose method is known to have ended waits longer, 10 s at most, for its lines: that it was taken, and what it changed, which a busy disk is late with.
 
 fero's own tables, whose names begin with `#`, are listed only when named. A table that is not there is an error that names those that are.
 

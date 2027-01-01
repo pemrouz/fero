@@ -257,21 +257,25 @@ test('part of the list: the newest, a row\'s own, and those with some words in t
 /** Some of `all`, spread over it. */
 const some = <T>(all: readonly T[], n: number): T[] => { assert.ok(all.length >= n); return all.filter((_, i) => i % Math.ceil(all.length / n) === 0) }
 
-test('a call that is done is under way until the line of what it changed is there', (t) => {
-  const e = entries.findLast((e) => e.call?.method === 'sell' && e.end === 'done' && e.by === 'client')!, [, group, index] = /\/(\d+)\/(\d+)\.\d+$/.exec(e.at)!.map(Number), last = Object.getOwnPropertyDescriptor(Copy.prototype, 'last')!.get!
+test('a call that has ended is under way until its line is there, and that of what it changed', (t) => {
+  const last = Object.getOwnPropertyDescriptor(Copy.prototype, 'last')!.get!
   t.mock.timers.enable({ apis: ['Date'], now: 0 })
-  // With no line of it yet, and with the one alone that says it was taken.
-  for (const to of [index! - 1, index!]) {
-    const copy = t.mock.getter(Copy.prototype, 'last', function (this: Copy) { return Math.min(last.call(this), this.table === e.table && this.group === group ? to : Infinity) })
-    const look = new Folders([dir]), at = (ms: number): unknown => {
-      t.mock.timers.setTime(e.time + ms)
-      look.more()
-      return look.list({ table: 'shop' }).entries.filter((x) => Math.abs(x.time - e.time) < 50 && isDeepStrictEqual(x.call, e.call)).map((x) => [x.end, x.changes.length])
+  for (const [end, by] of [['done', 'client'], ['refused', 'client'], ['refused', 'method']] as const) {
+    const e = entries.findLast((e) => e.call?.method === 'sell' && e.end === end && e.by === by)!, many = e.changes.length
+    const [, group, index] = /\/(\d+)\/(\d+)\.\d+$/.exec(e.at)!.map(Number)
+    // With no line of it yet, and with the one alone that says it was taken, which is all that a refused one leaves.
+    for (const [to, soon] of [[index! - 1, null], [index!, many === 0 ? end : null]] as const) {
+      const copy = t.mock.getter(Copy.prototype, 'last', function (this: Copy) { return Math.min(last.call(this), this.table === e.table && this.group === group ? to : Infinity) })
+      const look = new Folders([dir]), at = (ms: number): unknown => {
+        t.mock.timers.setTime(e.time + ms)
+        look.more()
+        return look.list({ table: 'shop' }).entries.filter((x) => Math.abs(x.time - e.time) < 50 && x.by === by && isDeepStrictEqual(x.call, e.call)).map((x) => [x.end, x.changes.length])
+      }
+      assert.deepEqual([at(3000), at(11_000)], [[[soon, 0]], [[end, 0]]], `${end} ${by}`)
+      copy.mock.restore()
+      assert.deepEqual(at(3000), [[end, many]])
+      look.close()
     }
-    assert.deepEqual([at(3000), at(11_000)], [[[null, 0]], [['done', 0]]])
-    copy.mock.restore()
-    assert.deepEqual(at(3000), [['done', 1]])
-    look.close()
   }
 })
 

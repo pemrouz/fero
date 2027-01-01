@@ -238,10 +238,10 @@ const logged = (servers: Servers, lines: readonly [Asked, ...Asked[]], now: numb
 /** The entry of an ask that left nothing in the log: `refused` where a recording says why. */
 const unlogged = (servers: Servers, asking: Asking, refused: End | null, now: number): Made => {
   const { name, came } = asking, a = came.find((x) => x.from !== 'server') ?? came[0] as Came
-  const ended = servers.ended(came), writes = askedFor(writesOf(a))
-  // A call on a row leaves a line, whose place is its name: it is waited for.
-  const late = isLate(a.time, now, ended?.code === 0 && ended.wrote ? LINE : SOON)
-  const end = ended !== null && (late || a.said.rows.length === 0) ? endOf(ended.code, ended.value) : refused, how = end ?? DONE
+  const ended = servers.ended(came), writes = askedFor(writesOf(a)), onRow = a.said.call !== null && a.said.rows.length > 0
+  // A call on a row leaves a line, whose place is its name, however it ends: it is waited for, and longer where its method is known to have run.
+  const late = isLate(a.time, now, onRow && ended !== null ? LINE : SOON)
+  const end = onRow && !late ? null : ended !== null ? endOf(ended.code, ended.value) : refused, how = end ?? DONE
   return madeOf({
     ...saidBy(servers, asking), ...how, at: nameless(name), time: a.time, table: name.table,
     row: a.said.call === null ? common(writes.map((c) => c.row)) : a.said.rows,
