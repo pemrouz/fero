@@ -340,6 +340,25 @@ fn drive(threads: Option<Threads>) {
     assert_eq!(again.first_chain(), 1, "a server start's own lines begin at chain 1");
     assert_eq!(again.take_room(), (ptr, len), "the second life's take room is the first's");
     assert_eq!(io::line::take_room_place(), Some((ptr.addr(), len)));
+    // A name new here opens as soon as its id is found, and not when the
+    // front next looks, which while it is idle is up to 200 ms later.
+    let mut took: Vec<Duration> = (1..10)
+        .map(|number| {
+            thread::sleep(Duration::from_millis(20));
+            let at = Instant::now();
+            assert_eq!(again.step(14, &open_input(&format!("new{number}")), Buf::None), Ok(number));
+            loop {
+                let n = again.step(11, &varint(TAKE_ROOM as u64), Buf::Room).unwrap();
+                if items(again.taken(n)).iter().any(|i| i.0 == 10 && i.1.starts_with(&varint(number))) {
+                    break at.elapsed();
+                }
+                assert!(at.elapsed() < Duration::from_secs(20), "no kind 10 in 20 s");
+                thread::sleep(Duration::from_millis(1));
+            }
+        })
+        .collect();
+    took.sort();
+    assert!(took[4] < Duration::from_millis(40), "{threads:?}: opens of a new name took {took:?}");
     assert!(again.stop());
     let _ = fs::remove_dir_all(dir.parent().unwrap());
 }

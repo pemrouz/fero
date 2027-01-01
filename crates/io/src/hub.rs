@@ -15,11 +15,12 @@
 //! calling thread; a read's and health's parts fill rooms the hub keeps.
 //!
 //! **The front's record** of each call (kind 24, `input-recorder.6`'s `io`
-//! site) is left for the front before any part goes out ([`Left`]), with no
-//! unpark: nothing waits on it, and the front steps those left at its next
-//! pass, a tick later at most, or, at a fault, before it hands its tape. An
-//! item for the front itself goes behind the records left before it. What
-//! the call gave is left behind its record (kind 30), within [`Budget`].
+//! site) is left for the front before any part goes out ([`Left`]). An
+//! open's unparks the front, which finds an id for a name new here; nothing
+//! waits on any other, and the front steps those left at its next pass, a
+//! tick later at most, or, at a fault, before it hands its tape. An item
+//! for the front itself goes behind the records left before it. What the
+//! call gave is left behind its record (kind 30), within [`Budget`].
 //!
 //! **The threads.** The front, thread 0, is made with the server; a thread
 //! a group at the first open of its resource in the life, kept for the
@@ -820,6 +821,10 @@ impl Door for At<'_> {
             self.k.given.fetch_add(1, Ordering::Relaxed);
             self.k.left.leave(call, input, threads);
         });
+        // A name new here waits for the front to name its id (HEAL 2.3).
+        if call == OPEN {
+            self.k.threads[ix(FRONT)].lane.ring();
+        }
     }
 
     fn step(&mut self, mut parts: Vec<Part>) -> Vec<Got> {
