@@ -1,6 +1,6 @@
 // What must compile (spec/TYPES.md): each way to give a resource its types, and what each call then
 // gives. Never run. `Eq` fails to compile where a type is wider than it says, `any` among them.
-import { fero, op, type ClusterValue, type Commit, type Cursor, type Entry, type Link, type Live, type Past, type Rows, type ServerClusterValue, type Turn, type Version, type WriteRow } from '../server/index.ts'
+import { fero, op, type ClusterValue, type Commit, type Cursor, type Entry, type HealthRow, type Link, type Live, type Past, type Rows, type ServerClusterValue, type Turn, type Version, type WriteRow } from '../server/index.ts'
 
 type Eq<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false
 const is = <A, B>(_: Eq<A, B>): void => {}
@@ -93,6 +93,8 @@ await bolt.past(Promise.resolve(place), { to: new Date(1) })
 const { cluster } = parts
 is<typeof cluster.value, ClusterValue>(true)
 console.log(cluster.value.groups?.[0]?.leader, cluster.value.members?.length, cluster.value.links[0]?.count)
+is<typeof cluster.value.health, readonly HealthRow[]>(true)
+for (const row of cluster.value.health) if (row.kind === 'memory' && row.severity !== 'info') console.warn(row.message, row.fix, new Date(row.since))
 const watching = cluster.connect((now) => { is<typeof now, ClusterValue>(true) }, { signal: AbortSignal.timeout(1) })
 watching.disconnect()
 cluster.writes.connect((rows) => { is<typeof rows, readonly WriteRow[]>(true) })
@@ -105,7 +107,8 @@ await served.set(['bolt', 'stock'], op.incr(1))
 served.data.connect((rows) => { is<typeof rows, Rows<Part>>(true) })
 is<typeof served.cluster.value, ServerClusterValue>(true)
 console.log(served.cluster.value.groups[0]?.lag, served.cluster.writes.value.length)
-const same = await fero<typeof served>('parts')
+is<typeof served.cluster.value.health, readonly HealthRow[]>(true)
+const same = await fero<typeof served>('parts', { memory: '2GB' })
 is<Awaited<ReturnType<typeof same.data.bolt.stock.get>>, number | undefined>(true)
 await same.data.bolt.stock.set(1)
 

@@ -83,7 +83,7 @@ test('a server\'s own handle: what it knows and its own writes, one frozen objec
     const shop = await fero('shop', { server: true, check: (next) => next !== 0 || 'none left' })
     const v = shop.cluster.value
     const [address] = v.members
-    assert.deepEqual({ ...v, id: '' }, { id: '', me: { id: address, role: 'server' }, members: [address], groups: { 0: { leader: address, lag: 0 }, 1: { leader: address, lag: 0 } } })
+    assert.deepEqual({ ...v, id: '' }, { id: '', me: { id: address, role: 'server' }, members: [address], groups: { 0: { leader: address, lag: 0 }, 1: { leader: address, lag: 0 } }, health: [] })
     assert.match(v.id, /^[0-9a-f]{32}$/)
     assert.ok(Object.isFrozen(v) && Object.isFrozen(v.groups[0]))
     const given: unknown[] = []

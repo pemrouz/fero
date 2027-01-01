@@ -162,14 +162,14 @@ const openHere = (name: string, o: Readonly<Record<string, unknown>>, c: OpenCon
   const stage = stageNow()
   const seeds = stage === null ? c.seeds(settingsNow()?.rendezvous) : { hosts: stage.settings.hosts }
   if (seeds instanceof FeroError) return Promise.reject(seeds)
-  const other = clash(name, c, ['project'])
+  const other = clash(name, c, ['project', 'memory'])
   if (other !== null) return Promise.reject(other)
   // The reading keys of another layer take the place of the call's (spec/READS.md pick 15).
   const keys = c.keys()
   if (keys instanceof FeroError) return Promise.reject(keys)
-  // The project is the process's. Hosts from another layer win, and the call's rendezvous is
+  // The project and the memory are the process's. Hosts from another layer win, and the call's rendezvous is
   // passed over then (SURFACE 5.7). A client beside a server looks where that server is found.
-  const { project: _, ...rest } = o
+  const { project: _, memory: _most, ...rest } = o
   const asks = { ...(seeds === undefined ? rest : { ...rest, hosts: undefined, rendezvous: undefined, ...seeds }), ...keys } as OpenOptions
   const opened = openClient(name, asks, worldOn() && stage === null ? theClient() : () => clientFor(c))
   if (asks.hosts === undefined && !worldOn()) sayRuns(opened)

@@ -65,6 +65,8 @@ await bolt.past(Date.now())
 await bolt.past()
 // wrong: Cannot assign to 'leader' because it is a read-only property
 if (parts.cluster.value.groups?.[0]) parts.cluster.value.groups[0].leader = null
+// wrong: Type '"2 gigabytes"' is not assignable to type
+await fero('parts', { memory: '2 gigabytes' })
 // wrong: 'parts.cluster.value.members' is possibly 'undefined'
 parts.cluster.value.members.length
 // wrong: past() is of one row or room: read what every row did from a time, changes({ from: new Date(...) })

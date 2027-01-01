@@ -41,6 +41,9 @@ export const stageNow = (): Stage | null => stage
 /** Puts the process in an app's test world, or takes it out: server/test-world alone calls it. */
 export const setStage = (s: Stage | null): void => { stage = s }
 
+/** What a client here runs on: a test world's links, or Node. */
+export const halfNow = (): Half => stage?.half ?? half
+
 let starting: Promise<Main> | null = null
 /** A server's start under way, or null. */
 export const startsNow = (): Promise<Main> | null => starting
@@ -49,7 +52,7 @@ export const startsNow = (): Promise<Main> | null => starting
 export const runsNow = (): Runs => {
   const s = settingsNow()
   const c = liveClient()
-  return { server: s === null ? null : { ...s, listen: true }, client: c === null ? null : { project: c.project } }
+  return { server: s === null ? null : { ...s, listen: true }, client: c === null ? null : { project: c.project, memory: c.memory } }
 }
 
 /** Starts the shell. What the addon refuses is a FeroError (`error-shape.1`): its error names the code and says why. */
@@ -94,10 +97,14 @@ const startInFolder = async (s: FolderSettings, name: string): Promise<Main> => 
 export const clientFor = (c: OpenConfig): Client => {
   const has = theClient()
   if (has !== null) return has
-  const project = (stage?.settings ?? settingsNow())?.project ?? c.project()
+  const runs = stage?.settings ?? settingsNow()
+  const project = runs?.project ?? c.project()
   if (project instanceof FeroError) throw project
+  // One process, one bound: its server's, where it runs one.
+  const memory = runs === null ? c.memory() : runs.memory ?? null
+  if (memory instanceof FeroError) throw memory
   // Its session ends as the process does (client DESIGN 2.7).
-  return startClient(stage?.half ?? half, project, developing(), onExit(stopClient, false))
+  return startClient(halfNow(), project, developing(), onExit(stopClient, false), memory)
 }
 
 /** How long an open waits for a server before it looks for other runs, in ms. */

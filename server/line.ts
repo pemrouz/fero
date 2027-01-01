@@ -113,6 +113,8 @@ export interface Settings {
   readonly dir: string
   /** The box's directory, `ip:port`; none, no directory (spec/CONFIG.md). */
   readonly rendezvous?: string
+  /** The most this process may use, in bytes (spec/MEMORY.md); none, no bound of its own. */
+  readonly memory?: number
   /** The keys that tune the server, each by its name; none, the shell's own (spec/CONFIG.md). */
   readonly 'deliver.wait.ms'?: number
   readonly 'link.threads'?: number

@@ -4,16 +4,22 @@
 // TypeScript works out a type argument or is given it, never half of each in one call. So a server
 // with methods says its row by `fero.of<Row>()(name, { methods })`, and `fero<Row>(name, { methods })`
 // is refused, naming that form.
-import type { Ack, ArrayWrites, ClientOf, Cluster, Duration, Entry, Key, Methods, NoClash, OpenOptions, Shape, Steer, Typed, TypedStream } from '../client/src/types.ts'
+import type { Ack, ArrayWrites, ClientOf, Cluster, Duration, Entry, HealthRow, Key, Methods, NoClash, OpenOptions, Shape, Size, Steer, Typed, TypedStream } from '../client/src/types.ts'
 import type { GroupedServerData, ServerData } from './backing.ts'
 import type { spawn } from './spawn.ts'
 import type { world } from './test-world/world.ts'
 
 /** What this process runs with, which any open may give (spec/CONFIG.md). */
-interface Process { project?: string, me?: number, rendezvous?: string | readonly string[] }
+interface Process {
+  project?: string
+  /** The most this process may use, as the computer sees it, such as `'2GB'` (spec/MEMORY.md). */
+  memory?: Size
+  me?: number
+  rendezvous?: string | readonly string[]
+}
 
 /** A client's open on Node. */
-export type ClientOpts = OpenOptions & Pick<Process, 'project'>
+export type ClientOpts = OpenOptions & Pick<Process, 'project' | 'memory'>
 
 /** A server's open, but for its methods. */
 interface Serves<Row> extends Process {
@@ -57,6 +63,7 @@ export interface ServerClusterValue {
   readonly members: readonly string[]
   /** Each group by its number: its leader, null while none is known, and how many committed entries this server's rows do not show yet. */
   readonly groups: Readonly<Record<number, { readonly leader: string | null, readonly lag: number }>>
+  readonly health: readonly HealthRow[]
 }
 
 /** A resource opened as a server. `typeof` it types a client: `fero<typeof shop>('shop')`. */
