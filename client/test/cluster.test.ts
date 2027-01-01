@@ -1,7 +1,7 @@
 // What an app sees of the servers and of its own links and writes (spec/CLUSTER.md, checks C1 to C4).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { CONFLICT, MOVED } from '../src/codec/code.ts'
+import { CONFLICT, MOVED, NO_LEADER } from '../src/codec/code.ts'
 import { switchAllOn, switchOff } from '../src/rule.ts'
 import { type Any, Script, answer, draws, fails, keyIn, layout, opened, rejection, settle, settled, throwsCode } from './script.ts'
 import { hex } from './bytes.ts'
@@ -92,6 +92,51 @@ const unknown = async (): Promise<void> => {
   await settle()
   assert.deepEqual(f.cluster.value.members, ['a', 'b', 'c'])
 }
+
+test('a leader that died is not named again while the others still name it, and is once it is back', async () => {
+  const { s, f } = await start()
+  const seen: (string | null)[] = []
+  f.cluster.connect((v: Any) => { if (v.groups[0].leader !== seen.at(-1)) seen.push(v.groups[0].leader) })
+  /** Steps on for a second. The others name `where`, which answers no write. */
+  const go = async (where: string): Promise<void> => {
+    for (let i = 0; i < 20; i++) {
+      s.tick(50)
+      for (const g of s.kind('write')) if (!g.answered && g.address !== where) await answer(s, g, i % 2 === 0 ? { code: MOVED, retryAfter: 50, where } : { code: NO_LEADER, retryAfter: 50, check: s.check })
+      s.pump()
+      await settle()
+    }
+  }
+  await settle()
+  s.auto.writes = false
+  s.refuse.add('a')
+  const w = f.set([K], 1)
+  await settle()
+  s.drop(s.linkTo('a'))
+  await go('a')
+  assert.deepEqual(seen, ['a', null])
+  // It is back, and leads.
+  s.refuse.delete('a')
+  await go('a')
+  assert.deepEqual(seen, ['a', null, 'a'])
+  // It dies again, and another leads; that one dies, and the first leads once more.
+  s.refuse.add('a')
+  s.drop(s.linkTo('a'))
+  await go('a')
+  s.check = layout(2)
+  await go('c')
+  assert.deepEqual(seen, ['a', null, 'a', null, 'c'])
+  s.check = layout(0)
+  s.auto.writes = true
+  s.refuse.delete('a')
+  // Its link's wait before it tries again has a drawn part, so time goes in small steps.
+  for (let i = 0; i < 60; i++) {
+    s.pump()
+    s.tick(50)
+    await settle()
+  }
+  await w
+  assert.deepEqual(seen, ['a', null, 'a', null, 'c', 'a'])
+})
 
 test('what no server has said is undefined, never empty (cluster.2)', async () => {
   await unknown()

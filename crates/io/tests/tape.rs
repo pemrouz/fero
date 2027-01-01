@@ -337,6 +337,64 @@ fn a_life_past_the_window_reads_from_its_first_kept_event() {
     assert_eq!(life.torn, 0);
 }
 
+/// Each later file begins with what stood (SHAPES 10.4, kind 31): the last
+/// tick, the links still up, the resources still open with their numbers and their opened
+/// items, and the main thread's takes and hand-ins so far; and the last call, while
+/// what it gave may come. The life's files joined are its events alone.
+#[test]
+fn a_later_file_begins_with_what_stood() {
+    let up = |link| Event::LinkUp { link, hello: &[7, 7] };
+    let open = |input| Event::Called { call: 8, input, threads: &[] };
+    let (a, b, close_a) = (&[1, 1, b'a', 8, 0][..], &[1, 1, b'b', 8, 0][..], &[2, 1][..]);
+    let number = |gave| Event::Gave { call: 8, gave, bytes: None };
+    let take = Event::Called { call: 2, input: &[9], threads: &[0] };
+    let gave = |gave, bytes| Event::Gave { call: 2, gave, bytes: Some(bytes) };
+    // Kind 7's head stands alone with bit 7 set; kind 10 is an opened item, its number first.
+    let (opened_a, opened_b) = ([10, 2, 0, 0, 0, 1, 5], [10, 2, 0, 0, 0, 2, 6]);
+    let (batches, more) = ([0x87, 4, 0, 0, 0], [13, 0, 0, 0, 0]);
+    let first = [&batches[..], &opened_a, &more].concat();
+    let both = [opened_a, opened_b].concat();
+    let room = |gave| Event::Gave { call: 2, gave, bytes: None };
+    let hand_in = Event::Called { call: 1, input: &[], threads: &[] };
+    let tick = |ms| Event::Tick { steady_ns: 1, wall_ms: ms };
+    let took = Event::Called { call: 2, input: &[0], threads: &[0] };
+    let life = [
+        vec![tick(5), up(1), up(2), open(a), number(1), open(b), number(2), take, gave(21, &first), hand_in],
+        // A take there was no room for, and an open whose number is in the next file.
+        vec![Event::LinkDown { link: 1 }, tick(6), take, gave(7, &opened_b), take, room(9), open(b)],
+        vec![tick(7), number(3), open(close_a), take],
+        vec![tick(8)],
+    ];
+    let stood = [
+        None,
+        Some((2, vec![tick(5), up(1), up(2), open(a), number(1), open(b), number(2), took, gave(7, &opened_a)])),
+        Some((4, vec![tick(6), up(2), open(a), number(1), open(b), number(2), took, gave(14, &both), open(b)])),
+        Some((5, vec![tick(7), up(2), open(b), number(2), open(b), number(3), took, gave(7, &opened_b), take])),
+    ];
+    // Each buffer's file holds the roll at once, so each has its own.
+    let (_m, _d, o, w, mut end) = writer(Dials { hand: 1, roll: 37, window: 1 << 20, ..Dials::SHELL });
+    made().write(&o.files()).unwrap();
+    let encoded = |events: &[Event<'_>]| {
+        let mut b = Vec::new();
+        events.iter().for_each(|e| put_event(&mut b, e));
+        b
+    };
+    life.iter().for_each(|events| give(&mut end, encoded(events)));
+    written(&mut end);
+    w.stop();
+    let files = tape_files(o.runs());
+    assert_eq!(files.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [0, 10, 17, 21], "named by the life's events alone");
+    for (((_, bytes), events), want) in files.iter().zip(&life).zip(stood) {
+        let read = wire::tape::read(bytes).unwrap();
+        assert_eq!(read.iter().collect::<Vec<_>>(), *events);
+        let (trips, want) = want.unzip();
+        assert_eq!(read.stood.map(|s| s.trips), trips);
+        assert_eq!(read.stood.map(|s| s.events.to_vec()), want.map(|e| encoded(&e)));
+    }
+    let t = Trace::read(&RealDisk, dir_of(&o)).unwrap();
+    assert_eq!(t.lives[0].tape[wire::file::HEADER as usize..], encoded(&life.concat()));
+}
+
 /// The ticks of `buffer` with small numbers all have one size.
 fn tick() -> usize {
     buffer(0, 1).len()
@@ -426,7 +484,8 @@ fn a_file_at_exactly_the_roll_size_rolls() {
     let files = tape_files(o.runs());
     assert_eq!(
         files.iter().map(|(n, b)| (*n, u64::try_from(b.len()).unwrap())).collect::<Vec<_>>(),
-        [(0, roll), (4, head + t)]
+        // The second begins with what stood: the last tick, behind three bytes.
+        [(0, roll), (4, head + 3 + t + t)]
     );
 }
 

@@ -1,0 +1,20 @@
+= {"form":"tape","header":{"epoch":"3","member":"0102030405060708090a0b0c0d0e0f10"},"stood":{"trips":"300","events":[{"kind":"tick","steady_ns":"1000000","wall_ms":"1700000000001"},{"kind":"link-up","link":"2","hello":"010203"},{"kind":"called","call":"8","input":"0101610800","threads":""},{"kind":"gave","call":"8","gave":"1","bytes":null},{"kind":"called","call":"2","input":"00","threads":"00"},{"kind":"gave","call":"2","gave":"7","bytes":"0a020000000109"}]},"events":[{"kind":"link-down","link":"1"}]}
+f5 46 45 52              # SHAPES 6.2 field 1 magic: "a fero v5 file"
+03                       # SHAPES 6.2 field 2 file kind: 3, a recorder tape (11.4)
+04 00                    # SHAPES 6.2 field 3 format version: u16, 4, as SHAPES 10.4 gives
+00                       # SHAPES 6.2 field 4 reserved: zero
+03 00 00 00 00 00 00 00  # SHAPES 6.2 field 5 lease epoch: u64, 3; under a world, the life (10.4)
+01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10  # SHAPES 6.2 field 6 member id: 16 bytes; under a world, the world's id for the server
+cb e9 75 35              # SHAPES 6.2 field 7 checksum: crc over fields 1 to 6, 0x3575e9cb
+1f                       # SHAPES 10.4 field 1 kind: 31, what stood at a file's start (11.10)
+3a                       # SHAPES 10.4 field 2 length: varint, 58 bytes of body
+ac 02                    # SHAPES 10.4 body: the takes and hand-ins so far varint: 300
+03 10 40 42 0f 00 00 00 00 00 01 68 e5 cf 8b 01 00 00  # SHAPES 10.4 body: the last tick whole, kind 3
+09 07 02 00 00 00 01 02 03  # SHAPES 10.4 body: a link up whole, kind 9: link 2, with its HELLO
+18 06 08 01 01 61 08 00  # SHAPES 10.4 body: an open whole, kind 24: call 8, its code 1, the name "a", options an empty object
+1e 02 08 01              # SHAPES 10.4 body: its number, kind 30: call 8, 1
+18 03 02 00 00           # SHAPES 10.4 body: a take, kind 24: call 2, a buffer of 0, no thread
+1e 0a 02 07 01 0a 02 00 00 00 01 09  # SHAPES 10.4 body: what it gave, kind 30: 7 bytes, one item of kind 10, opened, 2 bytes
+0a                       # SHAPES 10.4 field 1 kind: 10, link down (11.10)
+04                       # SHAPES 10.4 field 2 length: varint, 4 bytes of body
+01 00 00 00              # SHAPES 10.4 body: link u32, 1

@@ -1,0 +1,9 @@
+= {"form":"tape-event","event":{"kind":"gave","call":"2","gave":"317","bytes":"0c020000000300872c0100000d00000000"}}
+1e                    # SHAPES 10.4 field 1 kind: 30, what a line call gave (11.10)
+15                    # SHAPES 10.4 field 2 length: varint, 21 bytes of body
+02                    # SHAPES 10.4 body: the call's number u8, 2, a take
+bd 02                 # SHAPES 10.4 body: what it gave varint, 317 bytes: the three items as the take filled them
+01                    # SHAPES 10.4 body: u8 1, its bytes are here
+0c 02 00 00 00 03 00  # SHAPES 10.4 body: an item as SHAPES 10.3 draws it: kind 12, 2 bytes, point 3 reached
+87 2c 01 00 00        # SHAPES 10.4 body: an item of kind 7, notices, its head alone: bit 7 set, 300 bytes
+0d 00 00 00 00        # SHAPES 10.4 body: an item as SHAPES 10.3 draws it: kind 13, more, no body

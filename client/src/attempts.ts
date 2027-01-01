@@ -601,7 +601,7 @@ export class Attempts {
       case DONE:
         // A server that does not lead passes the copy on, and its `done` does not say so. With no leader
         // known it is asked who leads, or each later write would go through it too.
-        if (!onLine && group !== null && res !== undefined && routes?.leader(group) === null) this.#opens.check(res, link)
+        if (!onLine && group !== null && res !== undefined && routes?.led(group) === false) this.#opens.check(res, link)
         a.stream.onWrote?.(wroteOf(a, ans), a.kind === 'call')
         if (a.kind === 'call') this.#end(a, true, ans.result?.value, false)
         else {
@@ -628,7 +628,7 @@ export class Attempts {
           a.clear = true
           if (group === null && ans.code === NO_LEADER) a.where = routes?.after(link.address) ?? null
           // Its check named another leader: it goes there at once, as the copies already waiting do.
-          const found = !onLine && group !== null && fresh.includes(group) && routes?.leader(group) !== null
+          const found = !onLine && group !== null && fresh.includes(group)
           this.#again(a, ans.retryAfter ?? 0, !found)
           return
         }

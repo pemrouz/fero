@@ -742,10 +742,15 @@ impl Run {
     }
 
     /// The front's steps of the records `left`, each counted for the hub.
+    /// What a call gave is no input: it goes on the tape as it came.
     fn recorded(&mut self, left: &[u8]) {
         for (call, input, threads) in Records(left) {
             if self.faulted {
                 return;
+            }
+            if call == 0 {
+                self.k.tape.buf.extend_from_slice(input);
+                continue;
             }
             self.step(Input::Line, NodeIn::Called { call, input, threads });
             if let Some(d) = self.k.group.as_ref().and_then(|g| g.downs.as_ref()) {

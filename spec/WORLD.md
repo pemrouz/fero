@@ -52,7 +52,7 @@ test('a hold on a seat ends after ten minutes', async () => {
 
 ## 3. The clocks in app code
 
-**The owner's** (SURFACE 7.3 item 4). Built the leaned way until answered: `Date`, `setTimeout`, `setInterval`, `performance.now`, `Math.random` and `crypto`'s `getRandomValues` and `randomUUID` follow the world for the whole process, from `fero.world()` to `close()`. A test's own code, the app's and a library's all read one clock, and a timer the app sets fires in `advance`.
+**They follow the test's clock** (V5-117): `Date`, `setTimeout`, `setInterval`, `performance.now`, `Math.random` and `crypto`'s `getRandomValues` and `randomUUID` follow the world for the whole process, from `fero.world()` to `close()`. A test's own code, the app's and a library's all read one clock, and a timer the app sets fires in `advance`.
 
 - `setImmediate` and `queueMicrotask` stay as they are: they read no clock.
 - What is taken from a module is not replaced: `node:timers/promises`, `process.hrtime`, `AbortSignal.timeout`. The page says so rather than reach into Node.js.

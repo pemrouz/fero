@@ -7,7 +7,7 @@ import { slotOfText } from '../client/src/codec/slot.ts'
 import { readVersionText } from '../client/src/codec/version.ts'
 import { type Draw } from './app.ts'
 import { type GroupAt, type Place, type SlotAt } from '../client/src/codec/cursor.ts'
-import { placeOfCursor } from './history.ts'
+import { type WriteOp, placeOfCursor } from './history.ts'
 import { type Fold, type PlaceLike, type Rec, withField } from './log.ts'
 import { MonitorRed, groupOf } from './monitor.ts'
 import { type Cut, PARTS } from './wasm.ts'
@@ -17,7 +17,7 @@ const FIELD = 'n'
 const OPEN_MOST = 4
 
 type Start = { kind: 'latest' | 'earliest' } | { kind: 'cursor' | 'version', text: string } | { kind: 'back', n: number } | { kind: 'time', ms: number }
-type End = { kind: 'none' } | { kind: 'cursor' | 'version', text: string } | { kind: 'time', ms: number }
+type End = { kind: 'none' | 'latest' } | { kind: 'cursor' | 'version', text: string } | { kind: 'time', ms: number }
 interface Got { slot: number, seq: number, row: string, value: unknown }
 type Loop = { next(): Promise<IteratorResult<{ partition: string, version: string, time: number, value?: unknown }>> }
 /** A reader's part in a group, as client/src/log.ts keeps it: its place read, now's place, and its last `SUB`'s first `SNAP`. */
@@ -144,7 +144,7 @@ export class Readers {
       default: start = { kind: 'latest' }
     }
     const e = d.below(8)
-    const end: End = e < 4 ? { kind: 'none' } : e === 4 && c !== undefined ? { kind: 'cursor', text: c }
+    const end: End = e === 0 ? { kind: 'latest' } : e < 4 ? { kind: 'none' } : e === 4 && c !== undefined ? { kind: 'cursor', text: c }
       : e === 5 && v !== undefined ? { kind: 'version', text: v } : e >= 6 ? { kind: 'time', ms: now + d.below(3000) } : { kind: 'none' }
     const window = d.chance(250) ? (['64KB', '256KB', '1MB'][d.below(3)] as string) : d.below((65536 >> d.below(17)) + 1)
     const r: Read = { client: this.#client, row, deep: lens === 2, start, end, opened: this.#tick, pausedTo: 0, window, ...FRESH() }
@@ -302,12 +302,34 @@ const onLens = (r: Read, records: readonly Rec[]): OnLens[] => {
   return out
 }
 
-/** `log-exact` over the seed's readers (spec/LOG.md, "The world"): red at the first that fails. */
-export const logExact = (reads: readonly Read[], fold: Fold, cuts: readonly Cutting[], paused: (r: Read) => boolean): void => {
+/** `log-exact` over the seed's readers (spec/LOG.md, "The world"), whose client made `writes`: red at the first that fails. */
+export const logExact = (reads: readonly Read[], fold: Fold, cuts: readonly Cutting[], writes: readonly WriteOp[], paused: (r: Read) => boolean): void => {
   for (const [k, r] of reads.entries()) {
-    const red = check(r, fold, cuts, paused(r))
+    const red = check(r, fold, cuts, paused(r)) ?? stale(r, fold, writes)
     if (red !== null) throw new MonitorRed('log-exact', r.client, null, `reader ${k} (${r.row ?? 'root'}${r.deep ? `.${FIELD}` : ''} from ${JSON.stringify(r.start)} to ${JSON.stringify(r.end)}, window ${r.window}): ${red}`)
   }
+}
+
+/** Whether a cursor names group `g`. */
+const names = (text: string, g: number): boolean => { const at = placeOfCursor(text); return 'slot' in at ? groupOf(at.slot) === g : at.some((x) => x.group === g) }
+
+/** Now as its reader has it in group `g`, which ends one at now: one closed and opened again from its cursor ends at a later now than its first. */
+const nowOf = (r: Read, g: number): Place | undefined => { const p = r.reader?.parts?.find((x) => x.group === g); return p?.now ? placeOf(p.now) : undefined }
+
+/** Now's floor (LOG.md pick 9): where it starts or ends at now in a group, that place holds each write there its client was told `done` before it opened. */
+const stale = (r: Read, fold: Fold, writes: readonly WriteOp[]): string | null => {
+  const isNow = (p: Start | End, g: number): boolean => p.kind === 'latest' || p.kind === 'back' || (p.kind === 'cursor' && !names(p.text, g))
+  for (const [g, first] of r.now) {
+    const place = isNow(r.start, g) ? first : isNow(r.end, g) ? nowOf(r, g) : undefined
+    if (place === undefined) continue
+    const now = fold.placed(place)
+    for (const w of writes) {
+      if (w.answer?.done !== true || (w.answered as number) >= r.opened || groupOf(w.slot) !== g || (r.row !== null && w.slot !== slotOfText(r.row))) continue
+      const had = now.get(w.slot)?.seq ?? 0
+      if (had < w.answer.version.seq) return `group ${g}: opened at tick ${r.opened} with now at slot ${w.slot} sequence ${had}, and its client was told ${w.answer.version.seq} at ${w.answered}`
+    }
+  }
+  return null
 }
 
 /** `check` in one group's log, its reader from the cut's places or not: red, or null. */
@@ -386,9 +408,9 @@ const inGroup = (r: Read, fold: Fold, log: Fold['logs'][number], slots: Readonly
   // The end: the first batch it reads that is past it (`flow`'s `past_end`).
   const e = r.end
   const endAt = e.kind === 'cursor' ? placeOfCursor(e.text) : null
-  // One that does not name the group, or is no place of the row's, ends at its first SNAP's place, as the client sends it.
+  // One that does not name the group, or is no place of the row's, ends at now, as the client sends it.
   const named = endAt !== null && ('slot' in endAt ? endAt.slot === slot : endAt.some((x) => x.group === log.group))
-  const endPlace = named ? endAt : nowAt ?? null
+  const endPlace = named ? endAt : e.kind === 'none' ? null : nowOf(r, log.group) ?? null
   const endNext = nextOf(endPlace, log.group)
   const pastEnd = (batch: readonly Rec[]): boolean => {
     if (e.kind === 'time') return (batch[0]?.time ?? 0) > e.ms

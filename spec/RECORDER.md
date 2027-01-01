@@ -63,6 +63,14 @@ A frame is recorded whole, header and messages, never as the socket's pieces (`i
 
 Every line call, meaning every call from JavaScript into the kernel, is an input and is recorded (`input-recorder.6`). Reads are too, though they change nothing: the world's `tape-calls` check, the replay of one call and the viewer all need them.
 
+**What a line call gave goes on a real server's tape too** (kind 30), though it is no input of the kernel's: a take's items, a read's rows, what is said to a step, and the number of an open. They are what the app's code was told, so with them one call of a method runs again from any place in the window, with no replay of the kernel ([debug/DESIGN](../debug/DESIGN.md) 2.4). The replay of a life makes them again and holds the tape to them. Three limits keep them cheap:
+
+- **What is on the disk already is left out**: the bytes of a log reader's batches, of notices, of rows read again and of writes to check.
+- **They have a budget**: a 256th of the window at once, and as much again each second. So the fullest of them leaves the window four minutes. Past it a call's bytes are left out and the tape says so, and a run again of a call that got them says that it cannot.
+- **The test world leaves them out**, since it replays every life it makes.
+
+*(Measured on the cloud box, so provisional: a small call on a row puts 105 bytes more on the tapes beside its 280, and one on the root that reads 20 rows 520 beside 680. The main thread's time for a call stayed the same to 2 %, and the calls a second to the noise, 50,000 a second among them.)*
+
 **A line call that does not read is refused before the step.** Node takes a call as given, so one bad call would spoil the whole tape. The caller therefore reads each call's input with the tape's own reader first, and refuses a bad one with an error that says what is wrong (`crates/io/src/line.rs`, `world/line.ts`). A refused call never reaches Node and is no input. The shell also refuses the drain, call 5, since its tape goes to a writer thread; no product code calls it.
 
 ### 2.2 What each input becomes
@@ -89,7 +97,7 @@ Every line call, meaning every call from JavaScript into the kernel, is an input
 - **Writes handed in are kept whole**, not by pointer: no journal holds them before the step that judges them.
 - **Clocks are inputs.** Nothing below the step reads a clock, so a replay needs none.
 - **Row numbers.** With several kernel threads, the flush mark and the pointers of kinds 1 and 25 use the thread's own row numbers, counted from 1 in its life. Kinds 6 and 21 use the journal's chain numbers.
-- Kind 17 is the digest and is no input. Kinds 2 and 7 have bytes, but nothing writes them yet. Kind 18 is retired: it is refused, and its number is not used again.
+- Three kinds are no input: 17, the digest; 27, a seal held; and 30, what a line call gave (2.1). Kind 31, what stood at a file's start (2.13), is no event at all: it is the file's own, and a life's files joined leave it out. Kinds 2 and 7 have bytes, but nothing writes them yet. Kind 18 is retired: it is refused, and its number is not used again.
 
 ### 2.3 Bulk bytes by reference
 
@@ -200,18 +208,13 @@ It works on a world's trace of the `methods` configuration (`world/calls.ts`):
 - The runner's last monitor there, `call-replay`, replays every call of every seed, nested calls and root calls too.
 - `node world/replay.ts --calls <folder>...` does it for kept traces and ends `ok calls: <n> traces, <c> calls`. A trace of a run with a TypeScript rule off needs the same `RULE_OFF`.
 
-**What it reads.** The replayed kernel gives a *line view* of each life: for each line call, its kind, its input's number, its answer, and the bytes a take or a read filled. From that the walk builds the main thread's turns again: the takes until one leaves nothing behind, then the calls app code made, then a pause of one macrotask for what those calls queued, then at most one hand-in. A step of the main thread that takes nothing shows only by its hand-in, at a later tick.
+**What it reads.** The replayed kernel gives a *line view* of each life: for each line call, its kind, its input's number, its answer, and the bytes a take or a read filled. A real server's tape has the same on it (2.1). The debugger's own code cuts each call out of those and runs it again ([debug/DESIGN](../debug/DESIGN.md) 2.4; [cut.ts](../debug/cut.ts), [play.ts](../debug/play.ts)), so what the big world holds to the run is what a person gets.
 
-**How a call runs.** Each call gets a fresh table of handlers. A call on the root gets a fresh product `Run`, and a client of its own for its own asks, set to the clock and the resend times the life had. A call on a row gets a fresh product `Step`, which is asked for a question at each call 10 that holds one of its own, and told what the kernel said to that one. Each gets its group's loss and its resource's close at the points the tape has them. The times, ids and stream the run was given come from its notes ([METHODS](METHODS.md) pick 13; `world/given.ts`), and so does how each of its reads went: the rows come from call 6's bytes, and a read that waited is answered where its note says.
-
-A run's own asks go down in a stream of their own, whose id its note gives, so the walk holds the asks of that stream to the replay's. Two fields are set to the recorded ones first, since a replay cannot know them: the ask's number and the resource check.
+**How a call runs.** Each call gets a fresh table of handlers and the server's own code for it: a `Run` for a call on the root, with a client of its own for its own asks, set to the clock and the resend span the life's had; a `Step` for a call on a row. Each is told what its run was told, in the order its run was. A run's own asks go down in a stream of their own, whose id its note gives ([METHODS](METHODS.md) pick 13), so the asks of that stream are the call's. Two fields of one are not held, since they count what other calls did too: its number on the line and its resource check.
 
 **What it says.** `server <s> life <l> call <ask> on link <link> (<method> on <path>): differs at input <n> (event <e>): <item>`. The item is the first thing that differs: a root call's end, a field of an own ask, the end, write `<k>` or reads of question `<n>`, or an item only one side has. A difference ends that call's replay and no other's.
 
-Not built yet:
-
-- `connect` and `changes` inside a handler, refused in the run and in the replay.
-- **A call from a real server's tape.** This walk cannot take one, since a real main thread's turns are on no tape. None is needed: a call held to its own order of events, what it did and what it was told, replays alone, whatever turns the thread took ([SKETCHES](SKETCHES.md) 3). The debugger does it so ([debug/DESIGN](../debug/DESIGN.md) 2.4), and this walk then goes.
+Not built yet: `connect` and `changes` inside a handler, refused in the run and in the replay.
 
 `world/test/calls.test.ts` holds this section.
 
@@ -326,11 +329,11 @@ For each configuration it prints what the configuration does, its chaos in words
 
 ### 2.13 A life longer than the window
 
-Not built. A replay begins at its life's start, and the window drops the oldest files first. So a server's recording stops being replayable once it has run past its window: 1 GiB held about a day of an idle server, and 3 to 20 minutes of one at 7,000 calls a second *(measured on the cloud box; [SKETCHES](SKETCHES.md) 3)*. Four steps, each of use alone:
+Built in part. A replay begins at its life's start, and the window drops the oldest files first. So a server's recording stops being replayable once it has run past its window: 1 GiB held about a day of an idle server, and 3 to 20 minutes of one at 7,000 calls a second *(measured on the cloud box; [SKETCHES](SKETCHES.md) 3)*. Four steps, each of use alone:
 
 1. **Closed files are compressed**, off the kernel threads, and the window counts what they take then. Fast zstd made them 3 times smaller on an idle server and 6 on a busy one.
-2. **What the main thread was given goes on the front's tape**: the bytes of each take and each read. Today they come only from the kernel's replay, as the line view (2.8). With them the tape holds the inputs of both sides, the kernel's and the main thread's, and each side replays without the other: a call, or a deriver, from any place in the window. It added 1 to 41 % to a server's tapes, about 18 % on most. The kernel's replay checks it, as it checks the digest.
-3. **Each file begins with what is open**: the links and who is on each, the resources with their numbers and layouts, and the groups led with their terms. So a file reads alone.
+2. **What the main thread was given goes on the front's tape.** *Built* (2.1). A call runs again from any place in the window. A deriver does not yet: it needs the notices, which 2.1 leaves out.
+3. **Each file begins with what stood** (kind 31). *Built.* It holds who is on each link and, on the front's tape, the open resources and how often the main thread had crossed the line. So a file reads alone: a call is found from the file it came up in, not from the life's start. The tape writer makes it from the events it writes, off every kernel thread.
 4. **A restart point**: now and then a kernel thread writes its Node out whole, all but the rows, which the log and the newest snapshot give ([HEAL](HEAL.md) 2.10), and a replay may begin there. Then OPS-11(d) holds for a life of any length. It waits for the healing stage's snapshots; the first three do not.
 
 Steps 1 to 3 are enough for a user's bug, which lies in their own code. Step 4 is for a bug in fero. Each new kind and field goes to SHAPES 10.4 first.

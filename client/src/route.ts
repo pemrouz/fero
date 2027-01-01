@@ -7,8 +7,11 @@ import { type CheckAnswer, NO_LEADER_HINT } from './codec/answer.ts'
 import { NO_LEADER } from './codec/code.ts'
 import { SLOTS } from './codec/slot.ts'
 
-/** One group as this client knows it: its members' addresses, its leader if known, its turn. */
-interface Group { members: string[], leader: string | null, turn: number }
+/**
+ * One group as this client knows it: its members' addresses, its leader if known, its turn, and the
+ * leader it turned from last, which the others may still name for a while.
+ */
+interface Group { members: string[], leader: string | null, turn: number, gone: string | null }
 
 /** A resource's routes: its layout and its groups' leaders. */
 export class Routes {
@@ -31,7 +34,8 @@ export class Routes {
       const known = this.#groups.get(g.number)
       const hint = g.leader === NO_LEADER_HINT ? null : (members[g.leader] ?? null)
       if ((hint !== null && hint !== known?.leader) || (known !== undefined && members.length === 1 && members[0] !== known.members[0])) fresh.push(g.number)
-      this.#groups.set(g.number, { members, leader: hint ?? known?.leader ?? null, turn: known?.turn ?? 0 })
+      const gone = known !== undefined && (hint ?? known.gone) === known.gone ? known.gone : null
+      this.#groups.set(g.number, { members, leader: hint ?? known?.leader ?? null, turn: known?.turn ?? 0, gone })
     }
     this.#changed()
     return fresh
@@ -56,8 +60,18 @@ export class Routes {
     return members.length === 1 ? members[0] as string : null
   }
 
-  /** The leader of `group` this client knows, or null. */
-  leader(group: number): string | null { return this.#groups.get(group)?.leader ?? null }
+  /** The leader an app is shown: none while it is the one turned from, with no connection to it among `up`. */
+  shown(group: number, up: readonly string[]): string | null {
+    const g = this.#groups.get(group)
+    return g === undefined || (g.leader === g.gone && !up.includes(g.leader ?? '')) ? null : g.leader
+  }
+
+  /** A write of `group` was taken, so one leads it now, whoever was turned from. Gives whether this client knows which. */
+  led(group: number): boolean {
+    const g = this.#groups.get(group)
+    if (g !== undefined) g.gone = null
+    return g?.leader != null
+  }
 
   /** The groups the layout names, rising. */
   groups(): number[] { return [...this.#groups.keys()].sort((a, b) => a - b) }
@@ -84,6 +98,7 @@ export class Routes {
     // Off, the same guess is tried again.
     return rule('route-smart.1', () => {
       g.leader = where
+      if (g.gone !== where) g.gone = null
       this.#changed()
       return true
     }, false)
@@ -99,6 +114,7 @@ export class Routes {
     if (from !== null && g.leader !== null && g.leader !== from) return
     const now = g.leader ?? from
     const i = now === null ? -1 : g.members.indexOf(now)
+    g.gone = g.leader ?? g.gone
     g.leader = null
     g.turn = (i >= 0 ? i : g.turn) + 1
     this.#changed()

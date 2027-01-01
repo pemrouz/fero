@@ -211,14 +211,14 @@ export interface ClusterHost {
 
 /** What client `c` knows of `res`'s servers, and has open there. */
 export const made = (c: ClusterHost, res: Resource): ClusterValue => {
-  const { routes } = res
+  const { routes } = res, peers = c.peers()
   // Off, what no server has said yet reads as empty.
   const unsaid = <T>(empty: T): T | undefined => rule('cluster.2', () => undefined, empty)
   return {
     id: routes === null ? unsaid('') : hexOf(res.id),
-    me: { id: streamHex(c.session()), role: 'client', peers: c.peers() },
+    me: { id: streamHex(c.session()), role: 'client', peers },
     members: routes === null ? unsaid([]) : [...new Set(routes.all())],
-    groups: routes === null ? unsaid({}) : Object.fromEntries(routes.groups().map((g) => [g, { leader: routes.leader(g) }])),
+    groups: routes === null ? unsaid({}) : Object.fromEntries(routes.groups().map((g) => [g, { leader: routes.shown(g, peers) }])),
     links: counted(c.opened(res)),
     health: c.health(),
   }

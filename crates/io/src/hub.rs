@@ -18,7 +18,8 @@
 //! site) is left for the front before any part goes out ([`Left`]), with no
 //! unpark: nothing waits on it, and the front steps those left at its next
 //! pass, a tick later at most, or, at a fault, before it hands its tape. An
-//! item for the front itself goes behind the records left before it.
+//! item for the front itself goes behind the records left before it. What
+//! the call gave is left behind its record (kind 30), within [`Budget`].
 //!
 //! **The threads.** The front, thread 0, is made with the server; a thread
 //! a group at the first open of its resource in the life, kept for the
@@ -57,8 +58,8 @@ use std::time::Duration;
 use kernel::hub::{Ask, Calls, Door, Got, Line, Part, Router, Seats, FRONT};
 use kernel::Tape;
 use rule::rule;
-use wire::line::call::TAKE;
-use wire::tape::{called, put_hand, put_rising, Event, Hand, Header};
+use wire::line::call::{said, OPEN, TAKE};
+use wire::tape::{called, put_event, put_hand, put_rising, Event, Hand, Header};
 
 use crate::clock;
 use crate::dir::Files;
@@ -219,8 +220,9 @@ pub struct Template {
     pub files: Files,
     /// The tapes' header.
     pub header: Header,
-    /// RT1's switch.
+    /// RT1's switch, and the most bytes the life's tape files hold.
     pub tape_off: bool,
+    pub window: u64,
     /// The loop's dials.
     pub run: Loop,
     /// The links' queues.
@@ -411,8 +413,8 @@ pub struct Downs {
     pub left: Left,
 }
 
-/// The records of line calls (kind 24) the hub left for the front's next
-/// pass, one after another in one buffer both reuse, so a record is a copy
+/// The records of line calls (kind 24) and of what they gave (kind 30) the
+/// hub left for the front's next pass, one after another in one buffer both reuse, so a record is a copy
 /// and no more on the calling thread (spec/SHELL.md 2.15). Its lock is
 /// held for one record's copy, or while the front looks at its queue once
 /// and takes the buffer.
@@ -443,6 +445,18 @@ impl Left {
         b[at..at + 4].copy_from_slice(&len.to_le_bytes());
     }
 
+    /// Leaves what the call before gave: call 0, and its event whole.
+    fn gave(&self, e: &Event<'_>) {
+        let mut b = self.held();
+        b.push(0);
+        let at = b.len();
+        b.extend_from_slice(&[0; 4]);
+        put_event(&mut b, e);
+        let len = u32::try_from(b.len() - at - 4).expect("io: what a call gave fits a tape event");
+        b[at..at + 4].copy_from_slice(&len.to_le_bytes());
+        b.extend_from_slice(&[0; 4]);
+    }
+
     /// The records left, given by `give` under the lock, when there are any.
     fn flush(&self, give: impl FnOnce(Vec<u8>)) {
         let mut b = self.held();
@@ -468,7 +482,7 @@ impl Left {
 }
 
 /// The records of a buffer [`Left`] gave, in order: each its call, its input
-/// and its threads.
+/// and its threads; or 0 and the event of what the call before gave.
 #[derive(Clone, Copy, Debug)]
 pub struct Records<'a>(pub &'a [u8]);
 
@@ -519,6 +533,32 @@ pub fn downs() -> (Downs, Told) {
     (Downs { stepped: Arc::clone(&stepped), tx, left: left.clone() }, Told { stepped, downs, left })
 }
 
+/// How much of what the calls give the tape has room for (spec/RECORDER.md
+/// 2.1): `most` bytes at once, and as much again each second.
+struct Budget {
+    most: u64,
+    left: u64,
+    /// When `left` last grew.
+    at: u64,
+}
+
+impl Budget {
+    /// Takes `n` bytes of it, when it has them.
+    fn takes(&mut self, n: u64) -> bool {
+        const SECOND: u64 = 1_000_000_000;
+        if self.left < n {
+            let now = clock::steady_ns();
+            let more = self.most.saturating_mul((now - self.at).min(SECOND)) / SECOND;
+            (self.left, self.at) = (self.most.min(self.left + more), now);
+        }
+        let fits = n <= self.left;
+        if fits {
+            self.left -= n;
+        }
+        fits
+    }
+}
+
 /// The hub: the line, the kernel threads its calls go to, and the server's
 /// lapses, which an open and a close speak to.
 pub struct Hub {
@@ -552,8 +592,9 @@ struct Kernels {
     records: u64,
     /// Each root call kept: the record of the take that brought it up.
     born: BTreeMap<(u32, u64), u64>,
-    /// The records left for the front.
+    /// The records left for the front, and the room for what calls give.
     left: Left,
+    budget: Budget,
     /// The records the front stepped, as it counts them.
     stepped: Arc<AtomicU64>,
     /// Each link down the front stepped, with the records it had stepped
@@ -578,6 +619,7 @@ impl Hub {
     pub fn new(front: Kt, answers: Receiver<Answer>, template: Template, front_made: &Made, told: Told) -> Hub {
         let mut gather = Vec::new();
         put_hand(&mut gather, &Hand::Gather);
+        let most = template.window / 256;
         Hub {
             line: Line::new(&front_made.known()),
             relay: Arc::clone(&template.relay),
@@ -595,6 +637,7 @@ impl Hub {
                 records: 0,
                 born: BTreeMap::new(),
                 left: told.left,
+                budget: Budget { most, left: most, at: clock::steady_ns() },
                 stepped: told.stepped,
                 downs: told.downs,
                 pending: Vec::new(),
@@ -746,6 +789,9 @@ impl Hub {
             for t in threads {
                 k.give(t, Lined::Unroute { resource });
             }
+        }
+        if n > 0 && !k.template.tape_off && said(call) {
+            k.gave(call, n, buf);
         }
         n
     }
@@ -921,6 +967,15 @@ impl Kernels {
     fn made(&self, t: u64) -> Option<Got> {
         let (items, cuts) = self.threads[ix(t)].ahead.try_recv().ok()?;
         Some(Got { items, cuts, ..Got::default() })
+    }
+
+    /// What a call gave, left for the front's tape behind its record (kind
+    /// 30): its bytes too, while there is room.
+    fn gave(&mut self, call: u8, gave: u64, buf: &[u8]) {
+        let bytes = (call != OPEN).then(|| &buf[..ix(gave)]);
+        let whole = Event::Gave { call, gave, bytes };
+        let fits = self.budget.takes(whole.body_len());
+        self.left.gave(&if fits { whole } else { Event::Gave { call, gave, bytes: None } });
     }
 
     /// The records left put on the front's queue, which it is woken for.
@@ -1221,14 +1276,37 @@ mod tests {
         left.flush(|b| first = b);
         assert_eq!(read(&first), [(6, b"read".to_vec(), vec![]), (TAKE, b"take".to_vec(), threads)]);
         left.leave(9, b"", &[]);
+        let gave = Event::Gave { call: 9, gave: 7, bytes: None };
+        left.gave(&gave);
+        let mut event = Vec::new();
+        put_event(&mut event, &gave);
         // The queue holds an item: it comes first, and nothing is taken.
         let mut out = b"old".to_vec();
         assert_eq!(left.behind(&mut out, || Some(7)), Some(7));
         assert!(out.is_empty());
         assert_eq!(left.behind(&mut out, || None::<u8>), None);
-        assert_eq!(read(&out), [(9, vec![], vec![])]);
+        assert_eq!(read(&out), [(9, vec![], vec![]), (0, event, vec![])]);
         assert_eq!(left.behind(&mut out, || None::<u8>), None);
         assert!(out.is_empty(), "taken once");
         left.flush(|_| panic!("nothing is left"));
+    }
+
+    /// The room for what calls give: all of it at once, then no more than
+    /// as much again a second, and a call too big for it takes none.
+    #[test]
+    fn the_room_for_what_calls_give_comes_back_with_time() {
+        const MOST: u64 = 1 << 40;
+        let mut b = Budget { most: MOST, left: MOST, at: clock::steady_ns() };
+        assert!(!b.takes(MOST + 1));
+        assert!(b.takes(MOST));
+        let from = b.at;
+        // A 1,024th of a second's room: there once that time has passed.
+        while !b.takes(MOST / 1024) {
+            thread::yield_now();
+        }
+        assert!(b.at - from >= 1_000_000_000 / 1024 - 1, "it came {} ns on", b.at - from);
+        b.at -= 5_000_000_000.min(b.at);
+        assert!(!b.takes(MOST + 1));
+        assert!(b.left <= MOST, "never more than it holds");
     }
 }

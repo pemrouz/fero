@@ -1,6 +1,6 @@
 // `log-exact`'s judging of a reader that ends `expired` (spec/LOG.md, "The world"; V5-105): green
 // in each of the four cases the page names, red beside each; and of one from `'earliest'` whose
-// value below a row its first `SNAP` held. One group, one row `a`, a batch a
+// value below a row its first `SNAP` held. One group, one row `b`, a batch a
 // record: the row whole at sequence 1, its field `n` alone from 2 to 9, stamped 1010 to 1090; the
 // cut took the first five.
 import test from 'node:test'
@@ -10,10 +10,11 @@ import { type GroupAt, type SlotAt } from '../../client/src/codec/cursor.ts'
 import { cursorText } from '../../client/src/positions.ts'
 import { Fold, type Rec } from '../log.ts'
 import { type Cutting, type Read, logExact } from '../readers.ts'
+import { type WriteOp } from '../history.ts'
 
-const SLOT = slotOfText('a')
+const SLOT = slotOfText('b')
 const record = (k: number): Rec => ({
-  group: 0, at: k, batch: k, index: k + 1, nth: 0, time: 1010 + k * 10, slot: SLOT, seq: k + 1, kind: 'change', stream: null, number: null, row: 'a', rows: ['a'],
+  group: 0, at: k, batch: k, index: k + 1, nth: 0, time: 1010 + k * 10, slot: SLOT, seq: k + 1, kind: 'change', stream: null, number: null, row: 'b', rows: ['b'],
   value: k === 0 ? { n: 1 } : k + 1, path: k === 0 ? [] : ['n'], refusal: null, record: {} as Rec['record'],
 })
 const records = Array.from({ length: 9 }, (_, k) => record(k))
@@ -21,18 +22,18 @@ const foldOf = (rs: readonly Rec[]): Fold => new Fold([{ resource: 'orders', gro
 const fold = foldOf(records)
 const CUT: Cutting = { group: 0, index: 5, at: new Map([[SLOT, 5]]), tick: 100, kept: 5 }
 
-/** A reader on row `a` that ended `expired` at tick 200, having read to sequence `read`, with no entry given. */
+/** A reader on row `b` that ended `expired` at tick 200, having read to sequence `read`, with no entry given. */
 const expired = (o: { start: Read['start'], deep?: boolean, read?: number, again?: number, ended?: number, opened?: number, root?: boolean, count?: number }): Read => {
   const first = { at: { seq: o.again ?? 9 } }
   const now: SlotAt | GroupAt = o.root === true ? { group: 0, epoch: 0, index: 9, count: 0 } : { slot: SLOT, at: { epoch: 0, seq: 9 } }
   const part = { group: 0, now, at: o.read === undefined ? null : o.root === true ? { group: 0, epoch: 0, index: o.read, count: o.count ?? 0 } : { slot: SLOT, at: { epoch: 0, seq: o.read } }, first }
   return {
-    client: 0, row: o.root === true ? null : 'a', deep: o.deep ?? false, start: o.start, end: { kind: 'none' }, opened: o.opened ?? 10, now: new Map([[0, 'slot' in now ? now : [now]]]), got: [], cursor: null,
+    client: 0, row: o.root === true ? null : 'b', deep: o.deep ?? false, start: o.start, end: { kind: 'none' }, opened: o.opened ?? 10, now: new Map([[0, 'slot' in now ? now : [now]]]), got: [], cursor: null,
     state: 'expired', pausedTo: 0, window: 0, reader: { parts: [part] } as unknown as Read['reader'], loop: null, waiting: false,
     ended: o.ended ?? 200, firsts: new Map([[0, first]]), resent: o.again !== undefined, placed: o.read ?? null,
   }
 }
-const judge = (r: Read, cut: Cutting = CUT, log = fold): void => logExact([r], log, [cut], () => false)
+const judge = (r: Read, cut: Cutting = CUT, log = fold): void => logExact([r], log, [cut], [], () => false)
 const green = (what: string, r: Read, cut?: Cutting, log?: Fold): void => assert.doesNotThrow(() => judge(r, cut, log), what)
 const red = (what: string, r: Read, cut?: Cutting, log?: Fold): void => assert.throws(() => judge(r, cut, log), /log-exact.*it ended expired at tick/, what)
 
@@ -99,10 +100,34 @@ test('below a row, one from \'earliest\' past a cut folds from its first SNAP\'s
   const removed = foldOf(records.map((r) => r.seq === 6 ? { ...r, path: [], value: undefined } : r))
   const done = (placed: number, seqs: readonly number[]): Read => ({
     ...expired({ start: { kind: 'earliest' }, deep: true, opened: 150 }), state: 'done', placed,
-    got: seqs.map((seq) => ({ slot: SLOT, seq, row: 'a', value: seq === 6 ? undefined : seq })),
+    got: seqs.map((seq) => ({ slot: SLOT, seq, row: 'b', value: seq === 6 ? undefined : seq })),
   })
   assert.doesNotThrow(() => judge(done(5, [6, 7, 8]), CUT, removed), 'now at the cut\'s place')
   assert.doesNotThrow(() => judge(done(9, [7, 8]), CUT, removed), 'a later now')
   assert.throws(() => judge(done(5, [7, 8]), CUT, removed), /entry 0 is slot/, 'the remove missed')
   assert.throws(() => judge(done(9, [6, 7, 8]), CUT, removed), /entry 0 is slot/, 'an entry for a value it never knew')
+})
+
+test('one whose part starts or ends at now is red where now is older than a write its client was told of before it opened', () => {
+  const wrote = (answered: number): WriteOp => ({
+    process: 0, resource: 'orders', row: 'b', slot: SLOT, value: 1, guard: null, stream: 1n, number: 1n, invoked: 0, answered, reactions: 1,
+    answer: { done: true, version: { epoch: 0, seq: 9 }, text: '0-9' },
+  })
+  const read = (start: Read['start'], end: Read['end'], at: number, root = false): Read => {
+    const now: SlotAt | GroupAt = root ? { group: 0, epoch: 0, index: at, count: 0 } : { slot: SLOT, at: { epoch: 0, seq: at } }
+    return {
+      ...expired({ start, root }), state: 'open', end, now: new Map([[0, 'slot' in now ? now : [now]]]),
+      reader: { parts: [{ group: 0, now }] } as unknown as Read['reader'],
+    }
+  }
+  const old = /log-exact.*now at slot/
+  const told = (r: Read, w: WriteOp): void => logExact([r], fold, [], [w], () => true)
+  for (const root of [false, true]) {
+    const at = (start: Read['start'], end: Read['end'], now: number): Read => read(start, end, now, root)
+    assert.throws(() => told(at({ kind: 'latest' }, { kind: 'none' }, 8), wrote(9)), old, 'its start')
+    assert.throws(() => told(at({ kind: 'earliest' }, { kind: 'latest' }, 8), wrote(9)), old, 'its end')
+    assert.doesNotThrow(() => told(at({ kind: 'latest' }, { kind: 'none' }, 9), wrote(9)), 'now at the write')
+    assert.doesNotThrow(() => told(at({ kind: 'latest' }, { kind: 'none' }, 8), wrote(10)), 'told as it opened')
+    assert.doesNotThrow(() => told(at({ kind: 'earliest' }, { kind: 'none' }, 8), wrote(9)), 'neither side at now')
+  }
 })

@@ -13,7 +13,7 @@ import { putQuestion, putRootEnd } from '../handler/ask.ts'
 import { NOTE } from '../handler/given.ts'
 import { questions } from './asks.ts'
 import { entries, readRootEnd } from './entries.ts'
-import { NOTES } from './notes.ts'
+import { NOTES } from '../../debug/entries.ts'
 
 const valueBytes = (v: unknown): Uint8Array => {
   const w = new Writer(16)

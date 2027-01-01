@@ -15,17 +15,18 @@ import { ANSWER, ASK } from '../client/src/codec/frame.ts'
 import { type Hello, readHello } from '../client/src/codec/link.ts'
 import { Reader, Refused, hexOf } from '../client/src/codec/num.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
-import { readHead } from './disk.ts'
-import { type End, endsOf } from './ends.ts'
+import { FILE_HEAD } from './disk.ts'
+import { FEW, eventsOf, eventsSince, isTape } from './events.ts'
+import { type Ending, type Question, questionsOf } from './questions.ts'
 import { type Append, appendsOf, frameEvent, messagesOf } from './frames.ts'
+import { type Found, callOf, fileOf, runOf } from './front.ts'
 
-const TAPE_HEAD = 36, TAPE_KIND = 3, TAPE_VERSION = 4
-/** How much is read at once of a file that is walked, and of one of which one event is read. */
-const PIECE = 1 << 20, ONE = 1 << 12
 /** The event kinds read here (SHAPES 11.10). */
 const FRAME = 1, TICK = 3, HAND_IN = 8, LINK_UP = 9, IN_PART = 25, QUESTIONS = 28
 /** How far from a line's time its asks are looked for, in ms: a write's `timeout` and what two servers' clocks may differ by are well inside it. */
 const NEAR = 60_000
+/** What two threads' clocks of one server may differ by, in ms: each is its thread's last tick. */
+const TICKS = 1000
 
 /**
  * What names a write or a call on every copy of it, and in the log: its stream, its number and its
@@ -65,11 +66,14 @@ export interface EntryAt { readonly resource: string, readonly group: number, re
 /** How an entry came to a server: from the leader whose disk id is `peer`, in its own term `term`. */
 export interface Copied { readonly time: number, readonly peer: string, readonly term: number }
 
+/** A question that ends its try. */
+type Last = Question & { readonly end: Ending }
+
 /** What is looked for on a tape: an ask, the answer to one, the end of a method on a row, or the entries a leader sent. */
 type Input =
   | { readonly what: 'ask', readonly link: number, readonly own: boolean, readonly ask: Ask }
   | { readonly what: 'answer', readonly link: number, readonly ask: number, readonly code: number }
-  | { readonly what: 'end', readonly end: End }
+  | { readonly what: 'end', readonly end: Last }
   | { readonly what: 'entries', readonly link: number, readonly append: Append }
 
 /** The slots an ask writes in: one, or those of a batch's rows; none for a call on a whole resource. */
@@ -107,6 +111,9 @@ const readable = <T>(read: () => T[]): T[] => {
   }
 }
 
+/** Set in the number of a link that is no socket's, but the server's own code's (server/DESIGN.md 2.9). */
+const LOCAL = 2 ** 31
+
 const inputsOf = (kind: number, body: Uint8Array): Input[] => {
   const asked = (link: number, own: boolean, flags: number, body: Uint8Array): Input[] => readable(() => {
     const ask = readAsk(flags, body)
@@ -121,12 +128,12 @@ const inputsOf = (kind: number, body: Uint8Array): Input[] => {
     }
     return out
   }
-  if (kind === QUESTIONS) return readable(() => endsOf(new Reader(body)).map((end): Input => ({ what: 'end', end })))
+  if (kind === QUESTIONS) return readable(() => questionsOf(new Reader(body)).flatMap((q): Input[] => (q.end === null ? [] : [{ what: 'end', end: { ...q, end: q.end } }])))
   const out: Input[] = []
   if (kind === HAND_IN) {
     for (const r = new Reader(body); !r.done();) {
       const link = r.u32(), verb = r.u8(), flags = r.u8(), m = r.take(r.u32())
-      if (verb === ASK) out.push(...asked(link, true, flags, m))
+      if (verb === ASK) out.push(...asked(LOCAL + link, true, flags, m))
     }
   }
   return out
@@ -140,8 +147,8 @@ const wallOf = (body: Uint8Array): number => new Reader(body, 8).u64OrBig()
  * found at once and a file of 64 MiB costs little memory. Nothing else of it is kept.
  */
 class File {
-  readonly #path: string
-  #at = TAPE_HEAD
+  readonly path: string
+  #at = FILE_HEAD
   #count = 0
   #keys = new Uint32Array(1024)
   #ats = new Float64Array(1024)
@@ -149,32 +156,25 @@ class File {
   /** The time it has been read to. */
   time = 0
 
-  constructor(file: string) { this.#path = file }
+  constructor(file: string) { this.path = file }
 
-  /** Its first tick's time, 0 if it has none yet; null for a file that is gone or has no head yet. */
+  /** The time it began at, 0 if that is not there yet; null for a file that is gone or has no head yet. */
   from(): number | null {
-    const b = new Uint8Array(TAPE_HEAD)
-    const n = this.#open((fd) => fs.readSync(fd, b, 0, TAPE_HEAD, 0))
-    if (n !== TAPE_HEAD) return null
-    readHead(new Reader(b), TAPE_KIND, TAPE_VERSION, this.#path)
-    let from = 0
-    this.#walk(TAPE_HEAD, (kind, body) => {
-      if (kind === TICK) from = wallOf(body)
-      return from === 0
-    }, ONE)
-    return from
+    if (!isTape(this.path)) return null
+    for (const { kind, body } of eventsSince(this.path, FILE_HEAD, FEW)) if (kind === TICK) return wallOf(body)
+    return 0
   }
 
-  /** Notes what came since the last look, and gives `linkUp` each link that came up. */
+  /** Notes what came since the last look, and gives `linkUp` each link that came up, or was up as the file began. */
   more(linkUp: (link: number, hello: Hello) => void): void {
-    this.#at = this.#walk(this.#at, (kind, body, at) => {
+    for (const { kind, body, at, end } of eventsSince(this.path, this.#at)) {
+      this.#at = end
       if (kind === TICK) this.time = wallOf(body)
       else if (kind === LINK_UP) {
         const r = new Reader(body)
         linkUp(r.u32(), readHello(r.take(r.left())))
       } else for (const x of inputsOf(kind, body)) for (const key of keysOf(x)) this.#note(key, at)
-      return true
-    })
+    }
   }
 
   #note(key: number, at: number): void {
@@ -193,60 +193,12 @@ class File {
   * find(key: number, only: number | null = null): Generator<{ x: Input, time: number, at: number }> {
     for (let i = this.#keys.indexOf(key); i >= 0 && i < this.#count; i = this.#keys.indexOf(key, i + 1)) {
       if (only !== null && this.#times[i] !== only) continue
-      let found: Input[] = []
-      this.#walk(this.#ats[i] as number, (kind, body) => {
-        found = inputsOf(kind, body).filter((x) => keysOf(x).includes(key))
-        return false
-      }, ONE)
+      const [event] = eventsOf(this.path, this.#ats[i], FEW)
+      const found = event === undefined ? [] : inputsOf(event.kind, event.body).filter((x) => keysOf(x).includes(key))
       for (const x of found) yield { x, time: this.#times[i] as number, at: this.#ats[i] as number }
       // The others of its event with this key were given with it.
       while (this.#ats[i + 1] === this.#ats[i]) i++
     }
-  }
-
-  #open<T>(use: (fd: number) => T): T | null {
-    let fd: number
-    try {
-      fd = fs.openSync(this.#path, 'r')
-    } catch (e) {
-      // The oldest go as the newest are made.
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
-      throw e
-    }
-    try {
-      return use(fd)
-    } finally {
-      fs.closeSync(fd)
-    }
-  }
-
-  /** Gives `take` each whole event from `at` on until it says no, and where it stopped. */
-  #walk(at: number, take: (kind: number, body: Uint8Array, at: number) => boolean, piece = PIECE): number {
-    this.#open((fd) => {
-      for (let size = piece; ;) {
-        const b = new Uint8Array(size)
-        const n = fs.readSync(fd, b, 0, size, at)
-        let from = 0
-        for (;;) {
-          // An event is its kind, its length and its body; one not whole yet is read at the next look.
-          let [i, len, scale, x] = [from + 1, 0, 1, 0x80]
-          while (i < n && x >= 0x80) {
-            x = b[i++] as number
-            len += (x & 0x7f) * scale
-            scale *= 128
-          }
-          if (x >= 0x80 || i + len > n) break
-          const on = take(b[from] as number, b.subarray(i, i + len), at + from)
-          from = i + len
-          if (!on) return
-        }
-        at += from
-        if (n < size) return
-        // A whole piece with no end of an event in it: the event is longer.
-        if (from === 0) size *= 4
-      }
-    })
-    return at
   }
 }
 
@@ -293,9 +245,8 @@ class Start {
     return p.file
   }
 
-  /** The disk id of the server at the other end of a link, null for a client: a link that came up before the files read so far is looked for in the older ones. */
+  /** The disk id of the server at the other end of a link that an input was on, null for a client: the file with the input says who it is. */
   #peer(link: number): string | null {
-    for (let i = this.#parts.length - 1; i >= 0 && !this.#links.has(link); i--) this.#read(this.#parts[i] as Part)
     const hello = this.#links.get(link)
     return hello?.role === 'member' ? hexOf(hello.disk) : null
   }
@@ -313,7 +264,7 @@ class Start {
   }
 
   /** The last end of a call: one before it clashed, or a write of it was refused, and the method ran on. */
-  ended({ link, ask }: { link: number, ask: number }, time: number): { time: number, end: End, file: File, at: number } | null {
+  ended({ link, ask }: { link: number, ask: number }, time: number): { time: number, end: Last, file: File, at: number } | null {
     let last = null
     for (const file of this.#near(time)) for (const { x, time, at } of file.find(keyOf.call(link, ask))) if (x.what === 'end' && x.end.link === link && x.end.ask === ask) last = { time, end: x.end, file, at }
     return last
@@ -335,7 +286,7 @@ class Start {
     return out
   }
 
-  #call({ link, ask }: End, time: number): Ask | null {
+  #call({ link, ask }: Last, time: number): Ask | null {
     for (const f of this.#near(time)) for (const { x } of f.find(keyOf.call(link, ask))) if (x.what === 'ask' && x.link === link && x.ask.ask === ask) return x.ask
     return null
   }
@@ -354,6 +305,22 @@ class Start {
       if (peer !== null) return { time, peer, term: x.append.term }
     }
     return null
+  }
+
+  /** The call `a` is a copy of, or the one on the root in whose run it was made, its asks in `stream`; null where it is neither. */
+  call(a: Arrival, stream: bigint): Found | null {
+    const front = this.#parts.filter((p) => p.thread === 0 && p.from > 0 && isTape(p.file.path)), files = front.map((p) => p.file.path)
+    const gone = front[0]?.n === 0 ? null : { lacks: 'start' } as const
+    /** How many of the files began by `time`. */
+    const by = (time: number): number => front.findLastIndex((p) => p.from <= time) + 1
+    if (a.method !== null) return callOf(files.slice(Math.max(0, by(a.time - TICKS) - 1)), a, a.time + NEAR) ?? (by(a.time - TICKS) === 0 ? gone : null)
+    if (a.from !== 'own') return null
+    // The run began before its ask, and its call came up before that.
+    for (let i = by(a.time + TICKS); i > 0; i--) {
+      const name = runOf([files[i - 1] as string], stream), at = name === null ? -1 : fileOf(files.slice(0, i), name)
+      if (name !== null) return at < 0 ? gone ?? { lacks: 'room' } : callOf(files.slice(at), name)
+    }
+    return gone
   }
 
   /** Whether it was recorded at `time` and after it. */
@@ -388,11 +355,14 @@ export class Recording {
   /** How the call `a` ended here; null where its method ran at another server, or is not one on a row. */
   ended(a: Arrival): Ended | null {
     const e = a.method === null ? undefined : this.#starts.get(a.start)?.ended(a, a.time)
-    return e === undefined || e === null ? null : { time: e.time, code: e.end.code, value: e.end.value }
+    return e === undefined || e === null ? null : { time: e.time, ...e.end.end }
   }
 
   /** The calls whose methods wrote `w` at `time`, in the order of what they wrote, one for each write; none where this server did not lead then. */
   callsOf(w: Wrote, time: number): Name[] { return [...this.#starts.values()].flatMap((s) => s.callsOf(w, time, this.#tableOf)) }
+
+  /** The call of a method that `a` is, or in whose run it was made, where that ran here. */
+  call(a: Arrival, stream: bigint): Found | null { return this.#starts.get(a.start)?.call(a, stream) ?? null }
 
   /** What the server was told of the ask `a` is, which it passed on as `ask` to the one whose disk id is `peer`; null if nothing. */
   told(a: Arrival, peer: string, ask: number): Told | null { return this.#starts.get(a.start)?.told(peer, ask, a.time) ?? null }

@@ -1068,7 +1068,7 @@ fn each_refusal_is_named() {
     assert!(again(&fresh(sub(3, 1, &[0], &[1, 1, 1, b'a']))).is_ok());
     // Flag bit 1, a place in the group's log (V5-110), beside a whole
     // link's, read whole, and a log read's from there alone. The whole link
-    // and the root take no slot.
+    // takes no slot; the root's are now's floor.
     let at = |mut m: Vec<u8>| {
         m[1] = flow::SUB_AT;
         m
@@ -1089,8 +1089,6 @@ fn each_refusal_is_named() {
     cases.push((at(sub(4, 2, &[0, 7, 0], &[1, 1, 1, b'a', 0, 1, 0])), Refused::BadCursor));
     cases.push((at(sub(4, 2, &[0, 7, 0], &[1, 1, 1, b'a', 0, 3, 5, 0])), Refused::BadCursor));
     cases.push((sub(1, 1, &slot, &[]), Refused::BadCursor));
-    cases.push((sub(4, 2, &slot, &[0, 0, 0, 0]), Refused::BadCursor));
-    cases.push((sub(4, 2, &[0], &[&[0, 0, 0, 1], &slot[..]].concat()), Refused::BadCursor));
     // Flag bit 2, the word (V5-116), beside a live link with a place alone.
     let word = |mut m: Vec<u8>| {
         m[1] |= flow::SUB_WORD;
@@ -1174,6 +1172,8 @@ fn each_refusal_is_named() {
         (&[0u8][..], root, &[0u8, 0][..]),
         (place, part, &[0, 1, 0]),
         (&[0], root, &[1, 4, 0, 9, 3]),
+        (place, root, &[0, 0]),
+        (&[0], root, &[1, 1, 1, 3, 0, 0, 9]),
         (&[0], part, &[1, 1, 1, 3, 0, 0, 9]),
         (&[0], root, &[4, 0x80, 0x01, 3, 0x81, 0x01]),
         (&[0], part, &[2, 0, 5, 2, 0, 9]),

@@ -31,10 +31,10 @@ use common::srows::member_opts;
 use common::Scratch;
 use wire::ask::{AskHead, AskKind, Check, Guard, NO_PATH};
 use wire::change::{put_steps, Step};
-use wire::line::item;
+use wire::line::{call, item};
 use wire::slot::{part_group, slot_group, SLOT_MASK};
 use wire::step::{flag, put_question, End};
-use wire::tape::{kind, Event, Hand};
+use wire::tape::{kind, put_event, Event, Hand};
 use wire::value::{put_value, Value};
 
 /// Ends the call in a kind 2 item, a step, with an undefined value and no
@@ -271,6 +271,9 @@ fn a_dirs_line_view_is_what_the_main_thread_was_given() {
                 assert!(s == g, "{threads:?}: {what} {k} gave {} bytes, and its replay {}", g.len(), s.len());
             }
         }
+        if threads != Threads::One {
+            told(&mut trace, &was);
+        }
         match threads {
             Threads::One => {}
             Threads::Group => {
@@ -283,6 +286,49 @@ fn a_dirs_line_view_is_what_the_main_thread_was_given() {
             }
         }
     }
+}
+
+/// The front's tape says what each call gave, its bytes as a tape keeps
+/// them or left out for want of room (kind 30), and the replay holds it to
+/// that.
+fn told(trace: &mut Trace, was: &Given) {
+    let whole = trace.lives[0].tape.clone();
+    let at = starts(&whole);
+    let says = |call: u8| -> Vec<(usize, usize)> {
+        let of = |s: &&[usize]| matches!(wire::Reader::new(&whole[s[0]..]).tape_event(), Ok(Event::Gave { call: c, .. }) if c == call);
+        at.windows(2).filter(of).map(|s| (s[0], s[1])).collect()
+    };
+    let (mut kept, mut left) = (0, 0);
+    for (call, was) in [(call::TAKE, &was.takes), (call::READ, &was.reads), (call::STEP, &was.steps)] {
+        let on = says(call);
+        let gave: Vec<_> = was.iter().filter(|b| !b.is_empty()).collect();
+        assert_eq!(on.len(), gave.len(), "call {call}: each that gave something");
+        for (k, (&(from, to), b)) in on.iter().zip(gave).enumerate() {
+            let [here, out] = [Some(&b[..]), None].map(|bytes| {
+                let mut e = Vec::new();
+                put_event(&mut e, &Event::Gave { call, gave: b.len() as u64, bytes });
+                e
+            });
+            let says = &whole[from..to];
+            assert!(says == here || says == out, "call {call}, {k}: the tape says {} bytes of {}", to - from, b.len());
+            *(if says == here { &mut kept } else { &mut left }) += to - from;
+        }
+    }
+    // The reads of whole rows of 2 KiB pass the room there is in a second.
+    let room = ::io::tape::Dials::SHELL.window / 256;
+    assert!(left > 0 && kept as u64 > room / 2 && (kept as u64) < room * 8, "{kept} bytes kept of {room} a second");
+    assert!(!says(call::OPEN).is_empty(), "an open's number");
+    let mut red = |tape: Vec<u8>, what: &str| {
+        trace.lives[0].tape = tape;
+        let why = replayed(trace).expect_err(what);
+        assert!(why.contains("and the tape says otherwise"), "{what}: {why}");
+    };
+    let (from, to) = says(call::READ)[0];
+    let mut other = whole.clone();
+    other[to - 1] ^= 1;
+    red(other, "a byte of a read's rows changed");
+    red([&whole[..from], &whole[to..]].concat(), "no word of what a read gave");
+    trace.lives[0].tape = whole;
 }
 
 /// A thread whose node record names a group its tape does not open, or

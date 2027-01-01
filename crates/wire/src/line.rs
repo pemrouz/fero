@@ -26,6 +26,13 @@ pub mod call {
     pub const FRESH: u8 = 9;
     /// `ask a step's questions`.
     pub const STEP: u8 = 10;
+
+    /// Whether a tape says what call `c` gave, when it gave anything
+    /// (SHAPES 10.4, kind 30).
+    #[must_use]
+    pub const fn said(c: u8) -> bool {
+        matches!(c, TAKE | READ | OPEN | STEP)
+    }
 }
 
 /// The verb of a root call's end in call 1, where an own ask has `ASK`'s:

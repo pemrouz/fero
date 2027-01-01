@@ -27,7 +27,7 @@ fn constants(module: &str) -> Vec<(u8, String)> {
     for l in body.lines().map(str::trim) {
         if let Some(doc) = l.strip_prefix("/// `") {
             words = words.or(doc.split('`').next().map(str::to_string));
-        } else if let Some(c) = l.strip_prefix("pub const ") {
+        } else if let Some(c) = l.strip_prefix("pub const ").filter(|c| !c.starts_with("fn ")) {
             let number = c.trim_end_matches(';').rsplit(' ').next().unwrap().parse().unwrap();
             out.push((number, words.take().unwrap_or_else(|| panic!("{c} has no words of the page"))));
         }

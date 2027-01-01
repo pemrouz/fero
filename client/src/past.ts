@@ -226,8 +226,6 @@ export class PastRead extends LogRead {
   #span: Span
   /** The records of the lens's rows in the run under way. */
   #taken: Taken[] = []
-  /** What this client had seen of its slot as its `SUB` went. */
-  #floor: Parts | undefined = undefined
 
   constructor(logs: Logs, res: Resource, rows: string[], path: string[], ends: Ends<Past>) {
     super(logs, res, rows, path, CREDIT, true)
@@ -244,14 +242,13 @@ export class PastRead extends LogRead {
   override again(p: LogPart): Spot | null {
     this.#span = this.#empty()
     this.#taken = []
-    this.#floor = this.logs.seen(this.res).at(p.slot)
     return (this.plan as LogPlan).start.kind === 'version' ? null : p.given
   }
 
-  /** From now, or up to now, it is read where nothing this client had seen as its `SUB` went is missing (M-mono). */
-  override behind(now: Spot): boolean {
+  /** From a time, or up to one, it depends on now too. */
+  override nows(p: LogPart): boolean {
     const { start, end } = this.plan as LogPlan
-    return this.#floor !== undefined && past(this.#floor, (now as SlotAt).at) && (start.kind === 'time' || end.kind === 'time' || this.parts.some((p) => p.holds))
+    return p.holds || start.kind === 'time' || end.kind === 'time'
   }
 
   before(change: Change, version: Parts): void { this.#taken.push({ change, version }) }

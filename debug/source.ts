@@ -5,6 +5,7 @@ import type { Step } from '../client/src/codec/change.ts'
 import type { LogRecord } from '../client/src/codec/record.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
 import { Folder, peerOf } from './disk.ts'
+import type { Found } from './front.ts'
 import { type Ask, type Line, Log, type Place, type RowAt, byMethod, keyOf, removesRow } from './log.ts'
 import { type Arrival, type Name, Recording } from './tape.ts'
 
@@ -62,14 +63,14 @@ export class Servers {
   }
 
   lines(ask: Ask = {}): Asked[] {
-    return this.#log.lines(ask).map((l) => ({ ...l, asked: this.#arrivals(l).find((a) => a.from !== 'server') ?? null }))
+    return this.#log.lines(ask).map((l) => ({ ...l, asked: this.#arrivals(this.#askOf(l), l).find((a) => a.from !== 'server') ?? null }))
   }
 
   row(at: Place): RowAt { return this.#log.row(at) }
 
   /** What the folders show of a line, from the call that asked for it to the disks that hold it. */
   story(line: Line): Happened[] {
-    const came = this.#arrivals(line)
+    const came = this.#arrivals(this.#askOf(line), line)
     const out: Happened[] = []
     const passed = new Set(came.filter((x) => x.from === 'server'))
     for (const a of came) {
@@ -102,6 +103,18 @@ export class Servers {
     return out
   }
 
+  /** The call of a method that wrote a line, as it ran; null where none did, or no folder here is of the server it ran on. */
+  call(line: Line): Found | null {
+    const name = this.#askOf(line)
+    let lacks: Found | null = null
+    for (const a of this.#arrivals(name, line)) {
+      const found = a.at.recording.call(a, (name as Name).stream)
+      if (found !== null && 'call' in found) return found
+      lacks ??= found
+    }
+    return lacks
+  }
+
   /**
    * The call whose method on a row wrote a line; null for a row its `ttl` took, and where its
    * leader's recording is not here. Of several calls that wrote the row in one tick it is the one in
@@ -116,9 +129,11 @@ export class Servers {
     return new Set(calls.map((c) => `${c.stream}/${c.number}`)).size === 1 ? calls[0] as Name : null
   }
 
+  /** What names the ask that made a line. */
+  #askOf(line: Line): Name | null { return byMethod(line.record) ? this.#callOf(line) : nameOf(line.table, line.record, keyOf(line.record)) }
+
   /** Each copy of the ask that made a line, on every recording, the first made first. */
-  #arrivals(line: Line): Came[] {
-    const name = byMethod(line.record) ? this.#callOf(line) : nameOf(line.table, line.record, keyOf(line.record))
+  #arrivals(name: Name | null, line: Line): Came[] {
     if (name === null) return []
     return this.#servers.flatMap((at) => at.recording.arrivals(name, line.time).map((a) => ({ ...a, at }))).sort((a, b) => a.copy - b.copy)
   }

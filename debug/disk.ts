@@ -14,7 +14,7 @@ import { type LogRecord, readRecordLoose, recordKind } from '../client/src/codec
 import { readText } from '../client/src/codec/text.ts'
 
 /** The bytes of a file's head (SHAPES 6.2), of a segment's (6.6) and of a row's (6.3). */
-const FILE_HEAD = 36
+export const FILE_HEAD = 36
 const SEGMENT_HEAD = FILE_HEAD + 9
 const ROW_HEAD = 40
 /** An entry row's own fields before its batch: its index, term and type. */

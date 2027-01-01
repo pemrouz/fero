@@ -66,6 +66,8 @@ export class LogPart {
   given: Spot | null
   /** Now's place, from its first `SNAP`: fixed at the call. */
   now: Spot | null = null
+  /** What this process had seen in its slots as its `SUB` went, which now may not be older than. */
+  seen: SlotAt[] = []
   /** Its first `SNAP` came: the reader is open in its group. */
   open = false
   /** It starts or ends at now: until it is open, this process's later writes to its group wait (`changes.1`, V5-104). */
@@ -114,12 +116,15 @@ export class LogPart {
     this.version = from === null && start.kind === 'version'
     const beside = from ?? (start.kind === 'back' ? this.now : null)
     const to = this.to ?? this.now
+    this.seen = this.reader.nows(this) ? this.reader.logs.seen(this.res).seen(this) : []
+    // On the root, slots are what was seen: they stand where now does.
+    const now = this.slot < 0 ? this.seen : []
     return {
-      cursor: beside !== null && 'slot' in beside ? [beside] : [],
+      cursor: beside !== null ? 'slot' in beside ? [beside] : [] : start.kind === 'place' ? now : [],
       at: beside === null || 'slot' in beside ? null : beside,
       log: {
         rows, path, start: from === null ? start : { kind: 'place' },
-        end: end.kind !== 'place' || to === null ? end : 'slot' in to ? { kind: 'place', place: [to] } : { kind: 'entry', at: to },
+        end: end.kind !== 'place' ? end : to === null ? { kind: 'place', place: now } : 'slot' in to ? { kind: 'place', place: [to] } : { kind: 'entry', at: to },
       },
       credit,
       past,
@@ -153,7 +158,8 @@ export class LogPart {
     if (!place || root === (snap.at === null) || slots.some((x) => !this.covers(x.slot)) || ++this.snaps > this.expect) throw new LinkFault('a log reader\'s SNAP its start does not bring')
     const r = this.reader
     if (this.snaps === 1) {
-      if (r.behind(place)) return r.subs.again(s, null, true)
+      // This copy lags what this process has seen. The root's server says so itself.
+      if (!root && this.seen.some((x) => past(x.at, (place as SlotAt).at))) return r.subs.again(s, null, true)
       this.now ??= place
       this.first = { at: slots[0]?.at, row: pic.rows().find((x) => this.reader.second === undefined || x.key[1] === this.reader.second) ?? null }
     }
@@ -374,8 +380,8 @@ export abstract class LogRead {
 
   /** `p`'s `SUB` goes, or goes again: the place it reads on from, null for its start as given. */
   again(p: LogPart): Spot | null { return p.at }
-  /** Whether now's place on the server that answered is too old for it. */
-  behind(_now: Spot): boolean { return false }
+  /** Whether `p`'s next `SUB` asks where now is. */
+  nows(p: LogPart): boolean { return p.holds && p.now === null }
   /** A run's records are all given, its first's place and its last's in its slot, and its time. */
   ran(_first: Parts, _last: Parts, _time: number): void {}
 

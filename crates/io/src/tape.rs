@@ -10,7 +10,8 @@
 //! a hard kill loses little of its tape too (2.15). The writer writes each
 //! buffer whole at the end of the life's tape file by one positioned
 //! write, never flushed, and hands the buffer back emptied. A file is
-//! SHAPES 6.2's header and whole events, in the start's recording folder
+//! SHAPES 6.2's header, what stood as it began ([`crate::stood`]) and whole
+//! events, in the start's recording folder
 //! `runs/<time>/` (spec/DISK.md 2.1), named `tape-<k>-<n>` for kernel
 //! thread `k` by the number of its first event in the life; a new one
 //! begins before a
@@ -47,6 +48,9 @@ use crate::port::{Gone, PortIn, PortOut, Taker, Weigh};
 use crate::read::whole;
 use crate::root;
 use crate::saves::SavedRows;
+use crate::stood::Standing;
+
+pub use crate::stood::events_in;
 
 /// The tape's dials (SHELL 2.9; each a first value).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -232,10 +236,12 @@ struct Open {
 }
 
 /// One kernel thread's stream of files.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Stream {
     /// Its events written so far in the life: its next file's number.
     events: u64,
+    /// What they leave standing, which its next file begins with.
+    standing: Standing,
     open: Option<Open>,
     /// Where its buffers go back.
     back: Option<Sender<Vec<u8>>>,
@@ -271,7 +277,7 @@ impl Writer {
             match rx.try_recv() {
                 Ok(Handed { thread, buf: mut b }) => {
                     while let Ok((t, back, done)) = joins.try_recv() {
-                        self.streams.insert(t, Stream { events: 0, open: None, back: Some(back), done });
+                        self.streams.insert(t, Stream { back: Some(back), done, ..Stream::default() });
                     }
                     self.write(thread, &b);
                     self.counts.done.fetch_add(1, Ordering::AcqRel);
@@ -311,15 +317,13 @@ impl Writer {
     }
 
     fn put(&mut self, thread: u64, b: &[u8]) -> io::Result<()> {
-        let st = self.streams.entry(thread).or_insert_with(|| Stream {
-            events: 0,
-            open: None,
-            back: None,
-            done: Arc::default(),
-        });
+        let st = self.streams.entry(thread).or_default();
         if st.open.as_ref().is_none_or(|o| o.size >= self.dials.roll) {
-            let events = st.events;
-            self.roll(thread, events)?;
+            let (events, mut stood) = (st.events, Vec::new());
+            if events > 0 {
+                st.standing.put(&mut stood);
+            }
+            self.roll(thread, events, &stood)?;
         }
         let Some(st) = self.streams.get_mut(&thread) else { return Err(io::Error::other("no tape stream")) };
         let Some(o) = st.open.as_mut() else { return Err(io::Error::other("no tape file")) };
@@ -331,7 +335,7 @@ impl Writer {
         if let Some(k) = self.kept.iter_mut().rev().find(|k| k.0 == name) {
             k.1 += len;
         }
-        let n = events_in(b);
+        let n = st.standing.pass(b);
         st.events += n;
         self.events += n;
         self.counts.written.fetch_add(len, Ordering::AcqRel);
@@ -339,13 +343,14 @@ impl Writer {
         Ok(())
     }
 
-    /// A new file of thread `thread`, its header first, named by the
-    /// thread's events so far; then the window, over every thread's files.
-    fn roll(&mut self, thread: u64, events: u64) -> io::Result<()> {
+    /// A new file of thread `thread`, its header and what stood first, named
+    /// by the thread's events so far; then the window, over every thread's files.
+    fn roll(&mut self, thread: u64, events: u64, stood: &[u8]) -> io::Result<()> {
         let name = format!("tape-{thread}-{events}");
         let handle = self.files.create_run(&name)?;
         let mut head = Vec::new();
         wire::tape::put_header(&mut head, &self.header);
+        head.extend_from_slice(stood);
         self.files.disk().write_all_at(&handle, 0, &head)?;
         let size = len64(&head);
         if let Some(st) = self.streams.get_mut(&thread) {
@@ -380,21 +385,6 @@ impl Writer {
         }
         Ok(())
     }
-}
-
-/// How many whole events `b` holds, walked by their kinds and lengths.
-#[must_use]
-pub fn events_in(b: &[u8]) -> u64 {
-    let mut r = wire::Reader::new(b);
-    let mut n = 0;
-    while !r.is_done() {
-        let whole = r.u8().is_ok() && r.varint().is_ok_and(|len| r.take(len).is_ok());
-        if !whole {
-            break;
-        }
-        n += 1;
-    }
-    n
 }
 
 /// The kernel thread's end of the tape writer: its queue's `PortOut`, the

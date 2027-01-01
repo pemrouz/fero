@@ -186,10 +186,7 @@ impl Links {
         let no = s.group;
         let (State::Log, Some(f)) = (s.state, s.feed.as_mut()) else { return };
         // A feed not begun, or an entry past the next one, is out of order.
-        let Some(next) = f.next.filter(|&n| applied <= n) else {
-            self.retry(link, sub, no, fx);
-            return;
-        };
+        let Some(next) = f.next.filter(|&n| applied <= n) else { return self.retry(link, sub, no, fx) };
         if applied < next {
             return;
         }

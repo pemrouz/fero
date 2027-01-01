@@ -955,7 +955,6 @@ Each is asked before the step it names, A16 if it names none. Where something is
 
 - **2. `fero.drop`'s words** (2.13). A handle of a dropped resource ends with `closed` and `ended`, codes that exist, and a hint that names the drop (V5-64). A handle's own `close()` gives the same codes, so an app tells the two apart only by the hint. The other way is a code of its own, such as `dropped`. Before A14.
 - **3. The words of the room's size rule**: "one batch", 1 MiB, refused `room-too-large`. Built so (5.9).
-- **4. What the clocks in app code read under a test world** ([WORLD.md](WORLD.md) 3). The lean: `Date`, the timers and the random sources follow the world for the whole process, app code and a test's own alike, so a seed always runs the same. The other ways: a method that reads one itself fails, naming `ctx.now()`; or they stay real. Before A11 is on v5.
 - **5. The words of the clock's line and of "not repeatable"** in the debugger (2.10, 2.14). Before A15.
 - **7. The browser client's size**, once measured. It has no bar yet. Before A17.
 - **10. Which web pages may open a WebSocket link** ([BROWSER.md](BROWSER.md) 3): only pages served from this computer. The key that names others comes with the door.

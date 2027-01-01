@@ -62,6 +62,12 @@ export class Positions {
     return out
   }
 
+  /** What a log read that depends on now takes with it: each slot `of` covers, with the highest position seen there, by slot rising. */
+  seen(of: { covers(slot: number): boolean }): SlotAt[] {
+    // Off, now is whatever the server asked holds.
+    return rule('positions.2', () => this.all().filter((x) => of.covers(x.slot)), [])
+  }
+
   /** A one-time read's cursor: its slot at the highest position seen, its floor; empty when none was seen. */
   floor(slot: number): SlotAt[] {
     const p = this.#at.get(slot)

@@ -27,8 +27,9 @@
 //! 1970); then its end, a `u8`: 0 none, 1 a place as field 6's slots, none
 //! for now, 2 a version, 3 a time, 4 a place in the group's log. A version
 //! or a count back on the root's lens is [`Refused::BadCode`]; slots in
-//! field 6 beside starts 1, 2 and 4, a place there beside any start but 0,
-//! and slots on the root [`Refused::BadCursor`]. A past's (flag bit 3,
+//! field 6 beside starts 1, 2 and 4, and a place there beside any start but
+//! 0, [`Refused::BadCursor`]. On the root slots are no place, there or as
+//! its end: they are now, no older than they say. A past's (flag bit 3,
 //! spec/PAST.md pick 9) begins early enough that the lens's value before
 //! the start is known, and its end of none is where the start is; it
 //! reads one partition, so the root's lens is [`Refused::EmptyKey`].
@@ -394,17 +395,16 @@ impl<'a> Reader<'a> {
         if rows.left() == 0 && path.left() > 0 {
             return Err(Refused::EmptyKey);
         }
-        // A version and a count back name one partition's commits; a
-        // place in field 6 beside a start that names its own would be a
-        // second start. The root's place is the group's log's alone, and a
-        // count back starts from a slot's.
+        // A version and a count back name one partition's commits; a place
+        // in field 6 beside a start that names its own would be a second
+        // start. A count back starts from a slot's.
         let root = rows.left() == 0;
         let code = r.u8()?;
         if code > 4 || (root && matches!(code, 2 | 3)) {
             return Err(Refused::BadCode);
         }
         let second = match beside {
-            Some(Some(slots)) => slots > 0 && (root || matches!(code, 1 | 2 | 4)),
+            Some(Some(slots)) => slots > 0 && matches!(code, 1 | 2 | 4),
             Some(None) => code != 0,
             None => false,
         };
@@ -427,10 +427,7 @@ impl<'a> Reader<'a> {
         }
         let end = match code {
             0 => Until::Never,
-            1 => match r.slots(Empty::Allowed)? {
-                p if root && p.left() > 0 => return Err(Refused::BadCursor),
-                p => Until::Place(At::Slots(p)),
-            },
+            1 => Until::Place(At::Slots(r.slots(Empty::Allowed)?)),
             2 => Until::Version(r.position()?),
             3 => Until::Time(r.varint()?),
             _ => Until::Place(At::Entry(r.place()?)),

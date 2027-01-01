@@ -89,7 +89,7 @@ $ fero debug pay-o12.case --with ./app.ts
 
 ```ts
 import { again } from 'fero/debug'
-test('pay takes one tea', () => again('./pay-o12.case', { orders }))
+test('pay takes one tea', async () => assert.equal((await again('./pay-o12.case', './app.ts')).differs, null))
 ```
 
 ### 1.6 Live, stopped, or far away
@@ -147,7 +147,7 @@ A line comes from the log's rows in the server's journal, and its asker and its 
 
 **Who asked** ([tape.ts](tape.ts)). Each copy of a write or a call is an input of the server it came to, so it is on that server's recording as it came: from its own code, over a client's link, or passed on by another server. Table, stream, slot and number (`stream-numbers.2`) name it there and in the log alike. Only the recording's files about a line's time are read, and of those only where each ask is, so a recording of 1 GiB opens as fast as a small one.
 
-**What a method on a row wrote** is in the log in the leader's own stream, with no word of the call (`stream-numbers.12`). Its server handed those writes down with the call's end ([ends.ts](ends.ts)), and a line's time is that server's, to the tick. So the line's call is the one whose last end wrote the row in that tick. Where several did, they are taken in their order, if each write left a line; else the call is not known, and not guessed. The end says what the method returned, or why it refused.
+**What a method on a row wrote** is in the log in the leader's own stream, with no word of the call (`stream-numbers.12`). Its server handed those writes down with the call's end ([questions.ts](questions.ts)), and a line's time is that server's, to the tick. So the line's call is the one whose last end wrote the row in that tick. Where several did, they are taken in their order, if each write left a line; else the call is not known, and not guessed. The end says what the method returned, or why it refused.
 
 **A story** is told from inputs alone, each step by the clock of the server it happened on:
 
@@ -172,24 +172,41 @@ Replaying the kernel (RECORDER 2.7) stays the proof that a recording is whole, a
 
 The handler runs alone, in a process of its own, held to **the call's own order of events**: what it did, then what it was told, then what it did next. A write, a read or an own ask that differs, or comes in another order, is the difference shown. How the main thread cut its work into turns does not matter, so nothing about turns is recorded.
 
+**What it did and what it was told are both on the recording** (RECORDER 2.1), on the files of its server's one front thread, in the order the main thread had them. So a call is cut out of the folder alone, by a walk from the file it came up in to the call's end ([front.ts](front.ts), [cut.ts](cut.ts)), and no kernel is replayed. Each file says what stood as it began (RECORDER 2.13), so those before it are not read and may have gone. A line leads to it by the ask's own number, or, for a write that a method on the root asked for, by the stream that call was given. A recording says so where it lacks one of two things: room for all the call was told (RECORDER 2.1), or the file the call came up in, which the window took.
+
+A call's events, in the order its run had them:
+
+| It did | It was told |
+|---|---|
+| on a row: a question, with every write of the try so far, and what it reads or its end | that it stands, with each write's result and each row read; or which write is refused, or that another write beat the try |
+| on the root: an ask of its own, each copy its client sent | the answer to each, and those that came with it in one turn |
+| a read of its server's copy of the rows | the rows, or later, that the wait ended |
+| a time, an id or a stream asked of `ctx` | that one |
+| its end | |
+
+What one turn told a call reaches it together, since a handler that waits for two things may go on by either. A handler that waits for a clock of its own reads at a moment no recording has, and whose read a read was is not recorded either. So it gets the first its server made of those rows between what the call was told before and what it was told next.
+
 **A method that acts alone** runs once a try. A try is given the reads its round recorded, and the writes of the steps before it in that round. What it hands in must be the same bytes, with the same check for each thing it read. So a clash is shown with what the try read and which line changed it.
 
-**With changed code**, what is known for sure is said, and no more:
+**With changed code**, the first thing that differs is shown, and then the call is run on to its end. That is done in a test world of its own ([spec/WORLD.md](../spec/WORLD.md)): one server with the app's methods and its check, holding the rows the call read, at the time it began. So the kernel itself judges what the new code writes, and a call it makes of another method of the table runs that one. What comes out is a call of the same form, which can be saved and run again.
 
-- The new code asks for something the call already read: it gets the same answer.
-- It reads a row the call never read: the folder gives that row as it was at that place in the log (1.3). A saved call alone cannot, and says which row it lacks.
-- It writes something else, in a method that acts alone: the writes are the answer, since nothing it wrote is seen before it ends.
-- It writes something else in a root method or a plan, and waits for what fero says: the run stops there, "your code does something new here". Judging a new write needs a fork, a later stage.
+- **A row the call never read** is not in the file. The new code is told that it is not there, and the row is named, since live it may have been. So is a place in a row of which the call read another place alone. A replay of a folder can give that row as it was at that place in the log (1.3).
+- **A row it had written itself** before it first read it says nothing of what was there before, and counts as not read.
+- **No other call runs there**, so a clash with one is not seen again. What the last try read is what the world holds.
 
-**A call run again never reaches outside.** A handler may charge a card. So the process that runs it opens no connection, starts no program and writes no file, and one that tries is stopped, with the address it wanted. Once outside answers are recorded (`tapes.1`), it gets those.
+**The code is the app's own file**, as it is now. It is loaded whole, and its open of the call's table gives the methods and the check; no server starts, and the file goes no further than that open. An open before it gives a handle whose every call never ends.
 
-**Not repeatable.** A handler that reads the clock or draws random numbers itself, and not through `ctx`, does something new each time. Each call is run twice first, and one whose two runs differ is named so, with the first thing that differs.
+**A call run again never reaches outside.** A handler may charge a card. So the process that runs it opens no connection, looks up no name, starts no program and writes no file. One that tries is stopped, and told with the address it wanted. A handler that catches that goes on, and is held to what it then does. Node's own permission switch keeps files, programs, workers and native code from the process, and what would leave by the network is stopped at each of Node's ways out. This guards against a mistake, not against code written to get out: the code is the app's own, and a saved call holds none. Once outside answers are recorded (`tapes.1`), it gets those.
+
+**Not repeatable.** A handler that reads the clock or draws random numbers itself, and not through `ctx`, does something new each time. So each call is run twice, and one whose two runs differ is named so.
 
 ### 2.5 A saved call
 
-A text file, JSON a person can read: the method, its row and argument; in order, what it did and was told; the code's hash; and which fero wrote it. It holds no key of the server, no other call, and no other row.
+A text file, JSON a person can read: the method, its row and argument; in order, what it did and was told; and the rows it read. It holds no key of the server, no address, no other call, and no row the call did not read. Once a server records which code it runs, the file names that too.
 
-`save` prints every value the file holds. `--hide <name>` puts a stand-in of the same kind in place of that value wherever the call has it, and runs the call again; if it then does something else, it says so, since the value matters to the bug.
+It is kept **plain**: the handler's own acts, without what its client added to send them (the copies of an ask, their numbers, where each one went), so a file still runs when a later fero sends the same in another way. A field that is as usual is left out: of the test world's calls, half are under 0.5 KB and nine in ten under 2 KB. Where the plain form does not run the same as the recording, `save` keeps the call whole. A file says its form, and a fero that does not know it says so.
+
+`save` prints every value the file holds, by name: a field's own, `arg` or `value` for one that is no field, and `row` for a step of a row's key. `--hide <name>` puts a stand-in in place of each value under that name, wherever the call has it, and runs the call again; if it then does something else, it says so, since the value matters to the bug. A stand-in is of the same kind, and a text's is as long, with its letters, digits and signs where they were, so what the handler checks still holds: a card `4242-4242` becomes `0000-0000`. Two values hidden stay two. A text or a number of four characters or more is hidden inside other texts too; what the handler worked out from a hidden value in some other way is in the printed list. A true or false has no stand-in.
 
 A whole recording is never what a person sends: it holds every user's values and the server's secret keys (SHELL 2.9). To give one to a fero developer, stop the server and copy its folder, knowing that.
 
@@ -218,7 +235,7 @@ A saved call is small, so keeping them for days is cheap: at 10 calls a second, 
 | libraries | | outside answers given to a call run again (`tapes.1`) |
 | the network | a cluster far away, with a token | 2.7; who asked, by the name their token carries; trace ids (OPS-11(b)) |
 | hosted | a project, from its dashboard | the four questions over the dashboard's own link; calls kept for days (2.8) |
-| agents | a fork | a changed call's new writes judged in the fork; a week's calls run on a change |
+| agents | a fork | a changed call judged over the real rows, all of them; a week's calls run on a change |
 
 ## 4. What it asks of the other parts
 
@@ -229,7 +246,6 @@ Nothing asks for a change in the kernel now.
 | A run's own stream id is on the tape before its first use, so a replay finds it without a guess | [METHODS.md](../spec/METHODS.md) pick 13 | with the methods in full |
 | A step's reads and hand-ins stay in the order of the line's calls, each hand-in naming its call and each check what it read | SURFACE 2.17 | with methods that act alone |
 | Each life's folder names the code it ran | HEAL 2.14 | healing |
-| A life longer than the window still replays | RECORDER 2.13 | before the first release |
 | A sign-in token never reaches the recording: the link checks it, and the recording gets who it is | the door's page | with the door |
 
 ## 5. Tests
@@ -237,11 +253,11 @@ Nothing asks for a change in the kernel now.
 The bars are fixed here, before the code.
 
 1. **The list is the log** ([test/log.test.ts](test/log.test.ts) and [test/world.test.ts](test/world.test.ts)). On the world's `base` seeds 1 to 3, and a real run with a leader killed, the list has each record some two copies hold and a commit covers, once, and equals the early tool's, which replays.
-2. **Every call the same.** On `methods` traces and a real run with a kill, each call that reads no clock of its own replays the same, saved to a file and run in a new process that has nothing else. For methods that act alone, each try of each call, checks byte for byte.
-3. **A change is caught.** A planted change in a handler makes exactly the calls it touches differ, and no other.
+2. **Every call the same** ([test/saved.test.ts](test/saved.test.ts) and [test/real.test.ts](test/real.test.ts)). On `methods` traces and a real run with a kill, each call that reads no clock of its own runs again the same, and so it does saved to a file, in a new process that has nothing else. On the real run a call cut out of the folder alone is the one cut out of a replay of the whole life; and out of the same recording in files of 20 kB, the one cut from the file it came up in on. For methods that act alone, each try of each call, checks byte for byte.
+3. **A change is caught** ([test/real.test.ts](test/real.test.ts)). A planted change in a handler makes exactly the calls it touches differ, and no other.
 4. **Watching costs nothing.** On a steady load with the debugger attached every other 4 seconds, the calls a second and the p99 with it are within 3 % of those without, on the laptop. A live line is at most 250 ms late.
 5. **Never outside.** A handler that fetches, opens a socket, sends a packet, starts a program or writes a file is stopped when run again, and a listener planted beside it hears nothing.
-6. **What a saved call holds.** No byte of the server's seed or keys, and no value of another call planted beside it. A hidden value is nowhere in the file.
+6. **What a saved call holds** ([test/real.test.ts](test/real.test.ts), [test/saved.test.ts](test/saved.test.ts)). No byte of the server's seed or keys, and no value of another call planted beside it. A hidden value is nowhere in the file.
 7. **The last call.** A call that throws where nothing catches it is on the recording its server left.
 
 ## 6. Order of work
@@ -249,7 +265,7 @@ The bars are fixed here, before the code.
 1. **D1, one library.** `debug/` with the folder source: the list with no replay, a story, a row; the early tool's tests kept. *Built.*
 2. **D2, calls.** A call cut out of a recording, run again, saved; changed code; nothing outside. It needs the methods in full, and tries need methods that act alone.
 3. **D3, the command.** `fero debug` on folders, running ones and saved calls, `watch`, `--json`. The words are settled with the owner first.
-4. **D4, a long life.** RECORDER 2.13.
+4. **D4, a long life.** RECORDER 2.13 step 4: a replay from a restart point. A call needs none.
 5. **D5, far away.** With the network stage.
 
 D1 waits for nothing.
@@ -259,7 +275,7 @@ D1 waits for nothing.
 ### 7.1 The builder's
 
 - **1. Closed** (2.3): a row's older value is the client's own fold over the log, in the debugger's process.
-- **2. A read too big to keep.** A handler that reads 50 MB would put it on the recording. The lean: past 64 KiB, its digest and the versions it read, and a replay takes the rows from the log. Closes at D4.
+- **2. Closed** (RECORDER 2.1): a handler that reads 50 MB would put it on the recording, so what calls are told has a budget there. A call past it does not run again, and is told so.
 
 ### 7.2 The owner's
 

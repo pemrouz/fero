@@ -1,0 +1,5 @@
+= {"form":"tape-event","event":{"kind":"gave","call":"8","gave":"300","bytes":null}}
+1e     # SHAPES 10.4 field 1 kind: 30, what a line call gave (11.10)
+03     # SHAPES 10.4 field 2 length: varint, 3 bytes of body
+08     # SHAPES 10.4 body: the call's number u8, 8, an open
+ac 02  # SHAPES 10.4 body: what it gave varint: the resource's number, 300

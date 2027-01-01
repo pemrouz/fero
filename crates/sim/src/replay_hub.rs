@@ -29,6 +29,7 @@ use alloc::vec::Vec;
 
 use kernel::hub::{Ask, Door, Got, Line, Part, Seats};
 use kernel::{Known, NodeOut};
+use wire::line::call;
 use wire::tape::{self, Event, Hand};
 
 use crate::full::Setting;
@@ -118,6 +119,9 @@ struct Call {
     input: Vec<u8>,
     threads: Vec<u64>,
     downs: Vec<u32>,
+    /// What the tape says it gave: whether its bytes are there, and the
+    /// event.
+    gave: Option<(bool, Vec<u8>)>,
 }
 
 /// The front's record of the line's calls, in order.
@@ -137,6 +141,7 @@ impl Front {
                 input: input.to_vec(),
                 threads: tape::rising(threads).collect(),
                 downs: core::mem::take(&mut self.downs),
+                gave: None,
             }),
             Event::LinkDown { link } => self.downs.push(*link),
             _ => {}
@@ -181,6 +186,26 @@ impl Parts {
         self.steps.stepped(e, raw, out, room);
         self.front.stepped(e, n, out);
     }
+
+    /// What the front's tape says the line call before gave, `event`, with
+    /// its bytes or without.
+    pub(crate) fn gave(&mut self, bytes: bool, event: &[u8]) {
+        if let Some(c) = self.front.calls.last_mut() {
+            c.gave = Some((bytes, event.to_vec()));
+        }
+    }
+}
+
+/// Whether the tape says of call `c` what the hub's replay `given` in
+/// `room`: nothing for a call that gave nothing, and on a tape that says
+/// it of no call, as a world's. The `last` may have lost it.
+fn said_so(c: &Call, given: u64, room: &[u8], (told, last): (bool, bool)) -> bool {
+    let says = given > 0 && call::said(c.call);
+    let Some((whole, event)) = &c.gave else { return !says || !told || last };
+    let bytes = (*whole && c.call != call::OPEN).then(|| &room[..ix64(given)]);
+    let mut again = Vec::new();
+    tape::put_event(&mut again, &Event::Gave { call: c.call, gave: given, bytes });
+    says && again == *event
 }
 
 /// Why the line's calls cannot be replayed past one.
@@ -379,13 +404,14 @@ fn hub(
     let (gathered, opening, seats) = (Vec::new(), Vec::new(), Seats::new(most));
     let mut door = Replayed { threads: steps, lost, call: 0, gathered, seats, opening, last: false, stop: None };
     let mut room = Vec::new();
+    let told = calls.iter().any(|c| c.gave.is_some());
     let mut calls = calls.into_iter().peekable();
     while let Some(c) = calls.next() {
         door.last = calls.peek().is_none();
-        for link in c.downs {
-            line.router.down(link);
+        for link in &c.downs {
+            line.router.down(*link);
         }
-        (door.call, door.gathered) = (c.call, c.threads);
+        (door.call, door.gathered) = (c.call, c.threads.clone());
         let e = tape::called(c.call, &c.input).map_err(|b| format!("input {}: {b:?}", c.n))?;
         let size = e.room().unwrap_or(0);
         if len64(&room) < size {
@@ -401,6 +427,9 @@ fn hub(
                     c.n, c.call
                 )))
             }
+        }
+        if !said_so(&c, given, &room, (told, door.last)) {
+            return Err(format!("input {}, call {}: it gives {given}, and the tape says otherwise", c.n, c.call));
         }
         line_record(view, tape::call_kind(c.call).unwrap_or(0), c.n, given, &room);
     }

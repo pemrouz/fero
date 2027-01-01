@@ -1,0 +1,7 @@
+= {"form":"tape-event","refused":"Gave"}
+1e                 # SHAPES 10.4 field 1 kind: 30, what a line call gave (11.10)
+09                 # SHAPES 10.4 field 2 length: varint, 9 bytes of body
+02                 # SHAPES 10.4 body: the call's number u8, 2, a take
+06                 # SHAPES 10.4 body: what it gave varint, 6 bytes
+01                 # SHAPES 10.4 body: u8 1, its bytes are here
+07 01 00 00 00 09  # SHAPES 10.4 body: an item of kind 7, notices, with its bytes, which a tape leaves out

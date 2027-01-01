@@ -2,7 +2,8 @@
 //! every input the kernel steps on, whole and in order, for each
 //! kernel thread of a life.
 //!
-//! **The file.** A tape file is SHAPES 6.2's header, file kind 3, then
+//! **The file.** A tape file is SHAPES 6.2's header, file kind 3, then, in
+//! a life's later files, what stood as the file began ([`Stood`]), then
 //! events. Under a test world the header's lease epoch is the life and its
 //! member id the world's id for the server (RECORDER TE6).
 //!
@@ -17,10 +18,11 @@
 //! `event` holds an event and its writer, `read` the strict reader and what
 //! a refused tape says, `hands` the hand-offs of kind 23, `lists` the lists
 //! an event holds as bytes, `part` a frame taken in part, `pointed` a
-//! frame's pointer form and `fnv` the digest.
+//! frame's pointer form, `gave` what a line call gave and `fnv` the digest.
 
 mod event;
 mod fnv;
+mod gave;
 mod hands;
 mod lists;
 mod part;
@@ -35,9 +37,11 @@ pub use lists::{
 };
 pub use part::{part_of, put_part};
 pub use pointed::{leave_out, put_back};
-pub use read::{called, read, Bad, Events, Read, Refusal};
+pub use read::{called, read, Bad, Events, Read, Refusal, Stood};
 
 use alloc::vec::Vec;
+
+use crate::num::{len64, put_varint, varint_len};
 
 pub use crate::file::{Header, HEADER, MAGIC};
 
@@ -118,13 +122,35 @@ pub mod kind {
     /// A step of a group's save, or a run of a save loaded (spec/HEAL.md
     /// 2.10).
     pub const SAVE: u8 = 29;
-    /// The highest kind; every kind from 1 to it is drawn but [`RETIRED`].
-    pub const LAST: u8 = 29;
+    /// What a line call gave the main thread, on the front thread's tape
+    /// under `group`: no input (spec/RECORDER.md 2.1).
+    pub const GAVE: u8 = 30;
+    /// What stood at a file's start: the file's, and no event
+    /// ([`Stood`](super::Stood)).
+    pub const STOOD: u8 = 31;
+    /// The highest event's kind; every kind from 1 to it is drawn but
+    /// [`RETIRED`].
+    pub const LAST: u8 = 30;
+
+    /// Whether an event of kind `k` is an input: neither a digest, a seal
+    /// held nor what a call gave.
+    #[must_use]
+    pub const fn is_input(k: u8) -> bool {
+        !matches!(k, DIGEST | HELD | GAVE)
+    }
 }
 
 /// Appends the header of a tape file: SHAPES 6.2, file kind 3, version 4.
 pub fn put_header(out: &mut Vec<u8>, h: &Header) {
     crate::file::put_header(out, FILE_KIND, VERSION, h);
+}
+
+/// Appends what stood as a tape file began, which goes behind its header.
+pub fn put_stood(out: &mut Vec<u8>, s: &Stood<'_>) {
+    out.push(kind::STOOD);
+    put_varint(out, u64::from(varint_len(s.trips)) + len64(s.events));
+    put_varint(out, s.trips);
+    out.extend_from_slice(s.events);
 }
 
 /// The most a fresh point's number can be in a life (server/DESIGN.md

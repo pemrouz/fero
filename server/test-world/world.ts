@@ -19,7 +19,7 @@ import { rule } from '../../client/src/rule.ts'
 import { isFn, isPlainObject } from '../../client/src/lens.ts'
 import { type When, dateMs, install, seeded, uninstall, worldOn } from '../../client/src/world.ts'
 import type { Duration } from '../../client/src/types.ts'
-import { standIn } from '../line.ts'
+import { type Addon, standIn } from '../line.ts'
 import { type ServerOpened, fero } from '../open.ts'
 import { type Stage, setStage, startsNow } from '../shared.ts'
 import { settingsNow, stopShell } from '../shell.ts'
@@ -119,8 +119,8 @@ const beginner = (rows: Readonly<Record<string, Rows>>): Stage['first'] => {
   }
 }
 
-/** Begins a world, and puts this process in it. */
-export const world = (opts: WorldOpts = {}): World => {
+/** Begins a world, and puts this process in it. `over` is put between its server and the kernel: the debugger reads the line's calls there. */
+export const world = (opts: WorldOpts = {}, over: (a: Addon) => Addon = (a) => a): World => {
   const { seed = 1, start = START, shuffle = true, rows = {}, ...rest } = opts
   const more = Object.keys(rest)[0]
   if (more !== undefined) throw wrong(`the option ${more}`, 'A world takes seed, start, shuffle and rows.')
@@ -138,18 +138,18 @@ export const world = (opts: WorldOpts = {}): World => {
   const core = new Core(() => clock.now, () => { clock.moved() }, rule('world.3', () => shuffle, false))
   const names = new Set<string>(Object.keys(rows))
   install({ now: () => clock.now, fill, binds: (name) => names.has(name), timers: clock, leaseMs: LEASE_MS })
-  standIn(core.addon)
+  standIn(over(core.addon))
   setStage({ settings: { project: PROJECT, hosts: [HOST], me: 0, dir: '.' }, half: core.half, names, first: beginner(rows) })
   const back = clock.take()
 
-  let over = false
+  let closing = false
   const ended = (what: string): FeroError => refused('closed', '', { detail: `${what} on a world that was closed` })
 
   /** Moves the time to `to`, stopping at each time something is due. */
   const move = async (to: number): Promise<void> => {
     await clock.still()
     for (;;) {
-      if (over) throw ended('advance')
+      if (closing) throw ended('advance')
       // Off, timers due at one time fire with nothing between them.
       if (clock.fire()) { if (rule('world.6', () => true, false)) await clock.still() } else if (clock.now >= to) return
       else {
@@ -161,7 +161,7 @@ export const world = (opts: WorldOpts = {}): World => {
 
   let closed: Promise<void> | null = null
   const end = async (): Promise<void> => {
-    over = true
+    closing = true
     try {
       stopClient()
       if (settingsNow() !== null) stopShell()
@@ -182,7 +182,7 @@ export const world = (opts: WorldOpts = {}): World => {
     now: () => clock.now,
     id: () => idText(idBytes()),
     advance: (by) => {
-      if (over) return Promise.reject(ended('advance'))
+      if (closing) return Promise.reject(ended('advance'))
       const ms = by === 0 ? 0 : durationMs(by, MOST - from)
       if (ms === null) return Promise.reject(wrong(`advance by ${String(by)}`, 'Give a length such as \'10m\' or 500, or 0.'))
       const next = last.then(() => move(clock.now + ms))

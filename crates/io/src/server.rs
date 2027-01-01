@@ -552,6 +552,7 @@ impl Server {
                     files: life.files(),
                     header: Header { epoch: life.word(), member: life.member() },
                     tape_off: o.tape_off,
+                    window: o.tape.window,
                     run: o.run,
                     links: links_template,
                     queue,
