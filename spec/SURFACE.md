@@ -129,9 +129,7 @@ A resource opened with `check` has each write looked at by the app's own code, o
 **Built** on the client (5.8 to 5.11). A marked write takes no `once`. client/DESIGN.md 2.3 and 2.23 to 2.29 say what each verb takes and refuses.
 
 **Not built yet:**
-- *`methods-only`* (`write-surface.14`, `.15`; 5.10 picks 9 and 10). A resource with methods takes no plain write, bare mark or claim from a client. The server that receives one refuses it, and names the methods (METHODS picks 14 and 19).
 - *The write option* `once` (slice 6): refused `bad-arg` where it is issued.
-- *A resource of depth 2 for users* (7.2 item 19), without which only tests reach rooms.
 
 ### 2.7 Methods in full
 
@@ -203,7 +201,7 @@ Not in this half: another machine (slice 7), and a judge for new code's new writ
 
 **Built, in part**, on `data`'s own `data-5` branch. fero takes it by the pin in `tools/data.mjs`.
 - *At the pin:* the lens handle (`data-lens.1`, `.2`), path subscriptions found by key (`data-paths.1`), sources in two levels, `rows: 'grouped'` (`data-store.6`, `.7`; V5-88), a store's bytes a row (`data-store.9`), views owned by their lens or `scope(fn)` (`data`'s half of `data-views.1`), the sink's one commit object and the version in each diff entry (`data-sink.1` to `.4`), three fixes (`data-fixes.1` to `.3`), the build id (`data-contract.1`), and one notice a row for each take (5.15).
-- *Not built yet:* the raise of the schedule version (`data-contract.2`). It waits on the owner's publish of `data` 5, and carries the picks that change a clause, such as pair keys in clause 11. No fero resource is held in two levels yet (7.2 item 19).
+- *Not built yet:* the raise of the schedule version (`data-contract.2`). It waits on the owner's publish of `data` 5, and carries the picks that change a clause, such as pair keys in clause 11.
 
 The whole must pass `data`'s own pins before slice 4 closes. `data`'s STATUS, "Open for the owner", has what its parts leave open.
 
@@ -255,7 +253,7 @@ No world but `judge` draws an op, a batch, a merge, a ttl, a touch, or a guard b
 | `reads` | fresh reads, waits, callbacks and loops ended each way, lingers | `fresh-read`, `loop-last` (spec/READS.md) |
 | `drop` | drops under writes and live links, a home leader killed at each point of the drop, a copy that is down across it, a name opened again | `no-old-row`; `dropped-freed`: every copy frees it within `settle.ms`; `no-done-after`: no ask to a dropped resource is answered `done` once the drop has resolved |
 
-**`judge`'s frame**, written before its code (`world/judge.ts`). Rooms wait for a user resource of two levels (7.2 item 19), so `room` waits with them. Locks and ties keep their own tests (5.16, 5.17).
+**`judge`'s frame**, written before its code (`world/judge.ts`). It draws no room yet (7.2 item 19). Locks and ties keep their own tests (5.16, 5.17).
 
 - *Its world* is `methods`' in the module, with no calls: three servers, two clients, two groups, crashes, cuts and lost frames, and no scripted client. The apps do what `base`'s do. Beside it each client writes to four rows of `orders` that nothing else writes, two in each group, so client 0's link on the whole table folds what they make too.
 - *What is drawn.* At each tick before the heal, with a chance of 300 in 1,000 and at most 4 a client not answered: one write, or one time in five a batch of 2 to 4 on one row. A write is a set, a remove, a merge, a push, an add with and without bounds, a max, a min, a `now` or a touch, of the row or of a field one or two steps down, some below a parent that is missing or a text. One in three has a guard: `version`, `absent`, `present`, `equals` or `expired`. One whole-row write in three has a ttl of 20 to 400 ms. Values are few, so guards pass and fail both.
@@ -452,7 +450,7 @@ Words used here, in 5.9 and in 5.10, beside those of "Before you read":
 
 A **merge**, `op.merge(fields)`, sets the named fields of a row and leaves the others (`field-records.1`). A **room** is all the rows under one first step, in a resource whose row keys have two steps. `room.set(rows)` replaces a room whole and `room.remove()` empties it (`room-write.1`, `.2`).
 
-The leader turns either into plain row records, judged as a batch's items are, with 5.8 pick 4's put back. So all land in one entry or none does. The judge's half is in the kernel's [DESIGN 2.5](../crates/kernel/DESIGN.md), "Merges and room writes", the client's in [client DESIGN 2.26](../client/DESIGN.md), the handler's in [server DESIGN 2.9](../server/DESIGN.md). No app can reach a room yet (the client's room forms, item 3).
+The leader turns either into plain row records, judged as a batch's items are, with 5.8 pick 4's put back. So all land in one entry or none does. The judge's half is in the kernel's [DESIGN 2.5](../crates/kernel/DESIGN.md), "Merges and room writes", the client's in [client DESIGN 2.26](../client/DESIGN.md), the handler's in [server DESIGN 2.9](../server/DESIGN.md).
 
 **Merges.** These add to 5.8 picks 13 to 15.
 1. **What is judged.**
@@ -496,7 +494,7 @@ The judge reads the row once for the whole merge (5.12), and a copy applies its 
    - `rows` is a plain object; a lens, an array, an op, null or anything else is `bad-arg`. A key that is `''` or an inherited name is `invalid-key`. A row that would not arrive unchanged, `undefined` among them, is `unencodable`. An op as a row or inside one is `bad-arg`.
    - `if`, `ttl`, `while` and `from` are `bad-arg`, since a room write takes none. `once` is `bad-arg`, not built yet; `timeout` is 5.10 pick 12's.
 2. **Every other way to write a whole room is `bad-path`** where it is issued, on a client and in a handler: an assignment (it throws), `delete`, `f.set([room], v)`, `f.remove([room])`, and a batch's item at a room's key. The check is one site, `keyAtIssue`, where every key is checked. Its hint: "Write a room with room.set(rows) or room.remove(): a room is replaced or emptied whole." (7.3 item 21). A write of a row in the room, or of a field, goes as any write.
-3. **Which resources have rooms** is [GROUPED.md](GROUPED.md)'s: a client learns it from the check's answer. No server's open takes the word yet (7.2 item 19).
+3. **Which resources have rooms** is [GROUPED.md](GROUPED.md)'s: a client learns it from the check's answer.
 4. **A handler's room write** is checked as a client's and goes where the run's other writes to that room go, in the order made.
    - *On a room of the run's own group* it is a change of the run's hand-in (METHODS picks 22 and 23).
    - *On a room of another group, or in a root call's run*, it is an own ask, and so are the run's writes to that room's rows, in the same stream and slot, numbered as they are made.
@@ -938,7 +936,7 @@ The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is th
 - **6. The one-box store's delete-if-equal** (2.13). Closes at A14's frame, with the store's table under the power-cut sweep.
 - **7. A replayed kernel that judges one ask without applying it** (2.14), so the debugger can say what a new write would have been answered. It is built as a test-only input under `sim`, or left to the hosted stage's forks. Closes at A15's frame.
 - **8. How a client hears `f.cluster`'s numbers** (2.8). Closes at A10's frame.
-- **19. No server opens a user resource with rooms yet.** [GROUPED.md](GROUPED.md) is the plan: the log's word, the kernel and the client hold them, and its steps 5 to 7 are left.
+- **19. Rows in groups are not in `fero.world`, the command line or the big world yet**: steps 6 and 7 of [GROUPED.md](GROUPED.md).
 - **30. A take past 4 GiB stops the kernel thread.** While something listens, a take holds each changed row twice in one buffer with `u32` offsets, and its item's length is a `u32` too (SHAPES 10.3). So about 32 rows near 64 MiB, changed in one take, reach it. The window's saved copies have the same bound at about 64 such rows, listening or not. The thread panics, so no wrong answer goes out. Closes with `row-store.8` in slice 2 ([HEAL](HEAL.md) 2.16). A read-again item of more than 64 such rows would meet the same `u32`, and a wider item is a byte shape, the owner's.
 - **32. A hand edit in `data`'s built files is not caught.** `tools/data.mjs --check` compares build ids, so an edit inside `dist/` that still loads passes. It needs `data`'s build to write a list of its files' hashes.
 - **35. The fence table has no bound** (5.16): an applied fence stays (`fence-tokens.2`), and a cap that dropped one would let an older holder through. The bound is in how the lock library names locks, and closes with it (slice 6).

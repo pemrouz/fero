@@ -554,8 +554,7 @@ An operator's name below the root is a method call. A write of a field by a name
 
 Not built yet on the live link:
 
-- the guards that a moved slot needs (`subscribe.38`, `whole-hold.2`);
-- reads inside a method, and user resources of two-step keys (SURFACE 7.2 item 19).
+- the guards that a moved slot needs (`subscribe.38`, `whole-hold.2`).
 
 ### 2.15 The line's client and a deriver's writes
 

@@ -2,7 +2,7 @@
 
 A resource can hold its rows in groups: a key is then a group, such as a chat room, and a row in it. This page says what a user writes, how each part of fero knows of it, what is fixed before the code, and the checks. It closes [SURFACE.md](SURFACE.md) 7.2 item 19. SURFACE 5.9 holds the room writes, [METHODS.md](METHODS.md) and [STEPS.md](STEPS.md) the methods.
 
-**State.** The choice of `rows: 'grouped'`, and of two levels and no more, is V5-88. Steps 1 to 4 of section 5 are built, and a server's own rows of step 5: the word is in the answer and in the log, the kernel and the server refuse another, the kernel finds a room's rows by the room, a client reads and writes them, and a server's handle and its methods read them. TypeScript does not know the word yet.
+**State.** The choice of `rows: 'grouped'`, and of two levels and no more, is V5-88. Steps 1 to 5 of section 5 are built: the word is in the answer and in the log, the kernel and the server refuse another, the kernel finds a room's rows by the room, a client reads and writes them, a server's handle and its methods read them, and TypeScript knows them ([TYPES.md](TYPES.md)). `fero.world`, the command line and the big world do not take the word yet.
 
 ## 1. What a user writes
 

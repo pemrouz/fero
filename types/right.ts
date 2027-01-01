@@ -95,6 +95,7 @@ const bank = await fero.of<{ cents: number }>()('bank', {
       if ((has ?? 0) < n) return false
       await ctx.at.cents.set(op.incr(-n))
       await ctx.data[ctx.id()].set({ cents: ctx.now() })
+      await ctx.data.ada.call('total')
       return true
     } },
     total: async (_: undefined, ctx) => Object.values(await ctx.data.get()).reduce((sum, r) => sum + (r?.cents ?? 0), 0),
@@ -129,12 +130,99 @@ is<typeof hello, string>(true)
 const visits = await fero<{ page: string }>('visits', { server: true, rows: false })
 const pages = await fero<{ count: number }>('pages', { server: true })
 fero.derive(visits, pages, (visit) => {
-  is<typeof visit.value, { page: string } | undefined>(true)
-  if (visit.value) return pages.set([visit.value.page, 'count'], op.incr(1), { from: visit })
+  is<typeof visit.value, { page: string }>(true)
+  return pages.set([visit.value.page, 'count'], op.incr(1), { from: visit })
 })
 const log = await fero<typeof visits>('visits')
 await log.data.ada.set({ page: '/' })
-for await (const e of log.data.changes({ from: 'earliest' })) is<typeof e.value, { page: string } | undefined>(true)
+for await (const e of log.data.changes({ from: 'earliest' })) is<typeof e.value, { page: string }>(true)
+const typedHere = await fero<{ page: string }>('visits', { rows: false })
+for await (const e of typedHere.data.ada.changes()) is<typeof e.value, { page: string }>(true)
+
+// ---- Rows in groups: a room, and a row of one ----
+type Msg = { by: string, text: string, at: number }
+const hi: Msg = { by: 'ana', text: 'hi', at: 1 }
+const talk = await fero<Msg>('talk', { rows: 'grouped', hold: 'all' })
+const general = talk.data.general
+const m1 = await general.m1.get(), said = await general.m1.text.get(), room = await general.get(), rooms = await talk.data.get()
+is<typeof m1, Msg | undefined>(true)
+is<typeof said, string | undefined>(true)
+is<typeof room, Rows<Msg> | undefined>(true)
+is<typeof rooms, Rows<Rows<Msg>>>(true)
+is<typeof rooms['general'], Rows<Msg> | undefined>(true)
+const m1At = await general.m1.get({ version: true })
+is<typeof m1At, { readonly value: Msg | undefined, readonly version: Version } | undefined>(true)
+await general.m1.set(hi, { ttl: '1h', while: 'session' })
+await general.m1.text.set('ho', { if: { equals: 'hi' } })
+await general.m1.set((now) => now && { ...now, text: 'ho' })
+await general.m1.touch({ ttl: '1h' })
+const emptied = await general.set({ m1: hi, m2: hi }, { timeout: '1s' })
+is<typeof emptied.key, readonly string[]>(true)
+await general.remove()
+general.connect((rows, c) => {
+  is<typeof rows, Rows<Msg>>(true)
+  is<typeof c, Commit<Msg, true>>(true)
+  for (const d of c.diff) console.log(d.type, d.partition, d.key, d.row?.text, c.version)
+})
+general.m1.connect((msg) => { is<typeof msg, Msg | undefined>(true) })
+talk.data.connect((all) => { is<typeof all, Rows<Rows<Msg>>>(true); console.log(all.general?.m1?.text) })
+for await (const e of general.changes({ from: -5 })) is<typeof e, Entry<Msg>>(true)
+for await (const e of talk.data.changes({ from: 'earliest' })) is<typeof e.value, Msg | undefined>(true)
+const byKey = await talk.at(k).get(), one1 = await talk.at(k, 'm1').get(), text1 = await talk.at(k, 'm1', 'text').get(), inRoom = await general.at(k, 'text').get(), mine = await general.at(k).get()
+is<typeof byKey, Rows<Msg> | undefined>(true)
+is<typeof one1, Msg | undefined>(true)
+is<typeof text1, string | undefined>(true)
+is<typeof inRoom, string | undefined>(true)
+is<typeof mine, Msg | undefined>(true)
+await talk.set([k, 'm1'], hi, { ttl: '1h' })
+await talk.set([k, 'm1', 'text'], 'ho')
+await talk.set([k, 'm1', 'at'], op.incr(1))
+await talk.set([k, 'm1'], (now) => now)
+await talk.remove([k, 'm1'])
+await talk.touch([k, 'm1'])
+await talk.batch([{ key: ['general', 'm1'], value: hi, ttl: '1h' }, { key: ['general', 'm1', 'text'], value: 'ho' }, { key: ['general', 'm2'], remove: true }])
+
+const talks = await fero.of<Msg>()('talks', {
+  server: true, rows: 'grouped', check: (next) => next === undefined || next.text !== '',
+  methods: {
+    say: { at: 'partition', async run(text: string, ctx) {
+      const there = await ctx.at.get()
+      is<typeof there, Rows<Msg> | undefined>(true)
+      await ctx.at[ctx.id()].set({ by: 'ana', text, at: ctx.now() })
+      await ctx.data.general.m1.text.set(text)
+      return Object.keys(there ?? {}).length
+    } },
+    edit: { at: 'row', async run(text: string, ctx) {
+      const was = await ctx.at.text.get()
+      is<typeof was, string | undefined>(true)
+      await ctx.at.text.set(text)
+    } },
+    rooms: async (_: undefined, ctx) => Object.keys(await ctx.data.get()),
+    whole: { at: 'any', run: (_: undefined, ctx) => ctx.at.get() },
+  },
+})
+talks.data.connect((rows, c) => {
+  is<typeof rows, Rows<Rows<Msg>>>(true)
+  for (const d of c.diff) console.log(d.partition, d.key, d.op === 'remove' ? d.prev?.text : d.row.text)
+})
+await talks.set(['general', 'm1'], hi)
+const talker = await fero<typeof talks>('talks')
+const count = await talker.data.general.say('hi'), names = await talker.data.rooms()
+is<typeof count, number>(true)
+is<typeof names, string[]>(true)
+await talker.data.general.m1.edit('ho')
+await talker.data.general.call('say', 'hi')
+is<Awaited<ReturnType<typeof talker.data.general.m1.get>>, Msg | undefined>(true)
+const plainTalks = await fero<Msg>('plain-talks', { server: true, rows: 'grouped' })
+await (await fero<typeof plainTalks>('plain-talks')).data.general.m1.set(hi)
+const looseTalk = await fero('loose-talk', { rows: 'grouped' })
+await looseTalk.data.general.m1.text.set('hi')
+looseTalk.data.connect((rows) => rows.general?.m1)
+
+// A `when` that says a row is there gives a row.
+const there = await bolt.get({ when: (r) => r !== undefined }), full = await general.get({ when: (rows) => rows !== undefined })
+is<typeof there, Part>(true)
+is<typeof full, Rows<Msg>>(true)
 
 // ---- A test world ----
 const w = fero.world({ seed: 2, start: new Date(0), rows: { prices: { tea: { cents: 310 }, 7: 'seven' } } })

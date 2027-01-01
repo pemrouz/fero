@@ -15,7 +15,7 @@
 // never takes: the backing makes no call 2 (B1), so every read is as of the last take
 // (`row-store.3`). The backing keeps bytes and numbers alone, never a row `data` made
 // (`fold-all.6`).
-import { Runtime, backed, node, rowOf, type Commit, type Fam, type Link, type LinkOpts, type ReadonlyData, type RowBacking, type RowNumber, type RowRead, type Teller } from 'data'
+import { Runtime, backed, node, rowOf, type Commit, type Fam, type Link, type LinkOpts, type PairCommit, type ReadonlyData, type ReadonlyGroupedData, type RowBacking, type RowNumber, type RowRead, type Teller } from 'data'
 import { rule } from '../client/src/rule.ts'
 import { Reader } from '../client/src/codec/num.ts'
 import { readSteps } from '../client/src/codec/change.ts'
@@ -33,6 +33,8 @@ import { Room, stepBytes } from './rows.ts'
  * `connect(fn)` gives `fn` the rows, frozen, as a client's does, and so does a view's of it.
  */
 export type ServerData<Row = any> = { connect(fn: (rows: Rows<Row>, c: Commit<Row>) => unknown, opts?: LinkOpts): Link<Rows<Row>> } & ReadonlyData<Record<string, Row>>
+/** The same of rows in groups: each room by its key, its rows in it. */
+export type GroupedServerData<Row = any> = { connect(fn: (rows: Rows<Rows<Row>>, c: PairCommit<Row>) => unknown, opts?: LinkOpts): Link<Rows<Rows<Row>>> } & ReadonlyGroupedData<Row, false, 'backed'>
 /** @internal */
 export type Data = ServerData<unknown>
 

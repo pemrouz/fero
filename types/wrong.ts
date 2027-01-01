@@ -178,4 +178,47 @@ await visits.data.get()
 visits.data.ada.connect(() => {})
 // wrong: Did you mean to write 'page'?
 await visits.data.ada.set({ pag: '/' })
-void [n, p, handler]
+const untyped: { page: string } = (await fero<{ page: string }>('visits', { rows: false })).data.ada.set({ page: '/' }) as never
+
+// ---- Rows in groups ----
+type Msg = { by: string, text: string }
+const talk = await fero<Msg>('talk', { rows: 'grouped' })
+const general = talk.data.general
+// wrong: Type 'string' is not assignable to type 'Msg'
+await general.set({ m1: 'hi' })
+// wrong: Type 'string' is not assignable to type 'Msg'
+await general.set({ by: 'ana', text: 'hi' })
+// wrong: a ttl and a while are the row's: give them where the row is set
+await general.set({}, { ttl: '1h' })
+// wrong: a ttl is the row's: touch the row
+await general.touch()
+// wrong: a room has no version of its own: read one of its rows with it, room[key].get({ version: true })
+await general.get({ version: true })
+// wrong: Did you mean 'text'?
+await general.m1.txt.get()
+// wrong: Argument of type 'number' is not assignable to parameter of type 'Msg'
+await talk.set(['general', 'm1'], 5)
+// wrong: Source has 1 element(s) but target requires 2
+await talk.set(['general'], { by: 'ana', text: 'hi' })
+// wrong: Source has 1 element(s) but target requires
+await talk.batch([{ key: ['general'], remove: true }])
+// wrong: the row has no such field
+await talk.at('general', 'm1', 'txt').get()
+// wrong: not built yet: work it out from the rows, in connect(rows => ...)
+general.length()
+// wrong: Type 'string' is not assignable to type 'true'
+await fero<Msg>('talk', { rows: 'rooms' })
+const talks = await fero.of<Msg>()('talks', { rows: 'grouped', methods: {
+  say: { at: 'partition', run: (text: string, ctx) => ctx.at[ctx.id()].set({ by: 'ana', text }) },
+  edit: { at: 'row', run: (text: string, ctx) => ctx.at.text.set(text) },
+} })
+const talker = await fero<typeof talks>('talks')
+// wrong: Property 'say' does not exist
+await talker.data.general.m1.say('hi')
+// wrong: is not callable
+await talker.data.general.edit('hi')
+// wrong: this resource has methods, so a client changes it through them alone: call one
+await talker.data.general.remove()
+// wrong: fero.of<Row>()(name, { methods }) types both the rows and the methods
+await fero<Msg>('talks', { rows: 'grouped', methods: { say: { at: 'partition', run: () => 1 } } })
+void [n, p, handler, untyped]
