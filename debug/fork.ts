@@ -76,8 +76,8 @@ export interface Forked {
   readonly lacks: readonly (readonly Step[])[]
 }
 
-/** Runs `call` with the app's `file` in a world of the rows it read. */
-export const fork = async (call: Saved, file: string): Promise<Forked> => {
+/** Runs `call` with the app's `file` in a world of the rows it read, to its end, or to where its code throws what nothing catches, which `threw` is given. */
+export const fork = async (call: Saved, file: string, threw: (e: unknown) => void): Promise<Forked> => {
   const { table, rows, on, path, method, arg, turns } = call, line: LineCall[] = []
   const app = await appIn(file, table, rows)
   const w = world({ start: turns[0]?.time || 1, shuffle: false, rows: { [table]: rowsOf(call) } }, (addon) => ({
@@ -95,7 +95,7 @@ export const fork = async (call: Saved, file: string): Promise<Forked> => {
     for (const step of [...on, ...path]) at = at[String(step)] as Record<string, unknown>
     let over = false
     ;(at[method] as (arg: unknown) => Promise<unknown>)(arg).then(() => { over = true }, () => { over = true })
-    for (let ms = 0; !over && ms < LONG; ms += STEP) await w.advance(ms === 0 ? 0 : STEP)
+    for (let ms = 0; !over && ms < LONG; ms += STEP) await w.advance(ms === 0 ? 0 : STEP).catch((e: unknown) => { threw(e); over = true })
     if (!over) throw new Error(`the call did not end in ${LONG / 1000} s of its world's time`)
   } finally {
     await w.close()

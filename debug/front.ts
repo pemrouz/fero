@@ -97,8 +97,8 @@ const comes = (c: LineCall, { link, ask }: Name): boolean => [...itemsOf(c, CALL
 /** The last of `files` in which the call `name` comes up, its place among them; -1 for none. */
 export const fileOf = (files: readonly string[], name: Name): number => files.findLastIndex((f) => { for (const c of lineCalls([f])) if (comes(c, name)) return true; return false })
 
-/** What a recording has of a call: the call; or what it lacks for it, the files of when it came up, which have gone, or room for all the call was told. */
-export type Found = { readonly call: Cut } | { readonly lacks: 'start' | 'room' }
+/** What a recording has of a call: the call, and the front's tape files it is in; or what it lacks for it, the files of when it came up, which have gone, or room for all the call was told. */
+export type Found = { readonly call: Cut, readonly files: readonly string[] } | { readonly lacks: 'start' | 'room' }
 
 /**
  * The call `name`, from the front's tape files, the first of them the one it came up in or an
@@ -129,6 +129,6 @@ export const callOf = (files: readonly string[], name: Name, until = Infinity): 
     if (over || [...entriesOf(c.body)].some((x) => x.verb === END && mine(readRootEnd(x.body)))) break
   }
   const call = lacks ? undefined : cut(line, before).find(mine)
-  if (call !== undefined) return { call }
+  if (call !== undefined) return { call, files }
   return lacks || missed ? { lacks: 'room' } : null
 }

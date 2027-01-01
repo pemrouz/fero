@@ -66,6 +66,10 @@ grows by about 65 MB a server at each start. To start from nothing, stop them an
 | 45 | [meter](45-meter/README.md) | thousands of small readings a second become sums, each counted once |
 | 46 | [auction](46-auction/README.md) | a row's end closes a lot, and the winner is decided once |
 
+## Every call
+
+[The tour](tour/README.md) has each call of the API on one page, and holds each line to what it gives.
+
 ## Not here yet
 
 Each waits for a part of fero that is still being built.

@@ -193,6 +193,8 @@ export class LogPart {
       // The root's place before the run, and how far into the run's entry it is.
       const { epoch, index, count } = root ? this.at as GroupAt : { epoch: 0, index: 0, count: 0 }
       const had = !root || run.index > index ? 0 : run.index === index && count > 0 ? count : Infinity
+      // From a time past every batch there was it began at now (`log-reader.4`): what came since stamped at or before it is no entry.
+      const early = time <= r.after
       let n = 0
       let last: Given | null = null
       let [first, v] = [ZERO, ZERO]
@@ -216,6 +218,7 @@ export class LogPart {
         const at: Spot = root ? { group: this.group, epoch, index: run.index, count: n } : { slot, at: v }
         if (!root) this.at = at
         if (b.kind !== 'change' || !r.mine(b.change)) continue
+        if (early) { r.before(b.change, v); continue }
         const e = r.gives(b.change, v, time, rec.reason)
         if (e !== null) r.push(last = { entry: e, part: this, at })
       }
@@ -274,6 +277,8 @@ export abstract class LogRead {
   /** Its window: the sub's credit, in bytes. */
   readonly credit: number
   plan: LogPlan | null = null
+  /** The time it starts after, in ms since 1970; -1 for any other start. */
+  after = -1
   readonly parts: LogPart[] = []
   /** No more frames come: its parts ended, or it failed. */
   protected ending = false
@@ -309,12 +314,14 @@ export abstract class LogRead {
 
   /**
    * The earliest place the log keeps, from `part`'s. A whole resource's has the other groups' too, where the loop is
-   * once it took what waits: a group with none is at its log's start, or left out, at now, where the read began there.
+   * once it took what waits, or where each began if it gives none (`placed`): a group with none is at its log's start,
+   * or left out, at now, where the read began there.
    */
   earliest(part: LogPart, at: Spot): At {
     if ('slot' in at) return at
     const start = this.plan?.start.kind === 'place' ? null : { epoch: 0, index: 0, count: 0 }
-    return this.parts.flatMap((p) => (p === part ? at : p.at as GroupAt | null ?? (start && { group: p.group, ...start })) ?? [])
+    const all = this.placed
+    return this.parts.flatMap((p) => (p === part ? at : (all ? p.at : p.given) as GroupAt | null ?? (start && { group: p.group, ...start })) ?? [])
   }
 
   /** Its `SUB`s go: one a group it covers, each from its cursor's places in it. */
@@ -322,6 +329,7 @@ export abstract class LogRead {
     if (this.done) return
     const routes = this.res.routes as Routes
     this.plan = plan
+    if (plan.start.kind === 'time') this.after = plan.start.ms
     const [slot, start, end] = [this.key === null ? -1 : slotOfText(this.key), plan.start.kind, plan.end.kind]
     for (const g of slot < 0 ? routes.groups() : [routes.groupOf(slot)]) {
       // A cursor's place is its own. Any other start is placed by the `SNAP` that names it; `'earliest'`'s too, since
@@ -334,6 +342,9 @@ export abstract class LogRead {
     }
     this.logs.net.poke()
   }
+
+  /** Whether each part's start is known: no entry is given before, so a loop's `cursor` has a place in every group (pick 9). */
+  get placed(): boolean { return this.parts.length > 0 && this.parts.every((p) => p.given !== null) }
 
   /** A part's `SNAP` came: once the reader is open, the writes it held may go. */
   opened(p: LogPart): void {

@@ -17,7 +17,7 @@ import { endAll, port, release, repo } from '../../server/test/real.ts'
 import { lineOf } from '../../world/calls.ts'
 import { type App, appIn } from '../app.ts'
 import { again } from '../again.ts'
-import { type Cut, type LineCall, type Turn, cut, someCheck } from '../cut.ts'
+import { type Cut, type LineCall, type Turn, cut, endsIn, hasEnd, someCheck } from '../cut.ts'
 import { FILE_HEAD } from '../disk.ts'
 import { eventsOf, eventsSince } from '../events.ts'
 import { GAVE, SAID, callOf, fileOf, lineCalls } from '../front.ts'
@@ -155,14 +155,9 @@ const without = (file: string): Uint8Array => {
   return w.copy()
 }
 
-/** Whether a call's end is in the turn. */
-const ends = (t: Turn): boolean => t.did.some((d) => d.kind === 'end' || d.kind === 'question' && d.question.end !== null)
-/** Whether a call ended in its server's life. */
-const ended = (c: Cut): boolean => c.turns.some(ends)
-
 /** Whether `without` takes something of the ended call `c` of `line`: what a read or a round of its own questions gave, from the take it came up in to the hand-in behind its end. */
 const lost = (line: readonly LineCall[], c: Cut): boolean => {
-  const k = c.turns.findLastIndex(ends), by = c.turns[k]?.did.some((d) => d.kind === 'end') ? k : k + 1
+  const k = c.turns.findLastIndex(endsIn), by = c.turns[k]?.did.some((d) => d.kind === 'end') ? k : k + 1
   const from = c.turns[0]?.event as number, upTo = line.find((x) => x.kind === KIND.handIn && x.event >= (c.turns[by]?.event as number))?.event ?? Infinity
   return line.some((x) => x.event >= from && x.event <= upTo && x.gave > 0 &&
     (x.kind === KIND.read || x.kind === KIND.step && questionsOf(new Reader(x.body)).some((q) => q.link === c.link && q.ask === c.ask)))
@@ -222,7 +217,7 @@ test('each call of three real servers, one killed, does the same again, and agai
       const rerun = cut(lineOf(bytes('1-0.tape'), bytes('1.lines'), 'group', whole))
       // Of a killed life, the replay ends with the thread whose tape is the shortest, and the front's may go on past it: the calls with a part in their last step in common are left out.
       const upTo = whole ? Infinity : Math.min(...[rerun, calls].map((of) => Math.max(...of.flatMap((c) => c.turns.map((t) => t.event)))))
-      const open = new Set([...rerun, ...calls].filter((c) => !ended(c) || c.turns.some((t) => t.event >= upTo)).map(nameOf))
+      const open = new Set([...rerun, ...calls].filter((c) => !hasEnd(c) || c.turns.some((t) => t.event >= upTo)).map(nameOf))
       const [both, replayed] = [calls, rerun].map((of) => of.filter((c) => !open.has(nameOf(c)))) as [Cut[], Cut[]]
       assert.equal(both.length, replayed.length, s)
       held += both.length
@@ -230,7 +225,7 @@ test('each call of three real servers, one killed, does the same again, and agai
       for (const c of calls.slice(-5)) assert.deepEqual(told((callOf(files, c) as { call: Cut }).call), told(c))
       for (const [i, call] of calls.entries()) {
         // One that the kill cut short has nothing to be held to past there.
-        if (!ended(call)) continue
+        if (!hasEnd(call)) continue
         ran.set(s, (ran.get(s) ?? 0) + 1)
         try { texts.push([call, await kept(call, client)]) } catch (e) { red.push(`${s} call ${i}, ${call.method}: ${(e as Error).message}`) }
       }
@@ -271,7 +266,7 @@ test('each call of three real servers, one killed, does the same again, and agai
   }
   assert.ok(split > 0)
   await alone(async (client) => {
-    for (const c of whole.filter((c, i) => i % 20 === 0 && ended(c))) {
+    for (const c of whole.filter((c, i) => i % 20 === 0 && hasEnd(c))) {
       const at = fileOf(files, c), { call } = callOf(files.slice(at), c) as { call: Cut }
       from.add(at)
       assert.deepEqual(placed(call), placed(c))
@@ -313,7 +308,7 @@ test('each call of three real servers, one killed, does the same again, and agai
   assert.deepEqual([...wrote].sort(), ['both', 'move', 'say', 'slow', 'take'])
 
   // A recording with no room for what a call was told says so, and has each call whole that was told all of it in its takes.
-  const [file = ''] = front(root), calls = whole.filter(ended), less = path.join(dir, 'less')
+  const [file = ''] = front(root), calls = whole.filter(hasEnd), less = path.join(dir, 'less')
   fs.writeFileSync(less, without(file))
   const short = calls.filter((c) => lost(line, c))
   assert.ok(short.length > 0, `none of ${calls.length}`)
