@@ -94,14 +94,6 @@ test('node alone where it can not be the folder\'s own is refused, and says what
   const half = await node(p, '--fero.me=0')
   assert.equal(await half.code, 1)
   assert.match(half.err.join('\n'), /fero: config \(refused\): no hosts and no dir, beside me from --fero\.me/)
-  const r = p.run('--copies', '3')
-  await until('three have their place', () => r.saw('start') === 1)
-  r.child.kill('SIGINT')
-  await r.code
-  const one = await node(p)
-  assert.equal(await one.code, 1)
-  assert.match(one.err.join('\n'), /the rows in .* are of 3 servers, and this is one/)
-  assert.deepEqual(JSON.parse((await p.fero('ls', '--json')).out), [])
   // Another project's server has no part in this one's rows, whether or not that one is up.
   const mine = await node(p, '--fero.run=own')
   const other = await node(p, '--fero.run=own', '--fero.project=other')
@@ -113,10 +105,10 @@ test('node alone where it can not be the folder\'s own is refused, and says what
   assert.equal(await later.code, 1)
   assert.match(later.err.join('\n'), /it holds project "shop-\w+@own", not "other@own".*start this one beside it/s)
   // Rows in an older form stay as they are, and the way on is named.
-  p.write('.fero/old/m1/e1/journal-1-1', 'rows')
+  p.write('.fero/old/m1/data/#id', 'an id')
   const old = await node(p, '--fero.run=old')
   assert.equal(await old.code, 1)
-  assert.match(old.err.join('\n'), /dir-version \(refused\): .*journal-1-1.*Another version of fero wrote it\..* or start with no rows: fero run --as <name>/s)
+  assert.match(old.err.join('\n'), /dir-version \(refused\): .*a folder for each server, m1 and on.*Another version of fero wrote it\..* or start with no rows: fero run --as <name>/s)
   // With a name of its own it starts beside them.
   const beside = await node(p, '--fero.run=b')
   assert.match(beside.err.join('\n'), /run b of this folder/)

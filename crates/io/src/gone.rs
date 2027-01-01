@@ -1,8 +1,9 @@
 //! A table that was dropped (spec/DROP.md 4): its id marked in the store,
 //! for good, and its files freed.
 //!
-//! - **The mark** is a file `gone-<id>` in the store's folder, made by
-//!   exclusive create. Nothing in the store is ever taken away.
+//! - **The mark** is a file `gone.<id>`, made by exclusive create in the
+//!   store's folder, or in `data/#gone/` for a root alone, which has no
+//!   store until others join it (DISK 2.9). No mark is ever taken away.
 //! - **The files.** The table's folder leaves `data/` by one rename, to
 //!   `data/#gone/<table>-<id>/`, and is emptied there. What was moved there
 //!   keeps the file `gone`, and a rename onto a folder that holds something
@@ -20,12 +21,22 @@ use wire::start::Table;
 use crate::disk::found;
 use crate::hold::{id_of, newest_in, Takes};
 use crate::root::{folder_name, hex, make_dir, DATA, GONE};
+use crate::store::make_folder;
 
 /// The one file that stays in a folder of `#gone/`.
 const LEFT: &str = "gone";
 
+/// What a mark's name begins with, before its id.
+const MARK: &str = "gone.";
+
+/// Whether `name`, one of `#gone/`, is a mark's: a folder's ends in `-` and
+/// an id.
+fn is_mark(name: &str) -> bool {
+    name.strip_prefix(MARK).is_some_and(|id| id.len() == 32)
+}
+
 impl Takes {
-    /// Whether the store holds the table `id` as gone.
+    /// Whether the table `id` is marked gone.
     ///
     /// # Errors
     /// The disk's error.
@@ -34,17 +45,33 @@ impl Takes {
     }
 
     fn mark_of(&self, id: [u8; 16]) -> PathBuf {
-        self.objects.join(format!("gone-{}", hex(&id)))
+        self.marks().join(format!("{MARK}{}", hex(&id)))
     }
 
-    /// Marks the table `id` gone in the store, for good; flushed whoever made
-    /// the mark, who may have been killed before its flush.
+    /// The marks' folder.
+    fn marks(&self) -> PathBuf {
+        self.objects.clone().unwrap_or_else(|| self.gone())
+    }
+
+    /// The folder of what was dropped.
+    fn gone(&self) -> PathBuf {
+        self.root.join(DATA).join(GONE)
+    }
+
+    /// Marks the table `id` gone, for good; flushed whoever made the mark, who
+    /// may have been killed before its flush.
     ///
     /// # Errors
     /// The disk's error.
     pub fn mark_gone(&self, id: [u8; 16]) -> io::Result<()> {
-        self.make_empty(&self.mark_of(id))?;
-        self.disk.sync_dir(&self.objects)
+        self.put_mark(&self.mark_of(id))
+    }
+
+    fn put_mark(&self, path: &Path) -> io::Result<()> {
+        let folder = self.marks();
+        make_folder(&*self.disk, &folder)?;
+        self.make_empty(path)?;
+        self.disk.sync_dir(&folder)
     }
 
     /// Makes the empty file `path`, if it is not there.
@@ -56,14 +83,14 @@ impl Takes {
     }
 
     /// Where the files of `table`, whose id is `id`, go.
-    fn gone(&self, table: &str, id: [u8; 16]) -> PathBuf {
-        self.root.join(DATA).join(GONE).join(format!("{}-{}", folder_name(table), hex(&id)))
+    fn place(&self, table: &str, id: [u8; 16]) -> PathBuf {
+        self.gone().join(format!("{}-{}", folder_name(table), hex(&id)))
     }
 
     /// Whether the folder of `table`, whose id was `id`, was moved away by a
     /// drop, and not deleted under its servers.
     pub(crate) fn moved(&self, table: &str, id: [u8; 16]) -> io::Result<bool> {
-        Ok(found(self.disk.file_id_of(&self.gone(table, id)))?.is_some())
+        Ok(found(self.disk.file_id_of(&self.place(table, id)))?.is_some())
     }
 
     /// Frees the files of `table`, whose id is `id` and which is dropped,
@@ -87,7 +114,7 @@ impl Takes {
         }
         // One moved and not emptied too: its start found no room, or hangs.
         if self.moved(table, id)? {
-            self.empty(&self.gone(table, id))?;
+            self.empty(&self.place(table, id))?;
         }
         Ok(None)
     }
@@ -96,15 +123,14 @@ impl Takes {
     /// another start did so since the look.
     fn move_away(&self, table: &str, id: [u8; 16]) -> io::Result<()> {
         use io::ErrorKind::{AlreadyExists, DirectoryNotEmpty, NotFound};
-        let (d, data) = (&*self.disk, self.root.join(DATA));
-        let gone = data.join(GONE);
+        let (d, gone) = (&*self.disk, self.gone());
         make_dir(d, &gone)?;
-        match d.rename(&self.table(table), &self.gone(table, id)) {
+        match d.rename(&self.table(table), &self.place(table, id)) {
             Err(e) if matches!(e.kind(), NotFound | AlreadyExists | DirectoryNotEmpty) => return Ok(()),
             moved => moved?,
         }
         d.sync_dir(&gone)?;
-        d.sync_dir(&data)
+        d.sync_dir(&self.root.join(DATA))
     }
 
     /// Deletes what the folder `of` of `#gone/` holds, but for the one file
@@ -140,8 +166,9 @@ impl Takes {
         }
     }
 
-    /// At a server start: each drop that one before left undone is done, and
-    /// the tables of this root and their ids are read ([`Takes::known`]).
+    /// At a server start: the marks this root made alone are put in the store
+    /// it has now, each drop that one before left undone is done, and the
+    /// tables of this root and their ids are read ([`Takes::known`]).
     ///
     /// # Errors
     /// The disk's error.
@@ -157,13 +184,18 @@ impl Takes {
         Ok(known)
     }
 
-    /// Empties each folder in `#gone/` that holds more than its one file.
+    /// Puts each mark of `#gone/` in the store, if there is one, and empties
+    /// each folder there that holds more than its one file.
     fn finish(&self) -> io::Result<()> {
-        let gone = self.root.join(DATA).join(GONE);
+        let gone = self.gone();
         for name in found(self.disk.list(&gone))?.unwrap_or_default() {
-            let of = gone.join(name);
-            if self.disk.list(&of)?.iter().any(|n| n != LEFT) {
-                self.empty(&of)?;
+            let of = gone.join(&name);
+            if !is_mark(&name) {
+                if self.disk.list(&of)?.iter().any(|n| n != LEFT) {
+                    self.empty(&of)?;
+                }
+            } else if let Some(objects) = &self.objects {
+                self.put_mark(&objects.join(&name))?;
             }
         }
         Ok(())

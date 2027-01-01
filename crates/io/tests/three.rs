@@ -617,7 +617,7 @@ fn a_fresh_read_after_an_acked_write_holds_it_on_three_servers() {
             }),
             "{threads:?}: a leader of group 0"
         );
-        let (k, id) = (lead.unwrap(), common::scratch::founded(dirs[0].path(), "shop", "orders"));
+        let (k, id) = (lead.unwrap(), common::scratch::founded(dirs[0].path(), "orders"));
         let link = |i: usize| {
             let mut s = TcpStream::connect(&hosts[i]).unwrap();
             s.set_nodelay(true).unwrap();

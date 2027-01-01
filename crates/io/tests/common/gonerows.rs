@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use ::io::hold::{Says, Taken};
+use ::io::hold::{id_of, Says, Taken};
 use ::io::naps::Pace;
 use ::io::port::Bell;
 use ::io::reader::JournalReader;
@@ -24,6 +24,7 @@ use crate::check;
 /// Every row, by name.
 pub const GONE_ROWS: &[(&str, Row)] = &[
     ("a_name_dropped_is_founded_again_with_a_new_id", a_name_dropped_is_founded_again_with_a_new_id),
+    ("a_root_alone_brings_its_marks_to_those_that_join_it", a_root_alone_brings_its_marks_to_those_that_join_it),
     ("an_ask_of_a_dropped_table_is_told_it_is_gone", an_ask_of_a_dropped_table_is_told_it_is_gone),
     ("an_open_that_comes_before_the_free_founds_the_name", an_open_that_comes_before_the_free_founds_the_name),
     (
@@ -48,6 +49,8 @@ pub const GONE_ROWS: &[(&str, Row)] = &[
 ];
 
 const C3: [u8; 16] = [0xc3; 16];
+/// The first process of a root alone; the later ones of it count on.
+const ALONE: u32 = 4300;
 
 fn hex(id: [u8; 16]) -> String {
     id.iter().map(|b| format!("{b:02x}")).collect()
@@ -128,7 +131,7 @@ fn tries_1(o: &Opened) -> Result<bool, String> {
 }
 
 /// The tables and ids the next start of `dir` reads at its boot.
-fn boot(disk: &Arc<FaultDisk>, dir: &Scratch, objects: &Scratch) -> Result<Vec<(String, Table)>, String> {
+fn boot(disk: &Arc<FaultDisk>, dir: &Scratch, objects: Option<&Scratch>) -> Result<Vec<(String, Table)>, String> {
     let (o, _) = life(disk, dir, objects)?;
     o.takes.boot().map_err(|e| format!("the boot: {e}"))
 }
@@ -136,11 +139,19 @@ fn boot(disk: &Arc<FaultDisk>, dir: &Scratch, objects: &Scratch) -> Result<Vec<(
 /// A name dropped and opened again is a new table: its own id at the next
 /// name of the store, its own folder and note, and nothing of the old one
 /// but the file that says it went. So again, and the next start reads the
-/// last.
+/// last. A root alone does the same with no store, its marks beside what
+/// went.
 fn a_name_dropped_is_founded_again_with_a_new_id() -> Result<(), String> {
+    for alone in [false, true] {
+        a_name_dropped_twice(alone).map_err(|e| format!("alone {alone}: {e}"))?;
+    }
+    Ok(())
+}
+
+fn a_name_dropped_twice(alone: bool) -> Result<(), String> {
     let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
-    let a = process(&w, who(ME));
-    let (_o, _t, ends) = thread_life(&a, &dir, &objects)?;
+    let (a, store) = (process(&w, who(ME)), (!alone).then_some(&objects));
+    let (_o, _t, ends) = thread_life(&a, &dir, store)?;
     found(&ends, C1)?;
     for (old, new) in [(C1, C2), (C2, C3)] {
         let looked = asked(&ends, LOOK, old)?;
@@ -153,13 +164,63 @@ fn a_name_dropped_is_founded_again_with_a_new_id() -> Result<(), String> {
         check!(note == new, "the note names {}", hex(note.try_into().unwrap_or_default()));
     }
     let hash = name_hash("shop", "orders");
-    let mut want = vec![format!("id-{hash}"), format!("id-{hash}.{}", hex(C1)), format!("id-{hash}.{}", hex(C2))];
-    want.extend([C1, C2].map(|id| format!("gone-{}", hex(id))));
-    want.sort();
+    let named = [format!("id-{hash}"), format!("id-{hash}.{}", hex(C1)), format!("id-{hash}.{}", hex(C2))];
+    let marked = [C1, C2].map(|id| format!("gone.{}", hex(id)));
+    let want = if alone { Vec::new() } else { [&marked[..], &named[..]].concat() };
     check!(objects_of(&objects) == want, "the store holds {:?}", objects_of(&objects));
+    let beside = names(&dir.join("data").join("#gone"));
+    let marks: Vec<_> = beside.iter().filter(|n| n.starts_with("gone.")).collect();
+    check!(marks == if alone { marked.iter().collect() } else { Vec::new() }, "`#gone/` holds {beside:?}");
     w.kill(ME);
-    let known = boot(&FaultDisk::after(&a, who(NEXT)), &dir, &objects)?;
+    let known = boot(&FaultDisk::after(&a, who(NEXT)), &dir, store)?;
     check!(known == [("orders".into(), Table::Kept(C3))], "the next start reads {known:?}");
+    Ok(())
+}
+
+/// The next life of a root, process `pid`, after the one before it was
+/// killed: what it knows at its boot, in the store once it has one, and its
+/// ends.
+fn next(
+    w: &Arc<World>,
+    before: &Arc<FaultDisk>,
+    pid: u32,
+    dir: &Scratch,
+    store: Option<&Scratch>,
+) -> Result<(Arc<FaultDisk>, Opened, StoreThread, Ends), String> {
+    before.kill();
+    w.kill(pid - 1);
+    let d = FaultDisk::after(before, who(pid));
+    let (o, _, mut s) = life_of(&d, dir, store)?;
+    let known = o.takes.boot().map_err(|e| format!("the boot: {e}"))?;
+    let named: Vec<_> = known.iter().filter_map(|(n, m)| id_of(*m).map(|id| (n.clone(), id))).collect();
+    s.join(&named).map_err(|e| format!("the join: {e}"))?;
+    let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
+    let ends = t.ends();
+    Ok((d, o, t, ends))
+}
+
+/// A root alone that another knows a table of drops it with no store, and
+/// founds the name again (spec/DROP.md 4). Once the two share a store again
+/// the other opens the new one, and never the one that went.
+fn a_root_alone_brings_its_marks_to_those_that_join_it() -> Result<(), String> {
+    let (one, two, objects, w) = (Scratch::new(), Scratch::new(), Scratch::new(), World::new());
+    let a = process(&w, who(ALONE));
+    let (_o, _t, ends) = thread_life(&a, &one, None)?;
+    found(&ends, C1)?;
+    let (a, _o, _t, _ends) = next(&w, &a, ALONE + 1, &one, Some(&objects))?;
+    let id = format!("id-{}", name_hash("shop", "orders"));
+    check!(objects_of(&objects) == [id.clone()], "the store holds {:?}", objects_of(&objects));
+    let (a, _o, _t, ends) = next(&w, &a, ALONE + 2, &one, None)?;
+    asked(&ends, WRITE, C2)?;
+    check!(dropped(&ends, C1)?, "the drop is not done");
+    found(&ends, C2)?;
+    let (_a, _o, _t, _ends) = next(&w, &a, ALONE + 3, &one, Some(&objects))?;
+    let want = [format!("gone.{}", hex(C1)), id.clone(), format!("{id}.{}", hex(C1))];
+    check!(objects_of(&objects) == want, "the store holds {:?}", objects_of(&objects));
+    let (_ob, _tb, ends) = thread_life(&process(&w, who(OTHER)), &two, Some(&objects))?;
+    asked(&ends, WRITE, C3)?;
+    let got = asked(&ends, CREATE, C3)?;
+    check!(got == Some((CREATE, C2)), "the other was answered {got:?}");
     Ok(())
 }
 
@@ -169,7 +230,7 @@ fn a_name_dropped_is_founded_again_with_a_new_id() -> Result<(), String> {
 fn an_ask_of_a_dropped_table_is_told_it_is_gone() -> Result<(), String> {
     let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
     let a = process(&w, who(ME));
-    let (o, tables, s) = life_of(&a, &dir, &objects)?;
+    let (o, tables, s) = life_of(&a, &dir, Some(&objects))?;
     let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
     let ends = t.ends();
     found(&ends, C1)?;
@@ -193,7 +254,7 @@ fn an_open_that_comes_before_the_free_founds_the_name() -> Result<(), String> {
     for _ in 0..20 {
         let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
         let a = process(&w, who(ME));
-        let (_o, _t, ends) = thread_life(&a, &dir, &objects)?;
+        let (_o, _t, ends) = thread_life(&a, &dir, Some(&objects))?;
         found(&ends, C1)?;
         // Both wait while the mark is made, so the thread takes them up at once.
         let hangs = a.pause_at_call(a.calls());
@@ -244,7 +305,7 @@ fn drop_stopped(at: u64, power: bool) -> Result<(bool, bool), String> {
     };
     let a = process(&w, who(ME));
     a.track();
-    let (_o, _t, ends) = thread_life(&a, &dir, &objects)?;
+    let (_o, _t, ends) = thread_life(&a, &dir, Some(&objects))?;
     found(&ends, C1)?;
     let from = a.calls();
     stop(&a, from + at);
@@ -256,13 +317,13 @@ fn drop_stopped(at: u64, power: bool) -> Result<(bool, bool), String> {
     // The next start's own work, from its boot on, stops there too.
     let b = FaultDisk::after(&a, who(OTHER));
     b.track();
-    let (o, _) = life(&b, &dir, &objects)?;
+    let (o, _) = life(&b, &dir, Some(&objects))?;
     stop(&b, b.calls() + at);
     let _ = o.takes.boot();
     b.kill();
     w.kill(OTHER);
     let c = FaultDisk::after(&b, who(NEXT));
-    let (o, _t, ends) = thread_life(&c, &dir, &objects)?;
+    let (o, _t, ends) = thread_life(&c, &dir, Some(&objects))?;
     let marked = o.takes.is_marked(C1).map_err(|e| e.to_string())?;
     let known = o.takes.boot().map_err(|e| format!("the boot: {e}"))?;
     let whole = known == [("orders".into(), Table::Kept(C1))];
@@ -296,10 +357,10 @@ fn a_start_that_hung_in_a_drop_moves_no_newer_table() -> Result<(), String> {
 fn hung(at: u64) -> Result<bool, String> {
     let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
     let (a, b) = (process(&w, who(ME)), process(&w, who(OTHER)));
-    let (_oa, _ta, one) = thread_life(&a, &dir, &objects)?;
+    let (_oa, _ta, one) = thread_life(&a, &dir, Some(&objects))?;
     found(&one, C1)?;
     check!(asked(&one, MARK, C1)? == Some((MARK, C1)), "the mark");
-    let (_ob, tables, s) = life_of(&b, &dir, &objects)?;
+    let (_ob, tables, s) = life_of(&b, &dir, Some(&objects))?;
     let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
     let from = a.calls();
     let hangs = a.pause_at_call(from + at);
@@ -339,9 +400,9 @@ fn a_take_that_a_drop_overtakes_at_any_call_founds_the_name_anew() -> Result<(),
 fn overtaken(at: u64) -> Result<bool, String> {
     let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
     let (a, b) = (process(&w, who(ME)), process(&w, who(OTHER)));
-    let (_oa, _ta, one) = thread_life(&a, &dir, &objects)?;
+    let (_oa, _ta, one) = thread_life(&a, &dir, Some(&objects))?;
     found(&one, C1)?;
-    let (_ob, _tb, two) = thread_life(&b, &dir, &objects)?;
+    let (_ob, _tb, two) = thread_life(&b, &dir, Some(&objects))?;
     let from = b.calls();
     let hangs = b.pause_at_call(from + at);
     check!(two.ask(ask(7, WRITE, C2), 0, &Bell::new()), "the store thread is gone");
@@ -371,10 +432,10 @@ fn overtaken(at: u64) -> Result<bool, String> {
 fn the_last_start_to_hold_a_group_frees_the_table() -> Result<(), String> {
     let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
     let (a, b) = (process(&w, who(ME)), process(&w, who(OTHER)));
-    let (oa, tables, s) = life_of(&a, &dir, &objects)?;
+    let (oa, tables, s) = life_of(&a, &dir, Some(&objects))?;
     let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
     found(&t.ends(), C1)?;
-    let (ob, _) = life(&b, &dir, &objects)?;
+    let (ob, _) = life(&b, &dir, Some(&objects))?;
     let held = tables.held("orders", 1).ok_or("group 1 is not held")?;
     oa.takes.let_go([&*held.hold()], 0).map_err(|e| e.to_string())?;
     let taken = take_1(&ob)?;
@@ -394,16 +455,16 @@ fn the_last_start_to_hold_a_group_frees_the_table() -> Result<(), String> {
 fn a_server_that_was_away_frees_its_copy_at_its_start() -> Result<(), String> {
     let (one, two, objects, w) = (Scratch::new(), Scratch::new(), Scratch::new(), World::new());
     let (a, b) = (process(&w, who(ME)), process(&w, who(OTHER)));
-    let (_oa, _ta, ends) = thread_life(&a, &one, &objects)?;
+    let (_oa, _ta, ends) = thread_life(&a, &one, Some(&objects))?;
     found(&ends, C1)?;
-    let (_ob, _tb, away) = thread_life(&b, &two, &objects)?;
+    let (_ob, _tb, away) = thread_life(&b, &two, Some(&objects))?;
     asked(&away, WRITE, C2)?;
     check!(asked(&away, CREATE, C2)? == Some((CREATE, C1)), "the other founded a table of its own");
     asked(&away, KEEP, C1)?;
     b.kill();
     w.kill(OTHER);
     check!(dropped(&ends, C1)?, "the drop is not done");
-    let known = boot(&FaultDisk::after(&b, who(NEXT)), &two, &objects)?;
+    let known = boot(&FaultDisk::after(&b, who(NEXT)), &two, Some(&objects))?;
     check!(known.is_empty(), "the one that was away reads {known:?}");
     emptied(&two, C1)
 }
@@ -437,10 +498,10 @@ fn hand(ends: &Ends, asks: impl IntoIterator<Item = StoreAsk>) -> Result<(), Str
 fn a_table_closed_alone_is_let_go() -> Result<(), String> {
     let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
     let (a, b) = (process(&w, who(ME)), process(&w, who(OTHER)));
-    let (_oa, one, s) = life_of(&a, &dir, &objects)?;
+    let (_oa, one, s) = life_of(&a, &dir, Some(&objects))?;
     let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
     found(&t.ends(), C1)?;
-    let (_ob, two, s) = life_of(&b, &dir, &objects)?;
+    let (_ob, two, s) = life_of(&b, &dir, Some(&objects))?;
     let waits = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
     let got = asked(&waits.ends(), WRITE, C2)?;
     check!(got == Some((KEEP, C1)), "the second's open was answered {got:?}");
@@ -461,7 +522,7 @@ fn a_table_closed_alone_is_let_go() -> Result<(), String> {
 fn a_table_closed_says_each_groups_own_last_line() -> Result<(), String> {
     let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
     let a = process(&w, who(ME));
-    let (_oa, one, s) = life_of(&a, &dir, &objects)?;
+    let (_oa, one, s) = life_of(&a, &dir, Some(&objects))?;
     let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
     found(&t.ends(), C1)?;
     let ends = || {
@@ -486,10 +547,10 @@ fn a_table_closed_says_each_groups_own_last_line() -> Result<(), String> {
 fn a_take_that_waits_ends_at_the_close() -> Result<(), String> {
     let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
     let (a, b) = (process(&w, who(ME)), process(&w, who(OTHER)));
-    let (_oa, one, s) = life_of(&a, &dir, &objects)?;
+    let (_oa, one, s) = life_of(&a, &dir, Some(&objects))?;
     let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
     found(&t.ends(), C1)?;
-    let (_ob, two, s) = life_of(&b, &dir, &objects)?;
+    let (_ob, two, s) = life_of(&b, &dir, Some(&objects))?;
     let waits = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
     asked(&waits.ends(), WRITE, C2)?;
     // The open's own ask, still in the queue, asks for nothing either.
@@ -507,7 +568,7 @@ fn a_take_that_waits_ends_at_the_close() -> Result<(), String> {
 fn a_table_closed_and_opened_again_is_held_by_the_later_open() -> Result<(), String> {
     let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
     let a = process(&w, who(ME));
-    let (_o, tables, s) = life_of(&a, &dir, &objects)?;
+    let (_o, tables, s) = life_of(&a, &dir, Some(&objects))?;
     let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
     let ends = t.ends();
     found(&ends, C1)?;
@@ -539,10 +600,10 @@ fn a_table_closed_and_opened_again_is_held_by_the_later_open() -> Result<(), Str
 fn a_table_opened_again_waits_its_turn_from_its_close() -> Result<(), String> {
     let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
     let (a, b) = (process(&w, who(ME)), process(&w, who(OTHER)));
-    let (one, tables, s) = life_of(&a, &dir, &objects)?;
+    let (one, tables, s) = life_of(&a, &dir, Some(&objects))?;
     let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
     found(&t.ends(), C1)?;
-    let (two, _, _s) = life_of(&b, &dir, &objects)?;
+    let (two, _, _s) = life_of(&b, &dir, Some(&objects))?;
     hand(&t.ends(), [of(1, LEAVE, C1, None)])?;
     until("the table is let go", || (0..2).all(|g| tables.held("orders", g).is_none()))?;
     check!(!tries_1(&one)?, "it took the group back at once");

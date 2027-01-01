@@ -2213,9 +2213,9 @@ impl FullWorld {
         let (flags, body) = message_in(&mut b);
         let mut keys = wire::Keys::new();
         let a = wire::ask::ask(flags, body, &mut keys).expect("monitor: world: a kind 2 item holds a whole ASK");
-        let id = a.check.map_or(a.resource, |c| self.id(c.name));
+        let of = |id: &[u8; 16]| a.check.map_or(*id == a.resource, |c| self.objects.is(id, c.name));
         let s = &self.servers[ix(server)];
-        let number = s.numbers.iter().find(|n| *n.1 == id).map(|n| *n.0);
+        let number = s.numbers.iter().find(|n| of(n.1)).map(|n| *n.0);
         assert!(
             number.is_some_and(|n| s.opened.contains(&n)),
             "monitor: world: server {server} gave call {} of link {link} on a resource with no kind 10 before it",
@@ -2420,7 +2420,7 @@ impl FullWorld {
         }
         let mut led = BTreeSet::new();
         for k in 0..self.cfg.servers {
-            let off = |id| but && self.cfg.resources.iter().any(|r| self.id(r) == id && self.deleted(r).is_some());
+            let off = |id| but && self.cfg.resources.iter().any(|r| self.id(r) == id && self.root.cut(r));
             for (group, v) in
                 self.views(k, None).into_iter().filter(|c| c.1.leads && self.root.held(k, c.0) && !off(c.0 .0))
             {

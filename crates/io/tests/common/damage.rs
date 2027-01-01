@@ -416,21 +416,25 @@ fn a_spare_at_hand_is_given_before_the_reserve_is_made() -> Result<(), String> {
 
 /// `.12`: a disk that is gone, so every call on it fails, the look at the
 /// record too. The make that finds it stops the journal `dir-condemned`
-/// with the disk's own words: the record was not lost.
+/// with the disk's own words: the record was not lost. So does the look at
+/// the name of a segment made before.
 fn a_disk_that_is_gone_at_a_make_condemns() -> Result<(), String> {
-    let (dir, gone) = (Scratch::new(), AtomicBool::new(false));
-    let o = open_hooked(&dir, move |op, path| {
-        if op == Call::CreateNew && path.to_string_lossy().ends_with("-spare-2") {
-            gone.store(true, Ordering::Release);
-        }
-        match gone.load(Ordering::Acquire) {
-            true => Err(io::Error::from_raw_os_error(nix::errno::Errno::EIO as i32)),
-            false => Ok(()),
-        }
-    })?;
-    let j = small(&o, &booted(&o)?)?;
-    let stop = stopped(&j);
-    check!(matches!(&stop, Ok((_, Stop::Condemned(_)))), "the disk is gone, and the journal's stop: {stop:?}");
+    for (at, name) in [(Call::CreateNew, "-spare-2"), (Call::FileIdOf, "-1")] {
+        let (dir, gone) = (Scratch::new(), AtomicBool::new(false));
+        let o = open_hooked(&dir, move |op, path| {
+            let path = path.to_string_lossy();
+            if op == at && path.contains("#log/") && path.ends_with(name) {
+                gone.store(true, Ordering::Release);
+            }
+            match gone.load(Ordering::Acquire) {
+                true => Err(io::Error::from_raw_os_error(nix::errno::Errno::EIO as i32)),
+                false => Ok(()),
+            }
+        })?;
+        let j = small(&o, &booted(&o)?)?;
+        let stop = stopped(&j);
+        check!(matches!(&stop, Ok((_, Stop::Condemned(_)))), "gone at {at:?}, and the journal's stop: {stop:?}");
+    }
     Ok(())
 }
 

@@ -211,6 +211,10 @@ fn life(dir: &Scratch, threads: Threads) -> Given {
         t.until(&s, || writer.is_finished());
         writer.join().unwrap().unwrap();
     }
+    // More in one go than the front's tape has room for in a second, however slow the box.
+    for _ in 0..600 {
+        t.read(&s, orders, 3, vec![0, 0]);
+    }
     let _ = s.call(Call::Close { resource: orders });
     t.orders = None;
     t.turn(&s);

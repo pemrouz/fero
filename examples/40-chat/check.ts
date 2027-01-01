@@ -67,7 +67,7 @@ await check(import.meta, async (t) => {
   busy.delete(cat)
   await cat.crash()
   await shows(ann, '-- here: ann, bob')
-  await servers.back(leader)
+  await servers.back(leader, 'messages')
   await more('with the server back')
   clearInterval(typing)
 

@@ -4,7 +4,7 @@ Ann, ben and cat send money to each other. What must change together is in one r
 moves the money and writes the history: all of it happens, or none of it.
 
 ```sh
-fero run --copies 3   # terminal 1
+fero run --servers 3  # terminal 1
 node watch.ts         # terminal 2: adds up all wallets at each change
 node wallet.ts ann    # terminal 3
 node wallet.ts ben    # terminal 4

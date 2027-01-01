@@ -206,7 +206,8 @@ test('C1: a batch\'s done whose list is not one version an item closes the link,
     assert.ok(s.closed.includes(g.link), `closed on ${JSON.stringify(value)}`)
     assert.equal(s.faults.length, 1, 'one fault')
     assert.equal(await settled(h), false, 'the batch waits to go again')
-    s.tick(1_000)
+    // Short of the lowest resend span there is, so it goes again once.
+    s.tick(999)
     assert.deepEqual([s.last().ask.copy, writesOf(s.last().ask).length], [1, 2], 'it went again, whole')
   }
 })

@@ -75,6 +75,39 @@ fn a_keep_answered_before_the_loss_and_read_after_it_starts_no_copy() {
     assert_eq!(home.out.restores.len(), 0, "the later answer says nothing new");
 }
 
+/// A group this server made, whose first line no other server start found
+/// when it took the table: the home entry that says who makes it applied
+/// here before the loss, and applies no more. Held again, its log is read
+/// empty, and the group is made again. Red on a build that makes a group at
+/// that entry alone, which left it with no voter for good.
+#[test]
+fn a_group_whose_first_line_is_lost_with_the_table_is_made_again() {
+    let mut t = T::with(2, kernel::Dials { held: true, members_vote: false, ..peers::DIALS });
+    let me = t.peers.me_id();
+    let key = key_of(ORDERS, 1);
+    let empty = || NodeIn::Boot {
+        group: tape::Group { resource: id(ORDERS), group: 1 },
+        first: 1,
+        last: 0,
+        end: Ends::Last,
+        rows: &[],
+    };
+    t.open(ORDERS_NO, 1, ORDERS);
+    t.step(empty());
+    t.form(&Hand::Records { resource: ORDERS_NO, index: 1, records: &founded_by(me) });
+    assert!(t.peers.last(key).0 > 0, "made, and its first line not flushed");
+    t.form(&LOST);
+    t.step(NodeIn::Store { resource: ORDERS_NO, form: KEEP, id: id(ORDERS) });
+    assert_eq!(t.out.restores.len(), 1, "held again, its log is read");
+    t.step(empty());
+    for ms in [2, 60] {
+        t.durable();
+        t.tick(ms);
+    }
+    assert_eq!(t.node.stored_voters(ORDERS_NO, 1), Some(vec![me]), "made again, this server its voter");
+    assert!(t.view(key).leads, "and it leads, its one voter");
+}
+
 /// A group lost before its save is loaded, or with part of it loaded, when
 /// it is made again: it holds what the open and this life gave it either
 /// way. A session's lapse, which Node feeds once, ends its writes; a table

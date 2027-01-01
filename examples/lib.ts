@@ -92,7 +92,7 @@ export class Terminal {
 }
 
 /** One server, as `fero ls <resource>` shows it. */
-export interface Server { readonly server: number, readonly pid: number, readonly state: string, readonly leads: readonly number[] }
+export interface Server { readonly server: number, readonly pid: number, readonly state: string, readonly leads: readonly number[], readonly behind: number | null }
 
 /** The example's servers, kept by `fero run`: it starts one that died again after a second. */
 export class Servers extends Terminal {
@@ -114,14 +114,17 @@ export class Servers extends Terminal {
     await this.sees(new RegExp(`^${s.server} +ended`))
   }
 
-  /** Waits until a server that died is up again. */
-  async back(s: Server): Promise<void> { await this.sees(new RegExp(`^${s.server} +up again`), 30) }
+  /** Waits until a server that died is up again, and has every write of a resource. */
+  async back(s: Server, resource: string): Promise<void> {
+    await this.sees(new RegExp(`^${s.server} +up again`), 30)
+    await until(`server ${s.server} has all of ${resource}`, async () => (await this.ls(resource)).some((now) => now.server === s.server && now.behind === 0), 30)
+  }
 }
 
 /** What a check has to work with. */
 export interface Stage {
-  /** Starts three of the example's server, `fero run --copies 3`, and waits until all are up. */
-  servers(copies: 3): Promise<Servers>
+  /** Starts `n` of the example's server, `fero run --servers 3`, and waits until all are up. */
+  servers(n: number): Promise<Servers>
   /** Starts `<file>.ts` of the example, as `node <file>.ts <args>` in a terminal of its own. A client waits for its server. */
   start(file: string, ...args: string[]): Terminal
   /** Starts it, waits for it to end by itself, and gives its lines. */
@@ -146,8 +149,8 @@ export const check = async (meta: ImportMeta, play: (t: Stage) => Promise<void>)
   const start = (file: string, ...args: string[]): Terminal => opened(new Terminal([file, ...args].join(' '), fero.spawn(file + ext, args, { stdin: 'pipe' })))
   try {
     await play({
-      servers: async (copies) => {
-        const s = opened(new Servers('fero run', fero.spawn(FERO, ['run', `server${ext}`, '--copies', String(copies), '--as', RUN])))
+      servers: async (n) => {
+        const s = opened(new Servers('fero run', fero.spawn(FERO, ['run', `server${ext}`, '--servers', String(n), '--as', RUN])))
         await s.sees(/^ready/)
         return s
       },

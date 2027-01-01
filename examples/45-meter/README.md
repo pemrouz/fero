@@ -4,7 +4,7 @@ Twenty devices send thousands of small readings a second. The servers add them u
 minute, and raise an alert when a device passes its limit. The readings themselves are not kept.
 
 ```sh
-fero run --copies 3   # terminal 1
+fero run --servers 3  # terminal 1
 node board.ts         # terminal 2: this minute's units, and the alerts
 node devices.ts       # terminal 3: 2,000 readings a second
 ```

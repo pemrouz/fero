@@ -43,7 +43,7 @@ test('beside a run that is up, a process is in the next one from then on: its cl
   one.up(() => null)
   const project = { project: 'shop' }
   const [served, orders] = await Promise.all([fero('orders', { server: true, ...project }) as Promise<Served>, client('orders')])
-  assert.deepEqual([settingsNow()?.project, settingsNow()?.dir, liveClient()?.project], ['shop@2', path.join(folderOf(d, '2'), 'm1'), 'shop@2'], 'a client opened with the server waits for its run')
+  assert.deepEqual([settingsNow()?.project, settingsNow()?.dir, liveClient()?.project], ['shop@2', folderOf(d, '2'), 'shop@2'], 'a client opened with the server waits for its run')
   await orders.set(['k'], 1)
   await until('the server has its write', () => JSON.stringify(served.data.get()) === '{"k":1}')
   await (await fero('bills', { server: true, ...project })).close()
@@ -77,7 +77,7 @@ test('a client of another project is in none of its process\'s runs, and a serve
   const d = goTo('beside')
   const reads = client('orders', { project: 'market' })
   const served = await fero('orders', { server: true }) as Served
-  assert.deepEqual([settingsNow()?.project, settingsNow()?.dir], ['market', path.join(folderOf(d, '1'), 'm1')])
+  assert.deepEqual([settingsNow()?.project, settingsNow()?.dir], ['market', folderOf(d, '1')])
   await (await reads).close()
   await served.close()
 })

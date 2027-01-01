@@ -343,9 +343,9 @@ fn the_meter_counts_entries_of_every_resource() {
         open(&s, n);
     }
     // It leads one as soon as that one is founded, and the other may not be yet.
-    let founded = |n: &&str| common::scratch::id_file(dir.path(), PROJECT, n).exists();
+    let founded = |n: &&str| common::scratch::id_file(dir.path(), n).exists();
     assert!(turn_until(&s, 10_000, |s| names.iter().all(founded) && leads(s)), "this server leads both");
-    names.sort_by_key(|n| common::scratch::founded(dir.path(), PROJECT, n));
+    names.sort_by_key(|n| common::scratch::founded(dir.path(), n));
     // The elections' entries applied before the count starts.
     let _ = turn_until(&s, 300, |_| false);
     let r = |c: &std::sync::atomic::AtomicU64| c.load(Ordering::Relaxed);

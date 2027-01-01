@@ -59,6 +59,11 @@ fn asks_wait_for_a_group_s_next_holder_and_no_longer() {
 }
 
 #[test]
+fn asks_wait_for_a_next_holder_whose_follower_saw_its_hold_first() {
+    row("asks_wait_for_a_next_holder_whose_follower_saw_its_hold_first");
+}
+
+#[test]
 fn a_group_that_does_not_read_breaks_alone() {
     row("a_group_that_does_not_read_breaks_alone");
 }
@@ -332,4 +337,9 @@ fn a_broken_table_slows_no_other_and_no_clean_stop() {
 #[test]
 fn a_voter_whose_note_and_folder_went_forgets_nothing() {
     row("a_voter_whose_note_and_folder_went_forgets_nothing");
+}
+
+#[test]
+fn a_table_begun_by_a_server_alone_is_not_begun_again() {
+    row("a_table_begun_by_a_server_alone_is_not_begun_again");
 }

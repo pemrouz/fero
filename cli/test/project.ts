@@ -80,7 +80,7 @@ export const project = async (t: test.TestContext) => {
   /** A run that is up and answers that its one server holds `resource`. */
   const answering = (r: Pick<RunState, 'project' | 'run' | 'home'>, resource: string): Promise<void> => {
     const groups = [{ name: resource, group: 1, role: 'leads', commit: 1, applied: 1 }]
-    const state = { ...r, dir: '', file: '', pid: 1, since: 0, servers: [{ server: 1, address: '', dir: '', state: 'up', since: 0, pid: 2, health: { groups } }] }
+    const state = { ...r, dir: '', file: '', pid: 1, since: 0, servers: [{ server: 1, address: '', state: 'up', since: 0, pid: 2, health: { groups } }] }
     return door(r.project, (c) => { c.end(`${JSON.stringify(state)}\n`) })
   }
   return { top, dir, silent, answering, rendezvous: env.FERO_RENDEZVOUS, write, start, fero, run, state }

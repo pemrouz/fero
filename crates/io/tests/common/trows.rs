@@ -118,7 +118,7 @@ fn takes(root: &Path, word: u64, disk: Arc<dyn Disk>) -> Takes {
     Takes {
         disk,
         root: root.to_path_buf(),
-        objects: root.join("objects"),
+        objects: Some(root.join("objects")),
         word,
         member: MEMBER,
         me,
@@ -617,7 +617,8 @@ fn a_table_whose_folder_was_deleted_is_refused_and_none_made() -> Result<(), Str
             Err(why) => why,
         };
         let named = format!("data/orders{named} is not there");
-        for word in ["journal-unreadable", &named, "from a backup", "other servers hold copies", "every table"] {
+        for word in ["journal-unreadable", &named, "from a backup", "servers with folders of their own", "every table"]
+        {
             check!(why.contains(word), "{gone:?} deleted: the refusal does not say {word:?}: {why}");
         }
         check!(!why.contains("broken"), "{gone:?} deleted: the line that calls the table broken says it again: {why}");

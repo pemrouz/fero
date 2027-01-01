@@ -230,6 +230,9 @@ impl Node {
         let group = if r.holds(0) && r.holds(1) { None } else { Some(u16::from(r.holds(1))) };
         let applied = r.groups.each_ref().map(|h| h.as_ref().map_or(0, |h| h.g.applied()));
         self.drive.as_mut().expect(IN).open(id, group, (!founds, founds), applied);
+        // The home entry that says this server makes a group applies once in
+        // a life, and the group's first line may be lost with the table.
+        self.grow_makes(number);
         self.touch(number);
     }
 }

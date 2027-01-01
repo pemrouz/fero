@@ -253,8 +253,8 @@ pub fn id(disk: &dyn Disk, root: &Path, word: u64) -> Result<[u8; 16], Refused> 
         None if used(disk, &data)? => read()?.ok_or_else(|| {
             Refused::dir_condemned(format!(
                 "the root's id file {} is not there, and what a server kept under it is: put it back from a backup \
-                 taken with the server stopped, or, only where other servers hold copies, delete {}, which drops \
-                 this server's copy of every table",
+                 taken with its servers stopped. Only where servers with folders of their own hold copies, {} may be \
+                 deleted, which drops this folder's copy of every table",
                 path.display(),
                 data.display()
             ))

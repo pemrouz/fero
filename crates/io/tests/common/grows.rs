@@ -1417,7 +1417,7 @@ fn put_sub(m: &mut Vec<u8>, id: &[u8; 16], sub: u64, g: u16) {
 /// The id the store beside `dir` holds for `orders`: the one founded
 /// (spec/HEAL.md 2.3).
 fn orders(dir: &Scratch) -> [u8; 16] {
-    super::scratch::founded(dir.path(), "shop", "orders")
+    super::scratch::founded(dir.path(), "orders")
 }
 
 /// Red before pick 7 (a): the frame's rest went with the link, and the

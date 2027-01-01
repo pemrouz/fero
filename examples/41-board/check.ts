@@ -4,8 +4,8 @@
 // 3. A card that two people move at once is always where one of them put it, never half moved.
 // 4. Everyone ends with the same board in the same order, and so does one who comes later.
 // 5. A removed card stays away, also when someone moves it at that moment.
-// 6. All of it goes on within 10 seconds of a crash. The first server to die comes back. Then
-//    another one dies, so the first must have caught up for a majority.
+// 6. All of it goes on within 10 seconds of a crash. The first server to die comes back and has
+//    every card again. Then another one dies.
 import { check, same, type Server, sleep, type Terminal, until } from '../lib.ts'
 
 await check(import.meta, async (t) => {
@@ -66,7 +66,7 @@ await check(import.meta, async (t) => {
   await tenMore('at the start')
   const first = await servers.leader('cards/0')
   await kill(first)
-  await servers.back(first)
+  await servers.back(first, 'cards')
   const others = (await servers.ls('cards')).filter((s) => s.server !== first.server)
   await kill(others.find((s) => s.leads.includes(0)) ?? others[0]!)
   open = false

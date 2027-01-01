@@ -1293,12 +1293,14 @@ impl Writer {
                 // The maker gave it the next row's chain number.
                 let d = self.files.disk();
                 let path = self.files.folder().join(self.files.name(&self.next.to_string()));
-                let name = d.name_of(&handle);
-                match (name, d.file_id_of(&path), d.file_id(&handle)) {
-                    (Ok(name), Ok(there), Ok(open)) if there == open => {
+                let ids = || Ok::<_, io::Error>(d.file_id_of(&path)? == d.file_id(&handle)?);
+                match d.name_of(&handle).and_then(|name| Ok((name, ids()?))) {
+                    Ok((name, true)) => {
                         self.seg = Some(Open { handle, end: segment::HEAD, reserve, name });
                         Ok(())
                     }
+                    // A disk that is gone took no name.
+                    Err(e) if e.kind() != io::ErrorKind::NotFound => Err(self.unmade(&e)),
                     _ => Err(self.nameless(&path, "no row is written to it")),
                 }
             }

@@ -256,8 +256,9 @@ pub struct Takes {
     pub disk: Arc<dyn Disk>,
     /// The root.
     pub root: PathBuf,
-    /// The store's folder, where a table dropped is marked (`gone.rs`).
-    pub objects: PathBuf,
+    /// The store's folder, where a table dropped is marked (`gone.rs`); none
+    /// for a root alone (DISK 2.9).
+    pub objects: Option<PathBuf>,
     /// This start's word.
     pub word: u64,
     /// The root's id.
@@ -511,7 +512,7 @@ impl Takes {
     /// Whether this root notes `table`, or did since this start. Then a
     /// group's folder with no hold or no `start` was deleted, in part or
     /// whole: but for a note of a table dropped, whose folder was moved.
-    fn noted(&self, table: &str) -> io::Result<bool> {
+    pub(crate) fn noted(&self, table: &str) -> io::Result<bool> {
         Ok(self.noted_id(table)?.map(|id| self.moved(table, id)).transpose()? == Some(false))
     }
 
@@ -1163,9 +1164,9 @@ fn alias(folder: &Path, other: &str, table: &str) -> Error {
 /// is not there: the table is broken, and no other (DISK 2.3).
 fn missing(table: &str, file: &str) -> Error {
     Refused::journal_unreadable(format!(
-        "{file} is not there, and this server's copy of {table} stands on it: put it back from a backup taken with \
-         the server stopped, or, only where other servers hold copies, stop this server and delete its data/, which \
-         drops its copy of every table"
+        "{file} is not there, and this folder's copy of {table} stands on it: put it back from a backup taken with \
+         its servers stopped. Only where servers with folders of their own hold copies, its servers may be stopped \
+         and its data/ deleted, which drops its copy of every table"
     ))
     .into()
 }

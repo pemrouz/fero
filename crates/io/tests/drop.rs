@@ -17,6 +17,11 @@ fn a_name_dropped_is_founded_again_with_a_new_id() {
 }
 
 #[test]
+fn a_root_alone_brings_its_marks_to_those_that_join_it() {
+    row("a_root_alone_brings_its_marks_to_those_that_join_it");
+}
+
+#[test]
 fn an_ask_of_a_dropped_table_is_told_it_is_gone() {
     row("an_ask_of_a_dropped_table_is_told_it_is_gone");
 }

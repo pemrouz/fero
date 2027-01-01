@@ -133,8 +133,10 @@ pub struct Opts {
     /// stops. `None`: no directory.
     pub rendezvous: Option<SocketAddr>,
     /// The store's folder (spec/HEAL.md 2.3, step 3): by default `objects`
-    /// beside the dir, so the dirs of one folder share one store.
-    pub objects: PathBuf,
+    /// beside the dir, so the dirs of one folder share one store. `None`,
+    /// the default with one host: a root alone founds with no store
+    /// (spec/DISK.md 2.9).
+    pub objects: Option<PathBuf>,
 }
 
 impl Opts {
@@ -144,7 +146,7 @@ impl Opts {
     /// caller that wants one thing else names that field alone.
     #[must_use]
     pub fn new(project: String, hosts: Vec<String>, me: usize, dir: PathBuf) -> Opts {
-        let objects = dir.parent().unwrap_or(&dir).join("objects");
+        let objects = (hosts.len() > 1).then(|| dir.parent().unwrap_or(&dir).join("objects"));
         Opts {
             project,
             hosts,
@@ -365,7 +367,8 @@ impl Server {
         let t = Tables::new(takes, journal.feed(), &named);
         *tables = Some(Arc::clone(&t));
         life.lease().looks_at(&t);
-        let store = crate::store::Store::open(Arc::clone(&t), life.files(), &o.objects, &o.project)?;
+        let mut store = crate::store::Store::open(Arc::clone(&t), life.files(), o.objects.as_deref(), &o.project)?;
+        store.join(&named)?;
         let store = crate::store::StoreThread::start(store)?;
         let saver = Saver::start(Arc::clone(&t))?;
         let bell = Bell::new();

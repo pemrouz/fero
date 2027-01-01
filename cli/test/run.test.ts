@@ -8,7 +8,7 @@ import { FERO, lives, project, server } from './project.ts'
 
 test('three servers: rows from other terminals, a server killed, new code, and a clean stop', { timeout: 120_000 }, async (t) => {
   const p = await project(t)
-  const r = p.run('--copies', '3')
+  const r = p.run('--servers', '3')
   await until('ready', () => r.saw('ready') === 1 || r.child.exitCode !== null)
   assert.equal(r.err.join('\n'), '')
 
@@ -82,8 +82,15 @@ test('three servers: rows from other terminals, a server killed, new code, and a
   assert.deepEqual(pids.filter((x) => x === null || lives(x)), [])
   assert.deepEqual(fs.readdirSync(path.join(p.top, '.fero', 'run')), [])
   assert.deepEqual(await p.fero('ls'), { code: 0, out: '', err: 'no folder\'s server runs on this computer. Start your server file with node, or with fero run. One started with hosts, me and dir of its own is not listed.' })
-  const fewer = await p.fero('run', '--copies', '1')
-  assert.equal(fewer.code, 2)
-  assert.match(fewer.err, /this run was started with 3 servers/)
-  assert.deepEqual(await p.fero('run', '--copies', '5'), { code: 2, out: '', err: 'fero: five servers are not built yet\n      Give 1 or 3. Two of the five would have no copy of the rows, and could not read or write them.' })
+
+  // The same rows with more servers, then with fewer.
+  for (const n of [5, 1]) {
+    const some = p.run('--servers', String(n))
+    await until(`${n} are ready`, () => some.saw('ready') === 1)
+    assert.equal((await p.state())?.servers.length, n)
+    assert.equal((await p.fero('get', 'orders', '--json')).out, '{"o-1":{"item":"tea","qty":3}}')
+    some.child.kill('SIGINT')
+    assert.equal(await some.code, 0)
+  }
+  for (const n of ['0', '10', 'two']) assert.deepEqual(await p.fero('run', '--servers', n), { code: 2, out: '', err: `fero: --servers ${n} is no number of servers\n      Give 1 to 9. One of them holds each resource, and another takes it over when that one stops.` })
 })

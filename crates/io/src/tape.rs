@@ -1081,10 +1081,7 @@ impl Trace {
                 Some((w, _)) => Some(*w),
                 None => Trace::word(disk, &folder, &names)?,
             };
-            let journal = match word {
-                Some(w) => Trace::journal(disk, &log, k, w)?,
-                None => None,
-            };
+            let journal = word.map_or(Ok(None), |w| Trace::journal(disk, &log, k, w))?;
             let first = journal.as_ref().map(|j| j.1);
             t.words.extend(word.map(|w| (k, w)));
             if let Some(rows) = journal {

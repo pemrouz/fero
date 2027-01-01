@@ -110,7 +110,7 @@ fn three_servers_opening_one_name_found_it_once() {
         }
         std::thread::sleep(Duration::from_millis(2));
     }
-    let id = common::scratch::founded(dirs[0].path(), "shop", "orders");
+    let id = common::scratch::founded(dirs[0].path(), "orders");
     for (k, s) in all.iter().enumerate() {
         assert_eq!(s.opened_id("orders"), Some(id), "server {k} opens with the stored id");
     }

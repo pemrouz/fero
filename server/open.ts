@@ -93,8 +93,8 @@ const votersOf = (name: string, o: Readonly<Record<string, unknown>>, founding: 
   if (!isRows(o['rows'])) return refused('config', name, { detail: "rows that is not true, false or 'grouped'" })
   if (o['rows'] === false && o['methods'] !== undefined) return refused('config', name, { detail: 'methods with rows: false' })
   const copies = o['copies']
-  // A group has three copies at most, and a server with none can not read or write yet (spec/DISK.md 6, D4).
-  if (live && voters > 3) return refused('config', name, { detail: `${voters} hosts`, hint: 'Give 1 or 3: a server past the three copies is not built yet, and could not read or write the rows.' })
+  // A group has three copies at most, and a computer with none can not read or write yet (spec/DISK.md 2.13).
+  if (live && voters > 3) return refused('config', name, { detail: `${voters} hosts`, hint: 'Give 1 or 3, each a computer of its own: one past the three copies could not read or write the rows yet.' })
   if (copies !== undefined && copies !== 1 && copies !== 3) return refused('config', name, { detail: `copies ${String(copies)}`, hint: 'Give copies as 1 or 3.' })
   if (o['standbys'] !== undefined && o['standbys'] !== 0) return refused('config', name, { detail: `standbys ${String(o['standbys'])}`, hint: `Leave standbys out: ${founded}.` })
   // listen: false is a solo node with no socket, the only voter of its groups (`open.8`).
@@ -106,7 +106,7 @@ const votersOf = (name: string, o: Readonly<Record<string, unknown>>, founding: 
   if (asked !== voters && stageNow() === null) {
     const key = solo !== null ? 'listen' : 'copies'
     const has = live ? `this cluster has ${voters} host${voters === 1 ? '' : 's'}` : `this world has ${voters}`
-    return refused('config', name, { detail: `${key} asks for ${asked} voter${asked === 1 ? '' : 's'}, and ${has}`, hint: founding === null ? `Start ${asked} servers with fero run --copies ${asked}; node alone runs one.` : `Open it as ${live ? 'its hosts found it' : 'the world is founded'}: ${founded}.` })
+    return refused('config', name, { detail: `${key} asks for ${asked} voter${asked === 1 ? '' : 's'}, and ${has}`, hint: founding === null || founding.voters === 1 ? 'Leave copies out: one computer keeps one copy, which all its servers share.' : `Open it as ${live ? 'its hosts found it' : 'the world is founded'}: ${founded}.` })
   }
   return asked
 }

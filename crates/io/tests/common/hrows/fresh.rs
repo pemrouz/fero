@@ -66,7 +66,7 @@ fn a_client_s_fresh_read_of_a_beaten_holder_is_sent_on() -> Result<(), String> {
     let a = start(r, &d, 41)?;
     let na = open(&a.s, TABLE);
     check!(turn(&[&a], 10_000, || a.holds(na)), "A never holds the table");
-    let id = founded(r, "shop", TABLE);
+    let id = founded(r, TABLE);
     let mut link = TcpStream::connect(&a.host).map_err(|e| format!("a client's link: {e}"))?;
     let up = link.set_read_timeout(Some(Duration::from_secs(5))).and_then(|()| link.write_all(&hello()));
     up.map_err(|e| format!("a client's link: {e}"))?;

@@ -175,7 +175,7 @@ fn three_resources_open_close_and_open_again_on_two_threads() {
     let named = |names: &[(&str, u16)]| -> String {
         // Each thread's groups rise by number, each named by its founded id
         // (HEAL 2.3).
-        let hex = |n: &str| founded(dir.path(), "shop", n).iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let hex = |n: &str| founded(dir.path(), n).iter().map(|b| format!("{b:02x}")).collect::<String>();
         names.iter().map(|(n, g)| format!("{}:{g}", hex(n))).collect::<Vec<_>>().join(",")
     };
     let views = |s: &Server| s.views().into_iter().map(|v| v.group).collect::<Vec<_>>();
@@ -202,7 +202,7 @@ fn three_resources_open_close_and_open_again_on_two_threads() {
     let _ = turn_all(&[&s], &mut room, 50, || false);
     let before = applied(&s);
     assert!(before > 0);
-    let lowest = (1u64..).zip(names).min_by_key(|(_, n)| founded(dir.path(), "shop", n)).unwrap();
+    let lowest = (1u64..).zip(names).min_by_key(|(_, n)| founded(dir.path(), n)).unwrap();
     let (i, other) = if lowest.1 == "a" { (2, "c") } else { (lowest.0 - 1, lowest.1) };
     for n in 2..8 {
         assert_eq!(say(&s, &mut room, other, 10 + 2 * i, n, 0, false), DONE);
@@ -375,7 +375,7 @@ fn listened(s: &Server, room: &mut Room, hosts: &[String], (name, number): (&str
     let _ = s.call(Call::Listen { resource: number, on: true, fields: vec![0] });
     let mut c = Client::new(&hosts[0]);
     let mut ask = 0;
-    let id = founded(s.folder().parent().and_then(Path::parent).unwrap(), "shop", name);
+    let id = founded(s.folder().parent().and_then(Path::parent).unwrap(), name);
     for g in [0u16, 1] {
         let before = |i: &(u8, Vec<u8>)| {
             i.0 == item::NOTICES && i.1[..16] == id && i.1[16..18] == g.to_le_bytes() && i.1[18] & 4 != 0
@@ -699,7 +699,7 @@ fn three_servers_of_different_widths_serve_one_cluster_through_kills() {
     let logs: Vec<_> = (0..3).map(|i| logs(&read_back(dirs[i].path()))).collect();
     assert_eq!(logs[0].len(), 6, "three resources of two groups");
     for (name, stream, done) in done {
-        let id = founded(dirs[0].path(), PROJECT, name);
+        let id = founded(dirs[0].path(), name);
         let mut held = std::collections::BTreeMap::new();
         for g in [0u16, 1] {
             let key = (id, g);

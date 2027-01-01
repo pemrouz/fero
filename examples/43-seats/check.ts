@@ -76,7 +76,7 @@ await check(import.meta, async (t) => {
   ann.type('pay')
   await ann.sees('paid A2')
   paid.set('ann', ['A1', 'A2'])
-  await servers.back(leader)
+  await servers.back(leader, 'shows')
 
   over = true
   await shopping

@@ -52,6 +52,8 @@ test('C5: a marked write counts against the grant; a call and a bare mark do not
   const n = s.kind('write').length
   const k = keyIn(0)
   const res = s.client.resource('orders', [])
+  // A write made 1 ms after the register goes again after its renew, whatever span was drawn.
+  s.tick(1)
   const st = s.client.stream(MARK_STREAM | 0x31n)
   const marked = s.client.write(res, [k], 'update', 1, undefined, { stream: st, number: 1n })
   const waits = s.client.write(res, [k], 'update', 2, undefined, { stream: st, number: 2n })
@@ -62,7 +64,7 @@ test('C5: a marked write counts against the grant; a call and a bare mark do not
   const mark = s.client.mark(res, other, slotOfText(keyIn(0, 1)), 1n)
   assert.ok(!(mark instanceof FeroError))
   const call = (f.data as Any)[keyIn(0, 1)].m(1)
-  s.tick(1_000)
+  s.tick(999)
   await settle()
   assert.equal(s.kind('write').length - n, 3, 'the bare mark goes, and the lease\'s renew')
   assert.equal(s.last().ask.item?.kind, 'write', 'the renew')
@@ -189,7 +191,8 @@ test('C5: the lease\'s writes are fero\'s own and take no place: a renew goes wh
   assert.equal(lease().length, 2, 'the write to #sessions goes')
   s.tick(1_000)
   await settle()
-  assert.equal(lease().length, 3, 'the renew goes, waiting for no grant')
+  // By its number: the write before it, still with no answer, may go again in that tick.
+  assert.deepEqual([...new Set(lease().map((g) => g.ask.numbers.number))], [1, 2, 3], 'the renew goes, waiting for no grant')
 })
 
 test('C6: behind a write that waits for its grant, an attempt of its stream in another slot goes, though its number there is higher (admission-credits.1)', async () => {

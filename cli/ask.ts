@@ -16,8 +16,8 @@ export class Asked extends Error {
 /** What was asked could not be done, and the process ends 1. */
 export class Failed extends Asked {}
 
-/** A flag a command takes: with `value`, the word that stands for its value in the help. */
-export interface Flag { readonly about: string, readonly value?: string }
+/** A flag a command takes: with `value`, the word that stands for its value in the help; with `was`, the name it had. */
+export interface Flag { readonly about: string, readonly value?: string, readonly was?: string }
 
 /** One command. Its name is written here and nowhere else (2.1). */
 export interface Command {
@@ -96,7 +96,7 @@ export const read = (c: Command, words: readonly string[]): Ask => {
     const name = typed === '-h' ? 'help' : typed.replace(/^--/, '')
     const flag = Object.hasOwn(known, name) ? known[name] : undefined
     if (flag === undefined) {
-      const near = nearest(name, Object.keys(known))
+      const near = Object.keys(known).find((k) => known[k]?.was === name) ?? nearest(name, Object.keys(known))
       throw new Asked(`${usage(c)} has no flag ${typed}`, `${near === null ? `See fero help ${c.name}.` : `Did you mean --${near}?`}${c.passes === undefined ? ` Put -- before a word that starts with a dash.` : ''}`)
     }
     if (Object.hasOwn(flags, name)) throw new Asked(`--${name} was given twice`, 'Give it once.')

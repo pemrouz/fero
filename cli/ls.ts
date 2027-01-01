@@ -26,7 +26,7 @@ const list = async (asJson: boolean): Promise<number> => {
     const fewest = Math.min(...names.flatMap((n) => groupsOf(r, n).map((g) => g.copies)))
     return [
       nameOf(r), `${r.servers.filter((s) => stateOf(s) === 'up').length} of ${r.servers.length}`,
-      names.join(', ') || '-', names.length === 0 ? '-' : count(fewest, wantedOf(r)), span(Date.now() - r.since), r.home,
+      names.join(', ') || '-', names.length === 0 ? '-' : fewest, span(Date.now() - r.since), r.home,
     ]
   })
   for (const l of table(['project', 'servers', 'resources', 'copies', 'up for', 'folder'], rows)) say(l)
@@ -39,69 +39,54 @@ const STATES = ['stopped', 'choosing', 'fine'] as const
 /** One group of a resource, put together from what each server says of it. */
 interface Group {
   readonly group: number
-  /** `stopped` when too few of its copies are up, `choosing` when none leads yet. */
+  /** With no server that leads it: `stopped` when one that does not answer may hold it, `choosing` when another is about to take it. */
   readonly state: (typeof STATES)[number]
   /** The server that leads it, and its last write. */
   readonly leader: { readonly server: number, readonly commit: number } | null
-  /** Its copies, how many of them a write needs, and how many are up. */
+  /** On how many computers its rows are. A run's servers are on one, and share its copy. */
   readonly copies: number
-  readonly need: number
-  readonly up: number
 }
 
 /** A resource's groups, the one that is worst off first. */
 export const groupsOf = (r: RunState, resource: string): Group[] => {
   const said = r.servers.flatMap((s) => (s.health?.groups ?? []).filter((g) => g.name === resource).map((g) => ({ ...g, server: s.server })))
-  const unheard = r.servers.some((s) => s.health === null)
+  const silent = r.servers.some((s) => stateOf(s) === 'silent')
   const groups = [...new Set(said.map((g) => g.group))].map((group): Group => {
     const all = said.filter((g) => g.group === group)
     const leader = all.filter((g) => g.role === 'leads').sort((a, b) => b.term - a.term)[0] ?? null
-    // The copy furthest on in the log names the newest voters. With none named, the first copy is still being made.
-    const copies = Math.max(1, all.sort((a, b) => b.applied - a.applied)[0]?.voters ?? 0)
-    const need = Math.floor(copies / 2) + 1
-    // A lone copy leads as soon as it is up; what is beside it only learns, and takes no write.
-    const alone = copies === 1
-    const up = alone ? Number(leader !== null) : Math.min(copies, all.filter((g) => g.voters > 0).length)
-    return { group, state: up < need && (unheard || !alone) ? 'stopped' : leader === null ? 'choosing' : 'fine', leader, copies, need, up }
+    return { group, state: leader !== null ? 'fine' : silent ? 'stopped' : 'choosing', leader, copies: Math.max(1, ...all.map((g) => g.voters)) }
   })
   return groups.sort((a, b) => STATES.indexOf(a.state) - STATES.indexOf(b.state) || a.copies - b.copies || a.group - b.group)
 }
 
-/** How many copies a resource is to have: one on each server, three at most (spec/HEAL.md 2.4). */
-const wantedOf = (r: RunState): number => Math.min(3, r.servers.length)
-
-/** `1 of 3` while copies are being made, `3` once all are there. */
-const count = (copies: number, wanted: number): string => (copies < wanted ? `${copies} of ${wanted}` : String(copies))
-
 /** One resource's servers, each one's process, what it leads and how far behind it is; then how the resource is. */
 const one = (r: RunState, resource: string, asJson: boolean): number => {
   const now = Date.now()
-  const wanted = wantedOf(r)
   const groups = groupsOf(r, resource)
-  const { state, copies, need, up } = groups[0] ?? { state: 'choosing', copies: 1, need: 1, up: 0 }
+  const { state, copies } = groups[0] ?? { state: 'choosing', copies: 1 }
   const last = new Map(groups.map((g) => [g.group, g.leader?.commit]))
   const rows = r.servers.map((s) => {
-    // A server that is given no copy names no voter and no leader.
-    const mine = (s.health?.groups ?? []).filter((g) => g.name === resource && (g.voters > 0 || g.leader > 0))
+    const mine = (s.health?.groups ?? []).filter((g) => g.name === resource)
     const leads = mine.filter((g) => g.role === 'leads').map((g) => g.group)
     const known = mine.length > 0 && mine.every((g) => last.get(g.group) !== undefined)
     const behind = known ? mine.reduce((n, g) => n + Math.max(0, (last.get(g.group) ?? 0) - g.applied), 0) : null
-    return { server: s.server, address: s.address, pid: s.pid, state: stateOf(s), since: s.since, holds: mine.length > 0, leads, behind }
+    return { server: s.server, address: s.address, pid: s.pid, state: stateOf(s), since: s.since, leads, behind }
   })
   const code = state === 'fine' ? 0 : 1
-  if (asJson) { say(json({ project: r.project, resource, state, copies, wanted, up, need, servers: rows })); return code }
+  if (asJson) { say(json({ project: r.project, resource, state, copies, servers: rows })); return code }
   const lines = table(['server', 'pid', 'state', 'leads', 'behind'], rows.map((s) => [
     s.server, s.pid ?? '-', s.state === 'up' ? 'up' : s.state === 'silent' ? 'does not answer' : `${s.state} ${span(now - s.since)}`,
     s.leads.length === 0 ? '-' : s.leads.map((g) => `${resource}/${g}`).join(', '),
     s.behind === null ? '-' : s.behind === 0 ? 'nothing' : `${s.behind} writes`,
   ]))
   for (const l of lines) say(l)
-  const alone = [...new Set(groups.flatMap((g) => (g.copies === 1 && g.leader !== null ? [g.leader.server] : [])))].join(' and ')
+  const on = rows.filter((s) => s.leads.length > 0).map((s) => s.server)
+  const next = rows.filter((s) => s.behind !== null).length > 1 ? 'another takes over' : 'writes wait'
   const why = state === 'choosing' ? 'writes wait a moment'
-    : copies > 1 ? `a write needs ${need} of them, and ${up} ${up === 1 ? 'is' : 'are'} up`
-      : state === 'stopped' ? 'the server that has it does not answer'
-        : `a write needs server ${alone}${wanted === 1 ? '' : ' until the others are made'}`
-  say(`${state === 'choosing' ? 'choosing a leader' : state}, ${count(copies, wanted)} ${wanted === 1 ? 'copy' : 'copies'}: ${why}`)
+    : state === 'stopped' ? 'the server that has it does not answer'
+      : on.length > 1 ? `on servers ${on.join(' and ')}, and ${next} if one stops`
+        : `on server ${on[0]}, and ${next} if it stops`
+  say(`${state === 'choosing' ? 'choosing a leader' : state}, ${copies} ${copies === 1 ? 'copy' : 'copies'}: ${why}`)
   return code
 }
 
@@ -112,7 +97,7 @@ export const ls: Command = {
   flags: { as: AS },
   more: [
     'fero ls          every project that runs on this computer',
-    'fero ls orders   its servers: which are up, which lead, which are behind; and its copies',
+    'fero ls orders   its servers: which are up, which leads, which are behind; and its copies',
   ],
   run: async (ask) => {
     const word = ask.names[0]

@@ -10,7 +10,7 @@ import { FERO, lives, project, server } from './project.ts'
 test('code broken from the start is mended by a change, and a file that starts no server is told', { timeout: 60_000 }, async (t) => {
   const p = await project(t)
   p.write('server.ts', 'throw new Error(\'broken\')\n')
-  const r = p.run('--copies', '3')
+  const r = p.run('--servers', '3')
   await until('each failed', () => r.saw('failed') === 3)
   const none = await p.fero('ls', 'orders')
   assert.deepEqual([none.code, none.err], [1, 'fero: no server of shop is up\n      See what they said with fero logs.'])
@@ -101,7 +101,7 @@ console.log('helper', spawn('sleep', ['300'], { stdio: 'inherit' }).pid)
 
 test('a run takes the config\'s settings but not its own, and ends when nobody reads it', { timeout: 60_000 }, async (t) => {
   const p = await project(t)
-  assert.deepEqual(await p.fero('run', '--fero.hosts=a:1'), { code: 2, out: '', err: 'fero: fero run takes no --fero.hosts\n      It gives its servers their addresses; say how many with --copies.' })
+  assert.deepEqual(await p.fero('run', '--fero.hosts=a:1'), { code: 2, out: '', err: 'fero: fero run takes no --fero.hosts\n      It gives its servers their addresses; say how many with --servers.' })
   const r = p.run(`--fero.project=acme`, `--fero.rendezvous=${p.rendezvous}`)
   await until('ready', () => r.saw('ready') === 1)
   assert.equal((await p.state())?.project, 'acme')

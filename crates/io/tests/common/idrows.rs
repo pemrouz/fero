@@ -62,8 +62,9 @@ pub(super) const OTHER: u32 = 4203;
 pub(super) const C1: [u8; 16] = [0xc1; 16];
 pub(super) const C2: [u8; 16] = [0xc2; 16];
 
-/// A life of `dir` on `disk`, and its store at `objects`.
-pub(super) fn life(disk: &Arc<FaultDisk>, dir: &Scratch, objects: &Scratch) -> Result<(Opened, Store), String> {
+/// A life of `dir` on `disk`, and its store at `objects`, none for a root
+/// alone.
+pub(super) fn life(disk: &Arc<FaultDisk>, dir: &Scratch, objects: Option<&Scratch>) -> Result<(Opened, Store), String> {
     let (o, _, s) = life_of(disk, dir, objects)?;
     Ok((o, s))
 }
@@ -72,18 +73,18 @@ pub(super) fn life(disk: &Arc<FaultDisk>, dir: &Scratch, objects: &Scratch) -> R
 pub(super) fn life_of(
     disk: &Arc<FaultDisk>,
     dir: &Scratch,
-    objects: &Scratch,
+    objects: Option<&Scratch>,
 ) -> Result<(Opened, Arc<Tables>, Store), String> {
     let life = open(disk, dir).map_err(|e| format!("not opened: {e}"))?;
     let d: Arc<dyn Disk> = Arc::clone(disk) as Arc<dyn Disk>;
     let mut o = Opened::new(life, d, dir.path().to_path_buf(), 1);
-    o.takes.objects = objects.join("objects");
+    o.takes.objects = objects.map(|o| o.join("objects"));
     // The journal gives its takes a place once its first file is named, and
     // goes: no row here writes a line.
     let feed = Journal::start(o.files(), Start { next: 1, ..Start::default() }, JD).map_err(|e| e.to_string())?.feed();
     check!(feed.place() == Some(1), "the journal named no file");
     let tables = Tables::new(o.takes.clone(), feed, &[]);
-    let s = Store::open(Arc::clone(&tables), o.files(), &objects.join("objects"), "shop")
+    let s = Store::open(Arc::clone(&tables), o.files(), objects.map(|o| o.join("objects")).as_deref(), "shop")
         .map_err(|e| format!("no store: {e}"))?;
     Ok((o, tables, s))
 }
@@ -92,7 +93,7 @@ pub(super) fn life_of(
 pub(super) fn thread_life(
     disk: &Arc<FaultDisk>,
     dir: &Scratch,
-    objects: &Scratch,
+    objects: Option<&Scratch>,
 ) -> Result<(Opened, StoreThread, Ends), String> {
     let (o, s) = life(disk, dir, objects)?;
     let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
@@ -147,7 +148,7 @@ pub(super) fn objects_of(objects: &Scratch) -> Vec<String> {
 fn a_candidate_is_read_back_by_the_next_life() -> Result<(), String> {
     let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
     let a = process(&w, who(ME));
-    let (_o, _t, ends) = thread_life(&a, &dir, &objects)?;
+    let (_o, _t, ends) = thread_life(&a, &dir, Some(&objects))?;
     check!(asked(&ends, WRITE, C1)? == Some((WRITE, C1)), "the write was not answered with its candidate");
     check!(asked(&ends, WRITE, C2)? == Some((WRITE, C1)), "a second write did not keep the first candidate");
     let read = next_life(&w, &a, &dir)?;
@@ -160,7 +161,7 @@ fn a_candidate_is_read_back_by_the_next_life() -> Result<(), String> {
 fn a_kept_id_replaces_the_candidate() -> Result<(), String> {
     let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
     let a = process(&w, who(ME));
-    let (_o, _t, ends) = thread_life(&a, &dir, &objects)?;
+    let (_o, _t, ends) = thread_life(&a, &dir, Some(&objects))?;
     asked(&ends, WRITE, C1)?;
     check!(asked(&ends, KEEP, C2)? == Some((KEEP, C2)), "the keep was not answered");
     let read = next_life(&w, &a, &dir)?;
@@ -173,7 +174,7 @@ fn a_kept_id_replaces_the_candidate() -> Result<(), String> {
 fn a_kept_id_answers_kept_with_no_create() -> Result<(), String> {
     let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
     let a = process(&w, who(ME));
-    let (_o, _t, ends) = thread_life(&a, &dir, &objects)?;
+    let (_o, _t, ends) = thread_life(&a, &dir, Some(&objects))?;
     asked(&ends, KEEP, C2)?;
     check!(asked(&ends, WRITE, C1)? == Some((KEEP, C2)), "a write was not answered with the kept id");
     check!(asked(&ends, CREATE, C1)? == Some((KEEP, C2)), "a create was not answered with the kept id");
@@ -186,7 +187,7 @@ fn a_kept_id_answers_kept_with_no_create() -> Result<(), String> {
 fn a_cut_before_the_rename_leaves_the_candidate() -> Result<(), String> {
     let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
     let a = process(&w, who(ME));
-    let (_o, _t, ends) = thread_life(&a, &dir, &objects)?;
+    let (_o, _t, ends) = thread_life(&a, &dir, Some(&objects))?;
     asked(&ends, WRITE, C1)?;
     a.cut_at(Op::Rename, "start-*.new", Keep::Nothing);
     check!(asked(&ends, KEEP, C2)?.is_none(), "the keep ran past the cut");
@@ -201,7 +202,7 @@ fn a_cut_after_the_rename_reads_whole() -> Result<(), String> {
     for keep in [Keep::Nothing, Keep::Removals] {
         let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
         let a = process(&w, who(ME));
-        let (_o, _t, ends) = thread_life(&a, &dir, &objects)?;
+        let (_o, _t, ends) = thread_life(&a, &dir, Some(&objects))?;
         // A create first, so the take's own `start` files are written
         // before the cut, which falls on the candidate's.
         check!(asked(&ends, CREATE, C1)? == Some((CREATE, C1)), "the create was not answered");
@@ -221,7 +222,7 @@ fn a_cut_after_the_rename_reads_whole() -> Result<(), String> {
 fn a_free_name_stores_the_candidate() -> Result<(), String> {
     let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
     let a = process(&w, who(ME));
-    let (_o, mut s) = life(&a, &dir, &objects)?;
+    let (_o, mut s) = life(&a, &dir, Some(&objects))?;
     let got = s.create("orders", C1).map_err(|e| format!("create: {e:?}"))?;
     check!(got == C1, "stored {got:?}");
     let names = objects_of(&objects);
@@ -234,8 +235,8 @@ fn a_free_name_stores_the_candidate() -> Result<(), String> {
 fn a_taken_name_answers_the_stored_id() -> Result<(), String> {
     let (one, two, objects, w) = (Scratch::new(), Scratch::new(), Scratch::new(), World::new());
     let (a, b) = (process(&w, who(ME)), process(&w, who(OTHER)));
-    let (_oa, mut sa) = life(&a, &one, &objects)?;
-    let (_ob, mut sb) = life(&b, &two, &objects)?;
+    let (_oa, mut sa) = life(&a, &one, Some(&objects))?;
+    let (_ob, mut sb) = life(&b, &two, Some(&objects))?;
     let first = sa.create("orders", C1).map_err(|e| format!("a: {e:?}"))?;
     let second = sb.create("orders", C2).map_err(|e| format!("b: {e:?}"))?;
     check!(first == C1 && second == C1, "a stored {first:?}, b was answered {second:?}");
@@ -250,8 +251,8 @@ fn a_taken_name_answers_the_stored_id() -> Result<(), String> {
 fn a_create_in_flight_is_never_read_half_made() -> Result<(), String> {
     let (one, two, objects, w) = (Scratch::new(), Scratch::new(), Scratch::new(), World::new());
     let (a, b) = (process(&w, who(ME)), process(&w, who(OTHER)));
-    let (_oa, mut sa) = life(&a, &one, &objects)?;
-    let (_ob, mut sb) = life(&b, &two, &objects)?;
+    let (_oa, mut sa) = life(&a, &one, Some(&objects))?;
+    let (_ob, mut sb) = life(&b, &two, Some(&objects))?;
     let pause = a.pause(&[Op::WriteAllAt], "id-*");
     let ta = thread::spawn(move || sa.create("orders", C1));
     check!(pause.arrived(), "a's create never wrote");
@@ -270,17 +271,17 @@ fn a_create_in_flight_is_never_read_half_made() -> Result<(), String> {
 fn a_crash_after_the_link_keeps_the_object() -> Result<(), String> {
     let (dir, two, objects, w) = (Scratch::new(), Scratch::new(), Scratch::new(), World::new());
     let a = process(&w, who(ME));
-    let (_o, mut s) = life(&a, &dir, &objects)?;
+    let (_o, mut s) = life(&a, &dir, Some(&objects))?;
     a.crash_at(Op::RemoveFile, "id-*");
     check!(s.create("orders", C1).is_err(), "the create ran past the crash");
     check!(objects_of(&objects).len() == 2, "the store holds {:?}", objects_of(&objects));
     w.kill(ME);
     let n = FaultDisk::after(&a, who(NEXT));
-    let (_on, _sn) = life(&n, &dir, &objects)?;
+    let (_on, _sn) = life(&n, &dir, Some(&objects))?;
     let names = objects_of(&objects);
     check!(names == [format!("id-{}", name_hash("shop", "orders"))], "the next life left {names:?}");
     let b = process(&w, who(OTHER));
-    let (_ob, mut sb) = life(&b, &two, &objects)?;
+    let (_ob, mut sb) = life(&b, &two, Some(&objects))?;
     let got = sb.create("orders", C2).map_err(|e| format!("b: {e:?}"))?;
     check!(got == C1, "b was answered {got:?}");
     Ok(())
@@ -291,12 +292,12 @@ fn a_crash_after_the_link_keeps_the_object() -> Result<(), String> {
 fn a_cut_before_the_link_leaves_the_name_free() -> Result<(), String> {
     let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
     let a = process(&w, who(ME));
-    let (_o, mut s) = life(&a, &dir, &objects)?;
+    let (_o, mut s) = life(&a, &dir, Some(&objects))?;
     a.cut_at(Op::HardLink, "id-*", Keep::Nothing);
     check!(s.create("orders", C1).is_err(), "the create ran past the cut");
     w.kill(ME);
     let n = FaultDisk::after(&a, who(NEXT));
-    let (_on, mut sn) = life(&n, &dir, &objects)?;
+    let (_on, mut sn) = life(&n, &dir, Some(&objects))?;
     let got = sn.create("orders", C2).map_err(|e| format!("next: {e:?}"))?;
     check!(got == C2, "the next life was answered {got:?}");
     Ok(())
@@ -312,7 +313,7 @@ fn a_store_s_folder_found_there_stands_a_cut() -> Result<(), String> {
     a.create_dir(&objects.join("objects")).map_err(|e| e.to_string())?;
     w.kill(ME);
     let n = FaultDisk::after(&a, who(NEXT));
-    let (_on, mut sn) = life(&n, &dir, &objects)?;
+    let (_on, mut sn) = life(&n, &dir, Some(&objects))?;
     let got = sn.create("orders", C1).map_err(|e| format!("next: {e:?}"))?;
     check!(got == C1, "the create was answered {got:?}");
     n.power_cut_now(Keep::Nothing);
@@ -326,10 +327,10 @@ fn a_store_s_folder_found_there_stands_a_cut() -> Result<(), String> {
 fn another_project_s_object_is_refused() -> Result<(), String> {
     let (one, two, objects, w) = (Scratch::new(), Scratch::new(), Scratch::new(), World::new());
     let (a, b) = (process(&w, who(ME)), process(&w, who(OTHER)));
-    let (_oa, mut sa) = life(&a, &one, &objects)?;
+    let (_oa, mut sa) = life(&a, &one, Some(&objects))?;
     sa.create("orders", C1).map_err(|e| format!("a: {e:?}"))?;
     another_project_s(&objects).map_err(|e| format!("{e}"))?;
-    let (_ob, mut sb) = life(&b, &two, &objects)?;
+    let (_ob, mut sb) = life(&b, &two, Some(&objects))?;
     let got = sb.create("orders", C1);
     check!(matches!(got, Err(Bad::Project(_))), "b was answered {got:?}");
     Ok(())
@@ -350,7 +351,7 @@ fn another_project_s(objects: &Scratch) -> std::io::Result<()> {
 fn a_create_looks_at_group_0_s_hold_first() -> Result<(), String> {
     let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
     let a = process(&w, who(ME));
-    let (_o, _t, ends) = thread_life(&a, &dir, &objects)?;
+    let (_o, _t, ends) = thread_life(&a, &dir, Some(&objects))?;
     asked(&ends, WRITE, C1)?;
     let at = |path: &str| dir.join("data").join(path);
     let put = |path: &str, line: &str| fs::write(at(path), line).map_err(|e| format!("{path}: {e}"));
@@ -375,7 +376,7 @@ fn a_create_looks_at_group_0_s_hold_first() -> Result<(), String> {
 fn the_thread_answers_each_ask_to_the_thread_that_asked() -> Result<(), String> {
     let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
     let a = process(&w, who(ME));
-    let (_o, s) = life(&a, &dir, &objects)?;
+    let (_o, s) = life(&a, &dir, Some(&objects))?;
     let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
     let (one, two, b1, b2) = (t.ends(), t.ends(), Bell::new(), Bell::new());
     check!(one.ask(ask(1, WRITE, C1), 0, &b1) && one.ask(ask(1, CREATE, C1), 0, &b1), "one asked");
@@ -399,11 +400,11 @@ fn the_thread_answers_each_ask_to_the_thread_that_asked() -> Result<(), String> 
 fn an_ask_made_again_takes_the_place_of_the_one_that_waits() -> Result<(), String> {
     let (dir, w) = (Scratch::new(), World::new());
     let first = process(&w, who(ME));
-    let (o1, _s1) = life(&first, &dir, &Scratch::new())?;
+    let (o1, _s1) = life(&first, &dir, Some(&Scratch::new()))?;
     let held =
         take_table(&o1.takes, "orders", &|| o1.own_from(), &|_| {}).map_err(|e| format!("the holder's take: {e}"))?;
     let (objects, b) = (Scratch::new(), process(&w, who(OTHER)));
-    let (_o, s) = life(&b, &dir, &objects)?;
+    let (_o, s) = life(&b, &dir, Some(&objects))?;
     let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
     let (one, two, bell, other) = (t.ends(), t.ends(), Bell::new(), Bell::new());
     check!(two.ask(ask(9, WRITE, C2), 0, &other), "two asked");
@@ -438,7 +439,7 @@ fn an_ask_made_again_takes_the_place_of_the_one_that_waits() -> Result<(), Strin
 fn an_open_of_a_lost_table_is_answered_under_threads() -> Result<(), String> {
     let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
     let a = process(&w, who(ME));
-    let (_o, tables, s) = life_of(&a, &dir, &objects)?;
+    let (_o, tables, s) = life_of(&a, &dir, Some(&objects))?;
     let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
     let ends = t.ends();
     check!(asked(&ends, WRITE, C1)? == Some((WRITE, C1)), "the first ask");
@@ -474,7 +475,7 @@ fn first_line(dir: &Scratch, group: Group) -> Result<(), String> {
 fn a_slow_disk_call_holds_up_no_look_at_rest() -> Result<(), String> {
     let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
     let a = process(&w, who(ME));
-    let (_o, tables, s) = life_of(&a, &dir, &objects)?;
+    let (_o, tables, s) = life_of(&a, &dir, Some(&objects))?;
     let t = StoreThread::start(s).map_err(|e| format!("no thread: {e}"))?;
     let ends = t.ends();
     check!(asked(&ends, WRITE, C1)? == Some((WRITE, C1)), "the write");
@@ -517,11 +518,12 @@ fn a_slow_disk_call_holds_up_no_look_at_rest() -> Result<(), String> {
 /// power, at each of its disk calls. The next start goes on with the id it
 /// was at. With the table's folder deleted between the two, a create that
 /// was answered, whose copy may have opened and answered, is never made
-/// again: the table is broken.
+/// again: the table is broken. So with a store, and for a root alone.
 fn a_founding_stopped_at_any_call_goes_on_and_none_is_made_twice() -> Result<(), String> {
-    for power in [false, true] {
+    for (power, alone) in [(false, false), (true, false), (false, true), (true, true)] {
         for at in 0.. {
-            if !founding_stopped(at, power).map_err(|e| format!("call {at}, power {power}: {e}"))? {
+            let got = founding_stopped(at, power, alone);
+            if !got.map_err(|e| format!("call {at}, power {power}, alone {alone}: {e}"))? {
                 break;
             }
         }
@@ -531,11 +533,12 @@ fn a_founding_stopped_at_any_call_goes_on_and_none_is_made_twice() -> Result<(),
 
 /// One founding stopped at call `at`, then each next start; false once it
 /// makes no such call.
-fn founding_stopped(at: u64, power: bool) -> Result<bool, String> {
+fn founding_stopped(at: u64, power: bool, alone: bool) -> Result<bool, String> {
     let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
+    let objects = (!alone).then_some(&objects);
     let a = process(&w, who(ME));
     a.track();
-    let (_o, _t, ends) = thread_life(&a, &dir, &objects)?;
+    let (_o, _t, ends) = thread_life(&a, &dir, objects)?;
     let from = a.calls();
     if power {
         a.cut_at_call(from + at, Keep::Nothing);
@@ -557,7 +560,7 @@ fn founding_stopped(at: u64, power: bool) -> Result<bool, String> {
         if deleted {
             fs::remove_dir_all(dir.join("data").join("orders")).or_else(gone_already).map_err(|e| e.to_string())?;
         }
-        let (_ob, _tb, ends) = thread_life(&b, &dir, &objects)?;
+        let (_ob, _tb, ends) = thread_life(&b, &dir, objects)?;
         check!(ends.ask(ask(1, WRITE, C2), 0, &Bell::new()), "the store thread is gone");
         let got = answers(&ends, 1)?;
         let fine = match (got.first(), deleted) {
@@ -588,7 +591,7 @@ fn gone_already(e: std::io::Error) -> std::io::Result<()> {
 fn a_failed_ask_stops_the_thread() -> Result<(), String> {
     let (dir, objects, w) = (Scratch::new(), Scratch::new(), World::new());
     let a = process(&w, who(ME));
-    let (_o, _t, ends) = thread_life(&a, &dir, &objects)?;
+    let (_o, _t, ends) = thread_life(&a, &dir, Some(&objects))?;
     asked(&ends, WRITE, C1)?;
     another_project_s(&objects).map_err(|e| format!("{e}"))?;
     check!(asked(&ends, CREATE, C1)?.is_none(), "the create was answered");

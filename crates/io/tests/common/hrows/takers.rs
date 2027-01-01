@@ -42,7 +42,7 @@ impl Taker {
         let takes = Takes {
             disk: d,
             root: root.into(),
-            objects: root.join("objects"),
+            objects: Some(root.join("objects")),
             word,
             member,
             me,

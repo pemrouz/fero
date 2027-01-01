@@ -152,7 +152,7 @@ fn a_follower_beside_its_holder() {
     let b = start(1);
     let nb = open(&b, "orders");
     assert!(turn_until(&b, 10_000, |b| b.is_open(nb)), "the second does not follow it");
-    let id = founded(dir.path(), "shop", "orders");
+    let id = founded(dir.path(), "orders");
     let mut two = Two { s: [(a, na), (b, nb)], room: Room::new(1 << 20), id, asks: [0; 2] };
     let mut out = std::io::stderr();
     for _ in 0..2 {
@@ -186,7 +186,7 @@ fn moved(rows: u64, bytes: usize) -> [(Duration, u64); 2] {
     let a = start(0);
     let na = open(&a, "orders");
     assert!(turn_until(&a, 10_000, leads), "the first server does not hold the table");
-    let (b, nb, id) = (start(1), 0, founded(dir.path(), "shop", "orders"));
+    let (b, nb, id) = (start(1), 0, founded(dir.path(), "orders"));
     let mut two = Two { s: [(a, na), (b, nb)], room: Room::new(1 << 20), id, asks: [0; 2] };
     let value = Value::Text("x".repeat(bytes));
     for _ in 0..rows {

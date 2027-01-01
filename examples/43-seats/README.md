@@ -4,7 +4,7 @@ A buyer holds up to four seats for 20 seconds and pays for all of them or none. 
 twice, and a hold nobody pays for goes by itself, even if the buyer or a server dies.
 
 ```sh
-fero run --copies 3   # terminal 1
+fero run --servers 3  # terminal 1
 node buyer.ts ann     # terminal 2
 node buyer.ts bob     # terminal 3
 ```

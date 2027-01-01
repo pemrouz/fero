@@ -62,21 +62,34 @@ impl Objects {
             LOOK => {}
             WRITE => _ = files.insert(a.name.clone(), Dir::Candidate(a.id)),
             KEEP => _ = files.insert(a.name.clone(), Dir::Id(a.id)),
-            CREATE => {
-                let id = self.stored.entry(a.name.clone()).or_insert(a.id);
-                if self.gone.contains(id) {
-                    *id = a.id;
-                }
-                return Some((CREATE, *id));
-            }
+            CREATE => return Some((CREATE, self.create(&a.name, a.id))),
             form => panic!("monitor: one-id: a store ask of form {form}"),
         }
         Some((a.form, a.id))
     }
 
-    /// The id the store holds for `name`, once one is created.
-    pub(crate) fn stored(&self, name: &str) -> Option<[u8; 16]> {
-        self.stored.get(name).copied()
+    /// The id the store holds for `name` once it was asked to create it with
+    /// `id`: the first, until its table is dropped.
+    fn create(&mut self, name: &str, id: [u8; 16]) -> [u8; 16] {
+        let kept = self.stored.entry(String::from(name)).or_insert(id);
+        if self.gone.contains(kept) {
+            *kept = id;
+        }
+        *kept
+    }
+
+    /// A root alone founds `name` with its candidate `id` and asks no store
+    /// (spec/DISK.md 2.9): one id, however often its takers begin, until the
+    /// table is dropped.
+    pub(crate) fn founds(&mut self, name: &str, id: [u8; 16]) {
+        let first = self.create(name, id);
+        assert!(first == id, "monitor: one-id: a root founds {name} with id {id:02x?}, after {first:02x?}");
+    }
+
+    /// The root that held `name` is gone whole: its next id is another's.
+    pub(crate) fn forget(&mut self, name: &str) {
+        self.stored.remove(name);
+        self.opened.remove(name);
     }
 
     /// Whether the table `id` is marked gone: what its copies still do, each
@@ -110,7 +123,6 @@ impl Objects {
     /// every other copy of the name opened with, or another once that one's
     /// table is dropped.
     pub(crate) fn opened(&mut self, server: u32, name: &str, id: [u8; 16]) {
-        self.named.insert(id, String::from(name));
         if self.opened.get(name).is_some_and(|first| *first != id && self.gone.contains(first)) {
             self.opened.remove(name);
         }
@@ -128,12 +140,17 @@ impl FullWorld {
     /// created.
     #[must_use]
     pub fn id(&self, name: &str) -> [u8; 16] {
-        self.objects.stored(name).unwrap_or_default()
+        self.objects.stored.get(name).copied().unwrap_or_default()
     }
 
     /// `one-id` at `server`'s open of `name` with `id`; the monitor
     /// learns `#sessions`' id from it.
     pub(crate) fn opened(&mut self, server: u32, name: &str, id: [u8; 16]) {
+        self.objects.named.insert(id, String::from(name));
+        // What a life still up opens of a root gone whole went with it.
+        if self.root.gone(server) {
+            return;
+        }
         self.objects.opened(server, name, id);
         if name == "#sessions" {
             self.monitor.sessions_opened(id);

@@ -70,7 +70,7 @@ fn forms_13_and_14_are_on_each_thread_s_tape_under_shared() {
 /// A whole-resource `SUB` of `orders` in state mode, numbered `sub`, of
 /// group `g`: the id the store beside `dir` founded (spec/HEAL.md 2.3).
 fn sub(m: &mut Vec<u8>, dir: &Scratch, sub: u64, g: u16) {
-    let id = common::scratch::founded(dir.path(), "shop", "orders");
+    let id = common::scratch::founded(dir.path(), "orders");
     wire::flow::put_sub(m, sub, &id, wire::flow::WHOLE, wire::flow::STATE, g, &[], None).unwrap();
 }
 
