@@ -128,7 +128,7 @@ In `server/test/test-world.test.ts` unless said. Each is red with the piece it n
 - TEST-01's: a fresh world, an open, a method's call, ten writes and the close, at most 5 ms at the 99th percentile of 200, the first 20 left out.
 - `advance('1h')` over a world with one server and one client that do nothing: at most 20 ms.
 
-Read on the build box (`perf/test-world/bench.ts`): the first line 4.7 to 4.8 ms at the 99th percentile and 2.6 at the median, the first world of a process 45, the second line 1 to 2.
+Read on the build box (`perf/test-world/bench.ts`): the first line 4.7 to 5.6 ms at the 99th percentile and 2.6 at the median over fourteen runs, the slowest worlds those where the engine frees memory twice; the first world of a process 45, the second line 1 to 2.
 
 ## 8. What it is not
 
