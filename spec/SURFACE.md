@@ -48,7 +48,7 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 | A server that says nothing | `link-pings.5` | the client; Node answers | [client DESIGN](../client/DESIGN.md) 2.4 | yes |
 | Methods in full | `methods.3` to `.5`, `.11`, `.13`, `call-path.1`, `error-shape.2`, `data-views.1` | the server's TypeScript; the client | 2.7 | all but the handler's half of `data-views.1` |
 | A method acts alone | `method-steps.1` to `.9` | the kernel for `.2` to `.5` and `.8`; the server's TypeScript for the rest | 2.17 | all but `.8`, the hold |
-| `f.cluster`, the memory guard | `cluster.1` to `.4`, `memory-guard.1` to `.7` | the client and the server's TypeScript; Node's health | 2.8 | no |
+| `f.cluster`, the memory guard | `cluster.1` to `.4`, `memory-guard.1` to `.7` | the client and the server's TypeScript; Node's health | [CLUSTER.md](CLUSTER.md), 2.8 | no |
 | Config | `config-cascade.1` to `.3` | the server's TypeScript | 2.9 | yes |
 | The test world | `world.3`, `world.4`, `world.6` | `server/test-world/`, `crates/solo` | [WORLD.md](WORLD.md) | `world.6`; `world.3` between two groups |
 | The types | `types.1` | `tools/typecheck.mjs` | [TYPES.md](TYPES.md) | yes |
@@ -139,10 +139,7 @@ Its own page: [METHODS.md](METHODS.md), the frame of step A9 but for the method 
 
 **Not built yet.**
 
-- **`f.cluster`** (`cluster.1` to `.4`; OPS-08) is a live link that the open holds. `value` is a new frozen object at each change.
-  - It holds `id`, `members` and `groups`, `undefined` until a server answers, with each group's leader, the lag of its log and its fold, writes a second, waiting writes, and each copy's memory and clients.
-  - On a server it is read from Node's health (SHAPES 10.5). How a client hears it is open (7.2 item 8): a system resource's link, or a field of an answer that may be skipped.
-  - `links` lists this process's open links. `writes` lists its pending and refused writes, and `lookup(attempt)` says how one ended.
+- **`f.cluster`** (`cluster.1` to `.4`; OPS-08) has its own page: [CLUSTER.md](CLUSTER.md). First what a process knows by itself: the servers and who leads, its open links, its writes on their way. Then what only a server knows, from Node's health (SHAPES 10.5): how a client hears that is open (7.2 item 8).
 - **The memory guard** (`memory-guard.1` to `.7`) counts a hold on a whole resource against the `memory` key, as RSS.
   - Health warns at 80 %. A hold that will not fit is refused `not-held` when it opens. A live one past the line ends `not-held`, and its rows are dropped.
   - Holds end one at a time, in a fixed order. Only when none is left does a server refuse writes `read-only`, by slice 2's write gate.
