@@ -9,6 +9,7 @@ import { type Answer } from './codec/answer.ts'
 import { type SlotAt } from './codec/cursor.ts'
 import { DONE, DROPPED, FENCED, GAP, LAPSED, MOVED, NO_LEADER, RETRY, UNKNOWN, WRONG_CLUSTER } from './codec/code.ts'
 import { VERSION } from './codec/frame.ts'
+import { sameBytes } from './codec/num.ts'
 import { slotOfStep } from './codec/slot.ts'
 import { acksOf } from './batch.ts'
 import { type Behind } from './behind.ts'
@@ -403,7 +404,7 @@ export class Attempts {
       rows: a.rows.slice(),
       path: a.path.slice(),
     }
-    link.ask(head, bodyOf(a, this.#tally), { attempt: a, copy, left: false, hint: null, check })
+    link.ask(head, bodyOf(a, this.#tally), { attempt: a, copy, left: false, hint: null, check, table: res.id })
     link.checked.add(res.name)
     a.state = 'out'
     a.at = now + span
@@ -547,6 +548,7 @@ export class Attempts {
    * a leader change is a kind 3 item, which calls `resend`.
    */
   learned(res: Resource, fresh: readonly number[]): void {
+    this.#streams.table(res.name, res.id)
     // An attempt made before its resource's routes waits for them, new: the lease's register, made
     // beside `#sessions`' hint. It goes at the next drain.
     if (this.#open.some((a) => a.resource === res.name && a.state === 'new')) this.#net.poke()
@@ -561,7 +563,7 @@ export class Attempts {
    * One answer to a copy of `a`, by 2.4's table. Only the latest copy's counts
    * (`client-sessions.1`). A LinkFault leaves the copy out on the link, which is then lost.
    */
-  answer(link: Link, { attempt: a, copy, check }: SentCopy, told: Answer): void {
+  answer(link: Link, { attempt: a, copy, check, table }: SentCopy, told: Answer): void {
     // A version rides a done answer to a write, but for a skipped one and a bare mark's (SHAPES 7.5 field 4).
     if (told.code === DONE && a.kind === 'write' && told.version === null && !told.skipped) throw new LinkFault('a write\'s done with no version')
     if (told.code === DONE && a.kind === 'mark' && told.version !== null) throw new LinkFault('a bare mark\'s done with a version')
@@ -570,7 +572,9 @@ export class Attempts {
     const list = many === null ? null : acksOf(many, told.result, (key, v, result) => new Ack(key, v, false, a.name, result))
     // What it wrote is seen and waited for at the newest: its own version is its last item's.
     const ans = list?.newest == null ? told : { ...told, version: list.newest }
-    const res = this.#opens.get(a.resource)
+    // An answer of a table removed since says nothing of the one its name has now (spec/DROP.md 3).
+    const now = this.#opens.get(a.resource)
+    const res = now !== undefined && (now.id === table || sameBytes(now.id, table)) ? now : undefined
     // A server holds every later link to the id the first check gave (`soft-directory.13`), so
     // one that names another took an ask that was not its own.
     if (ans.check !== null && res !== undefined && this.#opens.otherId(res, ans.check)) throw new LinkFault('a check\'s answer naming another resource id')

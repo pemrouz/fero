@@ -22,6 +22,7 @@
 import { rule } from './rule.ts'
 import { randomBytes } from './world.ts'
 import { type SlotAt } from './codec/cursor.ts'
+import { sameBytes } from './codec/num.ts'
 import { isMarkStream } from './codec/record.ts'
 import { streamHex } from './error.ts'
 
@@ -183,6 +184,12 @@ export class Stream {
     if (i > 1) s.made.splice(0, i - 1)
   }
 
+  /**
+   * The name `res` is another table's now (spec/DROP.md 3), whose log has no number of this stream:
+   * each slot's first ask there names 0 before it, as a new life's does. An open number keeps.
+   */
+  anew(res: string): void { for (const s of this.#slots.get(res)?.values() ?? []) s.made = [...s.open] }
+
   /** The open numbers of resource `res`'s `slot`, lowest first. */
   open(res: string, slot: number): readonly bigint[] { return this.#slot(res, slot).open }
 
@@ -238,7 +245,9 @@ export const sessionId = (): bigint => {
 export class Streams {
   readonly #ids = new Set<bigint>()
   /** Its own streams, whose ids `#ids` keeps apart: an attempt rides only one of them. */
-  readonly #mine = new WeakSet<Stream>()
+  readonly #mine = new Set<Stream>()
+  /** The id each name's table had when it was last learned: another is another table (spec/DROP.md 3). */
+  readonly #tables = new Map<string, Uint8Array>()
   readonly #onLife: () => void
   /** Past sessions, and streams their callers ended, each let go once no attempt of it is open (2.7). */
   #past: Stream[] = []
@@ -256,6 +265,14 @@ export class Streams {
 
   /** Whether `s` is one of them. */
   has(s: Stream): boolean { return this.#mine.has(s) }
+
+  /** The table of `name` is the one of `id`: where it was another, no stream has a number there yet. */
+  table(name: string, id: Uint8Array): void {
+    const had = this.#tables.get(name)
+    if (had !== undefined && (had === id || sameBytes(had, id))) return
+    this.#tables.set(name, id)
+    if (had !== undefined) for (const s of this.#mine) s.anew(name)
+  }
 
   /** Takes `s` as one of them. */
   add(s: Stream): Stream {
@@ -293,6 +310,7 @@ export class Streams {
     this.#past = this.#past.filter((s) => {
       if (rides(s)) return true
       this.#ids.delete(s.id)
+      this.#mine.delete(s)
       return false
     })
   }

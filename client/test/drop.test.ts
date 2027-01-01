@@ -5,13 +5,14 @@ import assert from 'node:assert/strict'
 import { DROPPED, RETRY } from '../src/codec/code.ts'
 import { putDropAsk } from '../src/codec/heal.ts'
 import { Writer } from '../src/codec/num.ts'
+import { slotOfStep } from '../src/codec/slot.ts'
 import { drop } from '../src/drop.ts'
 import type { FeroError } from '../src/error.ts'
 import { type Opened } from '../src/index.ts'
 import { AGAIN_MS } from '../src/net.ts'
 import type { DropOptions } from '../src/types.ts'
 import { golden } from './golden.ts'
-import { type Any, type GotDrop, Script, fails, keyIn, opened, settle, settled } from './script.ts'
+import { type Any, type Got, type GotDrop, Script, fails, keyIn, opened, settle, settled } from './script.ts'
 
 const HOSTS = ['a', 'b', 'c']
 
@@ -188,6 +189,48 @@ test('a handle this client has open ends with its own drop, and the name opened 
   assert.equal((await fails(root(f)[keyIn(0)].set(1))).code, 'closed')
   const g = await opened(s)
   await root(g)[keyIn(0)].set(1)
+})
+
+test('a name that is another table now: each slot\'s first write there names no number before it, and a late answer of the old one says nothing', async () => {
+  const s = new Script()
+  s.auto.writes = false
+  const old = await opened(s)
+  const other = await opened(s, 'users')
+  const k = keyIn(0)
+  const write = async (f: Opened, value: number): Promise<[Got, PromiseLike<unknown>]> => {
+    const p = root(f)[k].set(value)
+    p.catch(() => {})
+    wait(s, 50)
+    return [s.kind('write').at(-1)!, p]
+  }
+  const done = async (g: Got, seq: number): Promise<void> => {
+    s.reply(g, { version: { epoch: 0, seq } })
+    s.flush()
+    await settle()
+    s.pump()
+  }
+  for (const n of [1, 2]) await done((await write(old, n))[0], n * 256)
+  const [late, left] = await write(old, 3)
+  assert.deepEqual([late.ask.numbers.number, late.ask.numbers.before], [3, 2])
+  // The app closes it, and while it has none of the name open the table is removed and made again.
+  assert.equal(await old.close(), true)
+  await fails(left)
+  s.anew('orders')
+  const now = await opened(s)
+  await done(late, 9 * 256)
+  assert.deepEqual(s.faults, [], 'its link stays')
+  const [g, p] = await write(now, 4)
+  assert.deepEqual(g.ask.resource, s.idOf('orders'))
+  assert.deepEqual([g.ask.numbers.before, g.ask.numbers.floor], [0, g.ask.numbers.number])
+  await done(g, 256)
+  await p
+  const read = root(now)[k].get()
+  wait(s, 50)
+  assert.deepEqual(s.subs.at(-1)!.sub.cursor, [{ slot: slotOfStep(k), at: { epoch: 0, seq: 256 } }], 'its floor is its own write\'s place')
+  read.catch(() => {})
+  const [h] = await write(now, 5)
+  assert.equal(h.ask.numbers.before, g.ask.numbers.number)
+  await other.close()
 })
 
 test('the client\'s stop ends a drop that waits, `closed`', async () => {

@@ -469,6 +469,9 @@ export class Script {
     return id16(n)
   }
 
+  /** The table of `name` was removed and made again: another id (spec/DROP.md 3). */
+  anew(name: string): void { this.#ids.set(name, 0x80 + this.#ids.size) }
+
   /** The next sequence in `slot` (3.1: a slot's own count), of the resource `id`, `orders` unless given. */
   nextSeq(slot: number, id: Uint8Array = this.idOf('orders')): number {
     const book = this.bookOf(id)

@@ -33,7 +33,7 @@ import { type Attempt } from './attempt.ts'
 import { type Sub } from './subs.ts'
 
 /** A copy of an attempt on a link; `check`: it carried the resource check. */
-export interface SentCopy { attempt: Attempt, copy: number, left: boolean, hint: null, check: boolean }
+export interface SentCopy { attempt: Attempt, copy: number, left: boolean, hint: null, check: boolean, table: Uint8Array }
 
 /** What one ask on a link is: a copy of an attempt, or an open's hint. */
 export type Sent = SentCopy | { attempt: null, copy: number, left: boolean, hint: Hint }

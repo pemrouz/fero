@@ -32,7 +32,7 @@
 - **A server whose app has the table open** says in its log that it was removed. If that was all it had open it stops, as at its last `close()`, and says so.
 - **An open that waits** for a table that goes meanwhile goes on, to the new one of its name.
 - **Everyone else who has it open** hears at once. What is in flight answers `closed`, `unknown` where the write may have landed before the door closed and `refused` where the server said it came after. Links reject `closed`, a loop ends by throwing it, and a later read throws `ended`. Each error's hint says that the table was removed, by `fero.drop`, since the app's own `close()` gives the same codes (7.3 item 2 of SURFACE). A handle of the table stays closed when its name is opened again.
-- **A name opened again** is a new table with a new id. A position kept from the old one is refused `bad-cursor`, since it carries the old id.
+- **A name opened again** is a new table with a new id. A position kept from the old one is refused `bad-cursor`, since it carries the old id. A writer's first write to each slot of it names no number before it (`stream-numbers.3`), since its log has none of the writer's, and an answer that comes late from the old table says nothing of the new one.
 - **A deriver** whose source or target is dropped stops for good, and its line says why ([server/derive/DESIGN.md](../server/derive/DESIGN.md) 2.1).
 - **The debugger** keeps reading what was recorded of it, in `runs/`, until that is tidied.
 
