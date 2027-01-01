@@ -230,7 +230,7 @@ Slice 4 holds **158 rules, of the 160 its cap allows** ([card 0023](cards/0023-m
 
 ### 5.1 The world
 
-No world but `judge`, `grouped` and `past` draws an op, a batch, a merge, a ttl, a touch, or a guard but `version`, and the last two alone draw rows in groups and room writes. The tests of the kernel, of `wire`, of the client and of the server hold those parts alone (5.5 to 5.16).
+No world but `judge`, `grouped`, `past` and `derive-rows` draws an op, a batch, a merge, a ttl, a touch, a lock, a tie, or a guard but `version`, and `grouped` and `past` alone draw rows in groups and room writes. The tests of the kernel, of `wire`, of the client and of the server hold those parts alone (5.5 to 5.16).
 
 **New configurations.** Each gets its monitors and its planted mistakes before its step's code. Each must be green on seeds 1 to 200 twice, with the same lines.
 
@@ -253,7 +253,7 @@ No world but `judge`, `grouped` and `past` draws an op, a batch, a merge, a ttl,
 - *`log-end`*, at the seed's end, reads each such row's log from its start. The records of one stream and number are one write, which a client made, once. On the row right before it the model takes it, and makes the same records in the same order. The answer told gives the versions and the results the model gives, a batch's one by one. A refusal in the log is the model's there. A write told `done` is in the log, and one told refused is not. A `conflict` names the row's version, and on the row at that version the model refuses it; any other refusal of the judge's is the model's on some row since the last version told before the write was made. No write is told a code the model does not know.
 - *`ttl`*: a write's end is its length after a time from the batch before its own up to its own batch's; a field's write, a merge and a push keep the end, a whole row's write with no ttl ends it; `op.now` gives a time in the same span. fero removes a row only past its end, and no batch in the log leaves a row whose end is below the batch's own time (5.13 pick 2). What a client's link shows is the fold of the log (M-rows), so no copy reads a row past the record that ended it.
 - *Planted mistakes*, each red within 20 seeds: `judged-writes.2`, `.3` and `.6`, `field-guards.1`, `shape-rule.1`, `field-records.1`, `writer-judging.6` and `writer-time.4` switched off. One the world cannot reach is said so here, with the test that holds it.
-- *Locks and ties* (5.16, 5.17) came after, their frame before their code too. A guard is a lock one time in six: one of two names, and as its token the last version told of the partition or an older one. One whole-row write in three is tied to its client's session, with a ttl or with none. On a seed that rests, client 0 stops once past its lease ([server DESIGN](../server/DESIGN.md) 2.5), so a session with rows tied to it ends. The model keeps the session each row is tied to, and each partition's highest token taken for a name. `log-end` holds the tie and the lock on each record, and that a `fenced` names the highest token.
+- *Locks and ties* (5.16, 5.17) came after, their frame before their code too. One write in three is under a lock in place of another guard: one of two names, and as its token a version told of the partition, old or new. One whole-row write in two is tied to its client's session, with a ttl or with none. Client 0 alone writes to the last partition, so what it tied there last is there when its session ends. On a seed that rests, client 0 stops once past its lease ([server DESIGN](../server/DESIGN.md) 2.5), so a session with rows tied to it ends. The model keeps the session each row is tied to, and each partition's highest token taken for a name. `log-end` holds the tie and the lock on each record, and that a `fenced` names the highest token.
 - *`tied`*: a tied record comes at or after its session's register in `#sessions`, by their writer times. fero removes a row for its session only if the row is tied to it, and at or after the lease's remove. At the seed's end no row is tied to a session whose lease is gone.
 - *Their planted mistakes*, each red within 20 seeds: `fence-tokens.1` and `.2`, `presence-rows.4`, `.5` and `.6` switched off. Over 200 seeds a lock passes and fails, and rows go with their session.
 - *The reading.* Seeds 1 to 200 green twice with the same lines, with a thread a group and with one for all; then 1 to 1,000 once. Over 200 seeds each verb is taken and refused, each guard passes and fails, a batch is taken and refused whole, a row expires, and a write sent again is told its result.
@@ -785,7 +785,7 @@ The bytes are SHAPES 5.2 (more-flags bit 1, no field) and 7.5 (field 14's bit 1)
 5. **The removes** (`presence-rows.6`). When a group is fed a lapse, its leader logs an expiry of each row tied to that session at the log end, reason 4 `session` (SHAPES 11.3), in its next batches, as a ttl's (5.13 pick 3). A new leader does the same at its gain for each fed session that still has rows. A follower writes none. A row that ended first by its ttl is gone; the second finds no row.
 6. **A clean end** removes the lease's row at once, so the tied rows do not wait for a lapse ([client DESIGN](../client/DESIGN.md) 2.7). A hard kill or a lost network does wait for it.
 
-**The tests.** `crates/kernel/tests/tied.rs`: S1, seeded, against a model on a leader and a follower, at every step; S2 names each case; `tieds/known.rs` a Node's door, `tieds/time.rs` the readings. `crates/io/tests/shared.rs` a register's crossing; `wire`'s goldens hold the bytes; the client's `tie.test.ts` picks 1 and 2. Each bites on a planted form and with each rule off. No world draws a tie (7.2 item 38).
+**The tests.** `crates/kernel/tests/tied.rs`: S1, seeded, against a model on a leader and a follower, at every step; S2 names each case; `tieds/known.rs` a Node's door, `tieds/time.rs` the readings. `crates/io/tests/shared.rs` a register's crossing; `wire`'s goldens hold the bytes; the client's `tie.test.ts` picks 1 and 2. Each bites on a planted form and with each rule off. `judge` draws them in the world, and its monitor `tied` holds them (5.1).
 
 **The readings**, on the fat LTO build (V5-73), against v5 before ties, lines fixed first *(counted)*. Within 5 of the base: a plain write, `Group::step_held` an ask, −17.66; a record at 1 and 64 writers, +1.54 and +1.53 at a million rows and +2.35 and +2.36 at PK2's; a follower's −0.50. Recorded, with its misses: a tied write, an ask, with 1, 1,000 and 100,000 sessions known, 14,333, 13,962 and 14,459 (plain 10,944 to 11,188), LL misses 6.8, 5.6 and 0.1; a follower's tied record 6,671 (plain 5,390). Recorded: a lapse fed with 1, 100 and 10,000 rows tied, the leader's instructions a row removed, 37,417, 5,570 and 5,731.
 
@@ -899,7 +899,7 @@ Each step has a short code, which comments, tests and other pages use.
 |---|---|---|---|
 | AD | the raise of `data`'s schedule version (`data-contract.2`, 2.15) | the raise in both repos; `data`'s suite and pins; fero's pin moved | the owner's publish of `data` 5 |
 | A2 | `op.max` and `op.min` on texts (5.6) | PERF-09's per-writer reading | |
-| A3 | the world drawing rooms, ties and streams, in its `judge` configuration (5.1; 7.2 items 19 and 38) | `judge` whole, with `room` | |
+| A3 | the world drawing resources that keep no rows, in its `judge` configuration (5.1) | `judge` whole | |
 | A4 | `fold-version.2`: `data`'s build digest as the fold version (2.2) | its row in `fold-version`'s tests | slice 2's fold version entry |
 | A5 | P4's plain case against v5 747ac3b4's build (5.19's lines) | P4 by `turns.sh` | nothing |
 | A6 | a log reader's rate, 1.3 % under its line (LOG.md, *The lines*) | another cut of some 25 ns a frame, the line read again | nothing |
@@ -949,7 +949,7 @@ Closed, and still cited by number:
 - **16.** A plain field write's row is checked, and a merge's (5.16 pick 5).
 - **29.** The writer time a ttl counts from never goes back in a term (5.13).
 - **31.** A quiet group's row expires at a tick, with no write to wake it (5.13).
-- **38.** No world draws a tie: the three `presence-rows` ids are pinned as item 14 says, each biting in the kernel's `tests/tied.rs`.
+- **38.** `judge` draws ties (5.1).
 
 ### 7.3 Owner points
 

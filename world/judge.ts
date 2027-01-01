@@ -1,26 +1,29 @@
 // The judged writes of `judge` (spec/SURFACE.md 5.1) and the plain model that holds them. Each
 // client writes to four rows of `orders` that nothing else writes: sets, removes, ops, merges,
-// pushes, touches and batches, of a row or a field, with guards and ttls. On `grouped`
-// (spec/GROUPED.md 4) they are four rooms of `rooms`, some written whole. Both are partitions
-// here, a plain row the one row `''` of its own.
+// pushes, touches and batches, of a row or a field, with guards, locks, ttls and ties. On
+// `grouped` (spec/GROUPED.md 4) they are four rooms of `rooms`, some written whole. Both are
+// partitions here, a plain row the one row `''` of its own.
 //
 // `log-end`, at the seed's end, reads each partition's log from its start: every write there is one
 // a client made, once, and is what the model, which works on plain JavaScript rows, makes of it on
 // the rows right before it; and every answer told is the model's. `ttl` holds the times: an end is
 // its length after the writer time, fero removes a row only past its end, and no batch leaves one
-// past it.
+// past it. `tied` holds the rows tied to a session: each comes once its session is registered,
+// goes for it only once its lease is gone, and is gone by the end.
 import { type Opened } from '../client/src/index.ts'
 import { type Client } from '../client/src/client.ts'
 import { FeroError } from '../client/src/error.ts'
 import { type Ack } from '../client/src/handle.ts'
 import { op } from '../client/src/op.ts'
 import { Reader } from '../client/src/codec/num.ts'
+import { MORE_TIE, lockOf } from '../client/src/codec/record.ts'
 import { slotOfText } from '../client/src/codec/slot.ts'
 import { type Parts, readVersionText } from '../client/src/codec/version.ts'
 import { codeName } from '../client/src/codec/code.ts'
 import type { Draw } from './app.ts'
 import { type ConfigName, inRooms } from './wasm.ts'
 import { type Fold, type Rec, past } from './log.ts'
+import { type Lease } from './lapse.ts'
 import { lengthOf } from '../client/test/server-half.ts'
 import { MonitorRed, insideFault, same, show } from './monitor.ts'
 
@@ -34,7 +37,7 @@ export const judgedOn = (config: ConfigName): On | null =>
 const OUT_MOST = 4
 
 /** A guard as an app writes it. */
-type Cond = { readonly version: string } | { readonly absent: true } | { readonly present: true } | { readonly expired: true } | { readonly equals: unknown }
+type Cond = { readonly version: string } | { readonly absent: true } | { readonly present: true } | { readonly expired: true } | { readonly equals: unknown } | { readonly lock: { readonly name: string, readonly token: string } }
 
 /** One write as it was drawn, a batch's item too: `x` a set's value, a merge's fields, a push's items, an op's operand, the rows of a `room` write, none for its remove. */
 export interface Want {
@@ -46,6 +49,7 @@ export interface Want {
   readonly max?: number
   readonly cond?: Cond
   readonly ttl?: number
+  readonly while?: 'session'
 }
 
 /** One ask of an app's: a write, or a batch of them on one partition. */
@@ -53,6 +57,7 @@ export interface Judged {
   readonly process: number
   readonly part: string
   readonly wants: readonly Want[]
+  /** Its attempt's, which a tied write not sent yet changes with its session (5.17 pick 2). */
   readonly stream: bigint
   readonly number: bigint
   readonly invoked: number
@@ -66,14 +71,16 @@ export interface Judged {
 
 // ---- The plain model ------------------------------------------------------------------------
 
-/** A row at the log end: its value, `undefined` when it is not there, its last version, its end and the ttl it came from. */
-export interface Row { readonly value: unknown, readonly seq: number, readonly end: number | null, readonly length: number | null }
-const NONE: Row = { value: undefined, seq: 0, end: null, length: null }
-/** A partition at the log end: its rows that were ever there, and its last version. */
-interface Part { readonly rows: ReadonlyMap<string, Row>, readonly seq: number }
+/** A row at the log end: its value, `undefined` when it is not there, its last version, its end and the ttl it came from, and the session it is tied to. */
+export interface Row { readonly value: unknown, readonly seq: number, readonly end: number | null, readonly length: number | null, readonly tie?: bigint | null }
+const NONE: Row = { value: undefined, seq: 0, end: null, length: null, tie: null }
+/** Each lock's fence, the highest token taken. */
+type Fences = ReadonlyMap<string, number>
+/** A partition at the log end: its rows that were ever there, its last version and its fences. */
+interface Part { readonly rows: ReadonlyMap<string, Row>, readonly seq: number, readonly fences: Fences }
 
-/** A record a write makes: the value at a path of a row, `undefined` for a remove, and whether the row's end goes with it. */
-export interface Made { readonly row: string, readonly path: readonly string[], readonly value: unknown, readonly length: number | null }
+/** A record a write makes: the value at a path of a row, `undefined` for a remove, whether the row's end goes with it, and whether it ties the row. */
+export interface Made { readonly row: string, readonly path: readonly string[], readonly value: unknown, readonly length: number | null, readonly tied?: true }
 /** What the model makes of a write: the records, the value each row it names is left with, and its result; or its refusal. */
 export type Took = { readonly made: readonly Made[], readonly left: ReadonlyMap<string, unknown>, readonly result?: unknown } | { readonly no: string }
 
@@ -103,8 +110,18 @@ const shape = (v: unknown, path: readonly string[]): string | null => {
   return null
 }
 
-/** What a write does to the rows `on`, judged at `time`: the shape first, then the guard, then its work. */
-export const took = (on: ReadonlyMap<string, Row>, w: Want, time: number): Took => {
+/** The lock a write names and its token, or null. */
+const lockIn = (w: Want): { readonly name: string, readonly token: number } | null => (w.cond !== undefined && 'lock' in w.cond ? { name: w.cond.lock.name, token: readVersionText(w.cond.lock.token).seq } : null)
+/** The fences once `w` was taken. */
+const raised = (fences: Fences, w: Want): Fences => {
+  const lock = lockIn(w)
+  return lock === null ? fences : new Map(fences).set(lock.name, lock.token)
+}
+
+/** What a write of session `by` does to the rows `on`, judged at `time`: its lock first, then the shape, the guard and its work. */
+export const took = (on: ReadonlyMap<string, Row>, w: Want, time: number, by = 0n, fences: Fences = new Map()): Took => {
+  const lock = lockIn(w)
+  if (lock !== null && lock.token < (fences.get(lock.name) ?? 0)) return { no: 'fenced' }
   if (w.verb === 'room') {
     // Each row given is set, then each held and not given goes, in an order of fero's own.
     const given = new Map(Object.entries(w.x ?? {}))
@@ -122,7 +139,7 @@ export const took = (on: ReadonlyMap<string, Row>, w: Want, time: number): Took 
   }
   const now = at(value, w.path)
   const c = w.cond
-  const passes = c === undefined ||
+  const passes = c === undefined || 'lock' in c ||
     ('version' in c ? readVersionText(c.version).seq === row.seq
       : 'absent' in c ? now === undefined
         : 'present' in c ? now !== undefined
@@ -130,15 +147,15 @@ export const took = (on: ReadonlyMap<string, Row>, w: Want, time: number): Took 
             : same(now, c.equals))
   if (!passes) return { no: 'conflict' }
   const left = (v: unknown): ReadonlyMap<string, unknown> => new Map([[w.row, v]])
-  const one = (x: unknown, result?: unknown, length: number | null = field ? null : w.ttl ?? null): Took =>
-    ({ made: [{ row: w.row, path: w.path, value: x, length }], left: left(put(value, w.path, x)), ...(result === undefined ? {} : { result }) })
+  const one = (x: unknown, result?: unknown, length: number | null = field ? null : w.ttl ?? null, tied = w.while !== undefined): Took =>
+    ({ made: [{ row: w.row, path: w.path, value: x, length, ...(tied ? { tied } : {}) }], left: left(put(value, w.path, x)), ...(result === undefined ? {} : { result }) })
   switch (w.verb) {
     case 'set': return one(w.x)
     case 'remove': return here ? one(undefined) : { made: [], left: new Map() }
     case 'touch': {
       if (!here) return { no: 'absent-row' }
       const length = w.ttl ?? row.length
-      return length === null ? { no: 'bad-arg' } : one(value, undefined, length)
+      return length === null ? { no: 'bad-arg' } : one(value, undefined, length, row.tie === by)
     }
     case 'merge': {
       if (!here) return one(w.x)
@@ -174,8 +191,8 @@ const add = (into: JudgeCounts, k: string, n = 1): void => { into[k] = (into[k] 
 /** What a run of 200 seeds must have met (spec/SURFACE.md 5.1, "`judge`'s frame"). */
 export const JUDGE_MUST: readonly string[] = [
   ...['set', 'remove', 'touch', 'merge', 'push', 'incr', 'max', 'min', 'now'].flatMap((v) => [`${v} taken`, `${v} refused`]),
-  ...['version', 'absent', 'present', 'equals', 'expired'].flatMap((c) => [`${c} passed`, `${c} failed`]),
-  'batches taken', 'batches refused', 'expired', 'results told again',
+  ...['version', 'absent', 'present', 'equals', 'expired', 'lock'].flatMap((c) => [`${c} passed`, `${c} failed`]),
+  'batches taken', 'batches refused', 'expired', 'results told again', 'tied', 'ties touched', 'gone with their session',
 ]
 /** And on `grouped`: a room set and emptied, over rows there and with none, and a batch of several rows. */
 export const ROOMS_MUST: readonly string[] = [...JUDGE_MUST, 'room taken', 'rooms replaced', 'rooms emptied', 'rooms empty before', 'batches of several rows']
@@ -193,7 +210,8 @@ const valueOf = (w: Want): unknown => {
     default: return w.x
   }
 }
-const optsOf = (w: Want): { if?: Cond, ttl?: number } => ({ ...(w.cond === undefined ? {} : { if: w.cond }), ...(w.ttl === undefined ? {} : { ttl: w.ttl }) })
+const optsOf = (w: Want): { if?: Cond, ttl?: number, while?: 'session' } =>
+  ({ ...(w.cond === undefined ? {} : { if: w.cond }), ...(w.ttl === undefined ? {} : { ttl: w.ttl }), ...(w.while === undefined ? {} : { while: w.while }) })
 
 /** A client's judged writes, drawn at its ticks. */
 export class Judges {
@@ -208,14 +226,17 @@ export class Judges {
   /** The resource they go to, and the rows of each partition. */
   readonly resource: string
   readonly #rows: readonly string[]
+  /** The partitions it writes to. */
+  readonly #parts: readonly string[]
 
-  constructor(app: { fault: string | null }, client: Client, process: number, draw: Draw, { resource, rows }: On) {
+  constructor(app: { fault: string | null }, client: Client, process: number, draw: Draw, { resource, rows }: On, parts: readonly string[]) {
     this.#app = app
     this.#client = client
     this.#process = process
     this.#draw = draw
     this.resource = resource
     this.#rows = rows
+    this.#parts = parts
   }
 
   /** The last version of a partition told. */
@@ -236,7 +257,7 @@ export class Judges {
   tick(f: Opened, tick: () => number): void {
     const d = this.#draw
     if (!d.chance(300) || this.#out >= OUT_MOST) return
-    const part = JUDGED[d.below(JUDGED.length)] as string
+    const part = this.#parts[d.below(this.#parts.length)] as string
     const row = (): string => (this.#rows.length === 1 ? '' : this.#rows[d.below(this.#rows.length)] as string)
     if (this.#rows.length > 1 && d.chance(167)) {
       const given = this.#rows.filter(() => d.chance(500)).map((k) => [k, rowDrawn(d)])
@@ -245,7 +266,7 @@ export class Judges {
     const items = d.chance(200) ? 2 + d.below(3) : 1
     const wants = Array.from({ length: items }, () => this.#want(d, part, row(), items > 1))
     // A row removed or run out is soon set again, so most writes find one: half the asks begin so.
-    if (d.chance(500)) wants[0] = { row: row(), path: [], verb: 'set', x: rowDrawn(d), ...(d.chance(333) ? { ttl: 20 + d.below(381) } : {}) }
+    if (d.chance(500)) wants[0] = { row: row(), path: [], verb: 'set', x: rowDrawn(d), ...lifeDrawn(d) }
     this.#ask(f, part, wants, tick)
   }
 
@@ -255,17 +276,24 @@ export class Judges {
     const whole = path.length === 0
     const num = d.below(5)
     const verb = VERBS[d.below(VERBS.length)] as Want['verb']
-    const cond = d.chance(333) ? { cond: this.#cond(d, `${part}/${row}`, path) } : {}
-    const ttl = whole && d.chance(333) ? { ttl: 20 + d.below(381) } : {}
+    const guard = d.chance(333) ? this.#cond(d, `${part}/${row}`, path) : d.chance(500) ? this.#lock(d, part) : undefined
+    const cond = guard === undefined ? {} : { cond: guard }
+    const life = whole ? lifeDrawn(d) : {}
     switch (verb) {
-      case 'set': return { row, path, verb, x: whole ? rowDrawn(d) : fieldDrawn(d, path), ...cond, ...ttl }
+      case 'set': return { row, path, verb, x: whole ? rowDrawn(d) : fieldDrawn(d, path), ...cond, ...life }
       case 'touch': return many ? { row, path, verb: 'remove', ...cond } : { row, path: [], verb, ...cond, ...(d.chance(500) ? { ttl: 20 + d.below(381) } : {}) }
       case 'remove': return { row, path, verb, ...cond }
       case 'merge': return { row, path: [], verb, x: { n: num, ...(d.chance(500) ? { t: 'b' } : {}) }, ...cond }
       case 'push': return { row, path, verb, x: Array.from({ length: 1 + d.below(3) }, () => d.below(5)), ...cond }
-      case 'incr': return { row, path, verb, x: num - 2, ...(d.chance(500) ? { min: 0 } : {}), ...(d.chance(300) ? { max: 3 } : {}), ...cond, ...ttl }
-      default: return { row, path, verb, x: num, ...cond, ...ttl }
+      case 'incr': return { row, path, verb, x: num - 2, ...(d.chance(500) ? { min: 0 } : {}), ...(d.chance(300) ? { max: 3 } : {}), ...cond, ...life }
+      default: return { row, path, verb, x: num, ...cond, ...life }
     }
+  }
+
+  /** A lock under a version told of the partition, old or new; none before the first. */
+  #lock(d: Draw, part: string): Cond | undefined {
+    const told = this.#told.get(part)
+    return told && { lock: { name: d.chance(800) ? 'a' : 'b', token: told[d.below(told.length)] as string } }
   }
 
   #cond(d: Draw, row: string, path: readonly string[]): Cond {
@@ -300,7 +328,7 @@ export class Judges {
       return
     }
     const ask: Judged = {
-      process: this.#process, part, wants, stream: a.stream.id, number: a.number, invoked: tick(),
+      process: this.#process, part, wants, get stream() { return a.stream.id }, get number() { return a.number }, invoked: tick(),
       floor: this.told(part), answered: null, again: false, answer: null,
     }
     this.asks.push(ask)
@@ -315,7 +343,8 @@ export class Judges {
       this.#app.fault ??= insideFault(this.#process, { isFeroError: fe !== null, code: fe?.code, outcome: fe?.outcome, hint: fe?.hint, text: String(e) }, `a judged write to ${part}`)
       if (fe === null) return
       ask.answer = { code: fe.code, outcome: fe.outcome, current: fe.current }
-      this.#tell(part, this.#rows.length === 1 || wants.length === 1 ? wants[0] as Want : null, fe.current)
+      // A fence is a token, which may be another row's version.
+      if (fe.code !== 'fenced') this.#tell(part, this.#rows.length === 1 || wants.length === 1 ? wants[0] as Want : null, fe.current)
     })
   }
 
@@ -340,6 +369,8 @@ export class Judges {
 const PATHS: readonly (readonly string[])[] = [[], [], [], ['n'], ['n'], ['t'], ['list'], ['list'], ['in'], ['in', 'n'], ['in', 'n'], ['gone', 'n'], ['t', 'n']]
 const VERBS: readonly Want['verb'][] = ['set', 'set', 'set', 'remove', 'touch', 'merge', 'push', 'incr', 'incr', 'max', 'min', 'now']
 
+/** A whole row's ttl, one in three, and its tie, one in two. */
+const lifeDrawn = (d: Draw): { ttl?: number, while?: 'session' } => ({ ...(d.chance(333) ? { ttl: 20 + d.below(381) } : {}), ...(d.chance(500) ? { while: 'session' as const } : {}) })
 /** A row drawn: an object of some of the fields, or now and then a number or an array. */
 const rowDrawn = (d: Draw): unknown => {
   const kind = d.below(10)
@@ -354,13 +385,13 @@ const fieldDrawn = (d: Draw, path: readonly string[]): unknown => {
   return k === 't' ? ['a', 'b'][d.below(2)] : k === 'list' ? Array.from({ length: d.below(3) }, () => d.below(5)) : k === 'in' ? (d.chance(700) ? { n: d.below(5) } : {}) : d.below(5)
 }
 
-// ---- `log-end` and `ttl` --------------------------------------------------------------------
+// ---- `log-end`, `ttl` and `tied` ------------------------------------------------------------
 
 /** The codes the judge refuses a judged write by. */
-const NOS = new Set(['conflict', 'absent-row', 'absent-path', 'bad-shape', 'bad-arg'])
+const NOS = new Set(['conflict', 'fenced', 'absent-row', 'absent-path', 'bad-shape', 'bad-arg'])
 
 /** A record beside the write that made it, as the model gives one: `''` is the row of a partition that is one. */
-const madeOf = (r: Rec): Made => ({ row: r.rows[1] ?? '', path: r.path, value: r.value, length: lengthOf(r.record) })
+const madeOf = (r: Rec): Made => ({ row: r.rows[1] ?? '', path: r.path, value: r.value, length: lengthOf(r.record), ...(((r.record.more[0] ?? 0) & MORE_TIE) === 0 ? {} : { tied: true }) })
 
 /** The records of a slot, one write's together: a batch's items are one, and a step's, each in the slot leader's own stream, 0; what fero removes is each its own. */
 export const writesOf = (recs: readonly Rec[]): Rec[][] => {
@@ -373,24 +404,24 @@ export const writesOf = (recs: readonly Rec[]): Rec[][] => {
   return out
 }
 
-/** Both monitors over a seed: `fold` the resource's, `asks` every client's. */
-export const judgedHold = (fold: Fold, asks: readonly Judged[], counts: JudgeCounts): void => {
+/** The monitors over a seed: `fold` the resource's, `asks` every client's, `leases` each session's. */
+export const judgedHold = (fold: Fold, asks: readonly Judged[], counts: JudgeCounts, leases: ReadonlyMap<bigint, Lease> = new Map()): void => {
   for (const a of asks) if (a.answer === null) throw new MonitorRed('log-end', a.process, a.invoked, `a judged write to ${a.part} had no answer after the heal`)
-  for (const part of JUDGED) partHolds(fold, part, asks.filter((a) => a.part === part), counts)
+  for (const part of JUDGED) partHolds(fold, part, asks.filter((a) => a.part === part), counts, leases)
 }
 
 const valuesOf = (p: Part): Obj => Object.fromEntries([...p.rows].filter(([, r]) => r.value !== undefined).map(([k, r]) => [k, r.value]))
 
-const partHolds = (fold: Fold, name: string, asks: readonly Judged[], counts: JudgeCounts): void => {
+const partHolds = (fold: Fold, name: string, asks: readonly Judged[], counts: JudgeCounts, leases: ReadonlyMap<bigint, Lease>): void => {
   const recs = fold.bySlot.get(slotOfText(name)) ?? []
   const byId = new Map(asks.map((a) => [`${a.stream}/${a.number}`, a]))
   const landed = new Set<Judged>()
-  let part: Part = { rows: new Map(), seq: 0 }
+  let part: Part = { rows: new Map(), seq: 0, fences: new Map() }
   /** The partition after each write, the first before any. */
   const states: Part[] = [part]
   /** A row as it is from sequence `seq` on. */
   const sets = (row: string, to: Omit<Row, 'seq'>, seq: number): void => {
-    part = { rows: new Map(part.rows).set(row, to.value === undefined ? { value: undefined, end: null, length: null, seq } : { ...to, seq }), seq }
+    part = { ...part, rows: new Map(part.rows).set(row, to.value === undefined ? { ...NONE, seq } : { ...to, seq }), seq }
   }
   const timesOf = (r: Rec): readonly number[] => (fold.logs.find((l) => l.group === r.group) as Fold['logs'][number]).times
   /** Every batch of the partition's group that began after its rows were as they are and before `upTo` left them: none may be past its end. */
@@ -411,11 +442,13 @@ const partHolds = (fold: Fold, name: string, asks: readonly Judged[], counts: Ju
     const early = timesOf(r)[r.batch - 1] ?? 0
     if (r.record.reason !== undefined) {
       const own = r.rows[1] ?? '', row = part.rows.get(own)
-      if (r.record.reason !== 'ttl') red(`fero removed it for ${r.record.reason}`, 'ttl')
-      if (row?.value === undefined || row.end === null || row.end >= r.time) red(`fero removed it at ${r.time}, its end ${row?.end ?? 'none'}`, 'ttl')
+      const ttl = r.record.reason === 'ttl', gone = leases.get(row?.tie ?? 0n)?.gone
+      if (!ttl && r.record.reason !== 'session') red(`fero removed it for ${r.record.reason}`, 'ttl')
+      if (ttl && (row?.value === undefined || row.end === null || row.end >= r.time)) red(`fero removed it at ${r.time}, its end ${row?.end ?? 'none'}`, 'ttl')
+      if (!ttl && (gone ?? Infinity) > r.time) red(`fero removed it for a session at ${r.time}, its own ${row?.tie?.toString(16) ?? 'none'}, whose lease went at ${gone ?? 'no time'}`, 'tied')
       sets(own, NONE, r.seq)
       states.push(part)
-      add(counts, 'expired')
+      add(counts, ttl ? 'expired' : 'gone with their session')
       continue
     }
     const ask = byId.get(`${r.stream}/${r.number}`)
@@ -423,7 +456,7 @@ const partHolds = (fold: Fold, name: string, asks: readonly Judged[], counts: Ju
     if (r.refusal !== null) {
       const code = codeName(r.refusal) ?? String(r.refusal)
       // A session's lapse refuses it with no look at the row.
-      if (code !== 'lapsed' && !refusedOn(part, ask.wants, code, early, r.time)) red(`${text(ask)} refused ${code}, which the model does not give on ${show(valuesOf(part))}`)
+      if (code !== 'lapsed' && !refusedOn(part, ask, code, early, r.time)) red(`${text(ask)} refused ${code}, which the model does not give on ${show(valuesOf(part))}`)
       add(counts, 'refusals logged')
       continue
     }
@@ -435,12 +468,12 @@ const partHolds = (fold: Fold, name: string, asks: readonly Judged[], counts: Ju
       // The end is the tail's first field (SHAPES 5.2 field 12).
       return length === null ? [] : [Number(new Reader(x.record.tail).varintOrBig()) - length]
     })
-    const time = times[0] ?? nowOf(run, ask) ?? r.time
+    const time = times[0] ?? nowOf(part, ask, run) ?? r.time
     if (time < early || time > r.time || times.some((t) => t !== time)) red(`judged at ${times.join(', ') || time}, where its batch's time is ${r.time} and the one before's ${early}`, 'ttl')
     let used = 0
     ask.wants.forEach((w, k) => {
       const before = part.rows.get(w.row) ?? NONE, held = show(w.verb === 'room' ? valuesOf(part) : before.value)
-      const got = took(part.rows, w, time)
+      const got = took(part.rows, w, time, ask.stream, part.fences)
       if ('no' in got) return red(`${text(ask)} taken, where the model refuses item ${k + 1} ${got.no} on ${held} at sequence ${before.seq}`)
       const mine = run.slice(used, used + Math.max(got.made.length, 1))
       used += mine.length
@@ -448,6 +481,10 @@ const partHolds = (fold: Fold, name: string, asks: readonly Judged[], counts: Ju
       if (last === undefined) return red(`${text(ask)} made ${run.length} records, too few for item ${k + 1}`)
       const nothing = got.made.length === 0
       const kept = mine.map(madeOf)
+      // The first record of a write under a lock carries it, a remove of nothing's too.
+      const lock = lockIn(w), kept0 = lockOf((mine[0] as Rec).record)
+      if (!same(kept0 === null ? null : { name: kept0.name, token: kept0.token.seq }, lock) || mine.slice(1).some((x) => lockOf(x.record) !== null)) red(`${text(ask)} logged item ${k + 1} under the lock ${show(kept0)}`)
+      if (kept.some((m) => m.tied) && r.time < (leases.get(ask.stream)?.from ?? Infinity)) red(`${text(ask)} ties it to session ${ask.stream.toString(16)}, whose register came ${leases.get(ask.stream)?.from ?? 'never'}`, 'tied')
       // A room write's removes come last, in an order of fero's own.
       if (w.verb === 'room') kept.sort((a, b) => (a.value !== undefined || b.value !== undefined ? 0 : a.row < b.row ? -1 : 1))
       if (nothing ? last.kind !== 'outcome' : !mine.every((x) => x.kind === 'change') || !same(kept, got.made)) {
@@ -460,14 +497,14 @@ const partHolds = (fold: Fold, name: string, asks: readonly Judged[], counts: Ju
         const was = part.rows.get(row) ?? NONE
         const first = got.made.find((m) => m.row === row) as Made, seq = (mine.findLast((x) => madeOf(x).row === row) as Rec).seq
         const length = first.path.length === 0 ? first.length : was.length
-        sets(row, { value, length, end: first.path.length > 0 ? was.end : length === null ? null : time + length }, seq)
+        const tie = first.path.length > 0 ? was.tie ?? null : first.tied === true ? ask.stream : null
+        if (first.tied === true) add(counts, w.verb === 'touch' ? 'ties touched' : 'tied')
+        sets(row, { value, length, end: first.path.length > 0 ? was.end : length === null ? null : time + length, tie }, seq)
         const folded = fold.rowAt((mine.find((x) => madeOf(x).row === row) as Rec).row as string, { epoch: 0, seq })?.value
         if (!same(folded, value)) red(`${text(ask)} leaves ${show(value)}, the fold of the log ${show(folded)}`)
       }
-      if (!nothing) {
-        part = { ...part, seq: last.seq }
-        states.push(part)
-      }
+      part = { ...part, seq: nothing ? part.seq : last.seq, fences: raised(part.fences, w) }
+      if (!nothing || lock !== null) states.push(part)
       // What the app was told of this item.
       const said = ask.answer !== null && 'acks' in ask.answer ? ask.answer.acks[k] : undefined
       if (said !== undefined) {
@@ -489,6 +526,10 @@ const partHolds = (fold: Fold, name: string, asks: readonly Judged[], counts: Ju
   }
   const own = recs[0]?.group
   if (own !== undefined) endHeld(own, fold.logs.find((l) => l.group === own)?.times.length ?? 0)
+  for (const [k, { tie }] of part.rows) {
+    const gone = leases.get(tie ?? 0n)?.gone ?? null
+    if (gone !== null) throw new MonitorRed('tied', null, null, `row ${name} ${k} is there at the end, tied to session ${tie?.toString(16)}, whose lease went at ${gone}`)
+  }
   for (const a of asks) told(name, a, landed.has(a), states, counts)
 }
 
@@ -500,23 +541,26 @@ const told = (name: string, a: Judged, landed: boolean, states: readonly Part[],
   if ('acks' in said) return red('was told done, and the log does not hold it')
   if (said.outcome !== 'refused') return add(counts, 'unknown')
   if (!NOS.has(said.code)) return add(counts, `told ${said.code}`)
-  // The rows it may have been judged on: those with one at the version its `conflict` names, or each since the last version told.
+  // The rows it may have been judged on: those with one at the version its `conflict` names, or a fence at its `fenced`'s, or each since the last version told.
   const floor = said.current === undefined ? a.floor?.seq ?? 0 : readVersionText(said.current).seq
-  const on = said.current === undefined ? states.filter((s, k) => s.seq >= floor || (states[k + 1]?.seq ?? Infinity) > floor) : states.filter((s) => a.wants.some((w) => (s.rows.get(w.row) ?? NONE).seq === floor))
-  if (!on.some((s) => refusedOn(s, a.wants, said.code, 0, Number.MAX_SAFE_INTEGER))) red(`was told ${said.code}${said.current === undefined ? '' : ` at sequence ${floor}`}, which the model gives on no row ${said.current === undefined ? `since sequence ${floor}` : 'there'}: ${show(on.map(valuesOf))}`)
+  const at = (s: Part, w: Want): number | undefined => (said.code === 'fenced' ? s.fences.get(lockIn(w)?.name ?? '') ?? 0 : (s.rows.get(w.row) ?? NONE).seq)
+  const on = said.current === undefined ? states.filter((s, k) => s.seq >= floor || (states[k + 1]?.seq ?? Infinity) > floor) : states.filter((s) => a.wants.some((w) => at(s, w) === floor))
+  if (!on.some((s) => refusedOn(s, a, said.code, 0, Number.MAX_SAFE_INTEGER))) red(`was told ${said.code}${said.current === undefined ? '' : ` at sequence ${floor}`}, which the model gives on no row ${said.current === undefined ? `since sequence ${floor}` : 'there'}: ${show(on.map(valuesOf))}`)
   add(counts, said.code)
   const one = a.wants[0] as Want
   if (a.wants.length > 1) return add(counts, 'batches refused')
   add(counts, `${one.verb} refused`)
-  if (one.cond !== undefined && said.code === 'conflict') add(counts, `${Object.keys(one.cond)[0]} failed`)
+  if (one.cond !== undefined && said.code === ('lock' in one.cond ? 'fenced' : 'conflict')) add(counts, `${Object.keys(one.cond)[0]} failed`)
 }
 
 /** The code an ask is refused by on `part`, judged at `time`, or null: the first item the model refuses, each on what the ones before leave. */
-const refusedAt = (part: Part, wants: readonly Want[], time: number): string | null => {
+const refusedAt = (part: Part, { wants, stream }: Judged, time: number): string | null => {
   const on = new Map(part.rows)
+  let { fences } = part
   for (const w of wants) {
-    const got = took(on, w, time)
+    const got = took(on, w, time, stream, fences)
     if ('no' in got) return got.no
+    fences = raised(fences, w)
     const was = on.get(w.row) ?? NONE, first = got.made[0]
     // A version no guard names: the item's own, not in the log.
     if (first !== undefined) on.set(w.row, { ...was, value: got.left.get(w.row), seq: Infinity, ...(first.path.length === 0 ? { length: first.length, end: null } : {}) })
@@ -525,14 +569,21 @@ const refusedAt = (part: Part, wants: readonly Want[], time: number): string | n
 }
 
 /** Whether the model refuses an ask on `part` by `code`, judged at some time from `from` to `to`: the time alone says whether the row is past its end. */
-const refusedOn = (part: Part, wants: readonly Want[], code: string, from: number, to: number): boolean =>
-  refusedAt(part, wants, from) === code || refusedAt(part, wants, to) === code
+const refusedOn = (part: Part, ask: Judged, code: string, from: number, to: number): boolean =>
+  refusedAt(part, ask, from) === code || refusedAt(part, ask, to) === code
 
-/** The time a `now` among an ask's items says it was judged at, by its record, or null. */
-const nowOf = (run: readonly Rec[], ask: Judged): number | null => {
-  const k = ask.wants.findIndex((w) => w.verb === 'now')
-  const r = k < 0 ? undefined : run.find((x) => x.kind === 'change' && typeof x.value === 'number' && x.value > 1e12)
-  return r === undefined ? null : (r.value as number) - ((ask.wants[k] as Want).x as number)
+/** The time a `now` among an ask's items says it was judged at, by its own record, or null. Its place is after the records the model makes of the items before it. */
+const nowOf = (part: Part, { wants, stream }: Judged, run: readonly Rec[]): number | null => {
+  const on = new Map(part.rows)
+  let used = 0
+  for (const { cond: _, ...w } of wants) {
+    if (w.verb === 'now') return Number(run[used]?.value) - (w.x as number)
+    const got = took(on, w, 0, stream)
+    if ('no' in got) return null
+    used += Math.max(got.made.length, 1)
+    for (const [k, value] of got.left) on.set(k, { ...(on.get(k) ?? NONE), value })
+  }
+  return null
 }
 
 const text = (a: Judged): string => `client ${a.process}'s ${JSON.stringify(a.wants.length === 1 ? a.wants[0] : a.wants)}`

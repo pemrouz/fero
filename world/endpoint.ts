@@ -19,7 +19,7 @@ import { Watch, awayOf, callKey } from './watch.ts'
 import { SCRIPTED_LINK, Scripted } from './scripted.ts'
 import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type Sim, callsMethods, directs, inRooms, namesOf, readsFresh, rests, votersOf, writesChurn } from './wasm.ts'
 import { Readers } from './readers.ts'
-import { Judges, judgedOn } from './judge.ts'
+import { JUDGED, Judges, judgedOn } from './judge.ts'
 import { Pasts } from './past.ts'
 import { Rooms } from './rooms.ts'
 import { Reads } from './reads.ts'
@@ -174,7 +174,8 @@ export class Endpoint {
     if (config === 'checked') this.app.removes = new Draw(mix(mix(eighth)))
     // On `judge` and in rooms, its judged writes draw from an eleventh, what else it does in rooms from a twelfth, and its pasts from a thirteenth.
     const on = judgedOn(config), eleventh = mix(mix(mix(eighth)))
-    if (on !== null) this.app.judges = new Judges(this.app, this.client, this.at, new Draw(eleventh), on)
+    // Client 0 alone writes to the last partition, so a row it tied there last is there when its session ends.
+    if (on !== null) this.app.judges = new Judges(this.app, this.client, this.at, new Draw(eleventh), on, index === 0 ? JUDGED : JUDGED.slice(0, -1))
     if (inRooms(config)) {
       const judges = this.app.judges as Judges, rooms = new Rooms(this.app, this.client, this.at, new Draw(mix(eleventh)), judges)
       this.app.rooms = rooms

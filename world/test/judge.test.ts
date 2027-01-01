@@ -1,14 +1,17 @@
-// `judge`'s plain model and its two monitors (judge.ts; spec/SURFACE.md 5.1) by hand: the model
-// against the page's picks (5.6, 5.8, 5.9, 5.13), and each monitor green on a log as it should be
+// `judge`'s plain model and its three monitors (judge.ts; spec/SURFACE.md 5.1) by hand: the model
+// against the page's picks (5.6, 5.8, 5.9, 5.13, 5.16, 5.17), and each monitor green on a log as it should be
 // and red on each fault.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { type Judged, type JudgeCounts, type Row, type Took, type Want, judgedHold, took } from '../judge.ts'
+import type { Lease } from '../lapse.ts'
 import { Fold, type Rec } from '../log.ts'
 import { MonitorRed } from '../monitor.ts'
 import { Ack } from '../../client/src/handle.ts'
 import { Writer } from '../../client/src/codec/num.ts'
+import { MORE_LOCK, MORE_TIE, MORE_EXPIRY } from '../../client/src/codec/record.ts'
 import { slotOfText } from '../../client/src/codec/slot.ts'
+import { putText } from '../../client/src/codec/text.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 
 const row = (value: unknown, more: Partial<Row> = {}): Row => ({ value, seq: 3, end: null, length: null, ...more })
@@ -51,16 +54,29 @@ test('the model: each guard passes and fails', () => {
   assert.deepEqual([passes(r, [], { expired: true }), passes(row(1, { end: 1_000 }), [], { expired: true }), passes(row(undefined), [], { expired: true })], [true, false, true])
 })
 
+const under = (name: string, token: number): NonNullable<Want['cond']> => ({ lock: { name, token: versionText(0, token) } })
+
+test('the model: a lock is under its fence or not, before all else, and a touch keeps a tie of its own session alone', () => {
+  const at = (w: Want, fences: [string, number][]): Took => took(new Map([['', row(undefined)]]), w, 1_000, 7n, new Map(fences))
+  assert.deepEqual(at(want('touch', [], { cond: under('a', 4) }), [['a', 5]]), { no: 'fenced' }, 'before the row that is not there')
+  assert.deepEqual(at(want('touch', [], { cond: under('a', 5) }), [['a', 5], ['b', 9]]), { no: 'absent-row' }, 'an equal token passes, and each name has its own fence')
+  const touched = (by: bigint): unknown => { const got = took(new Map([['', row(1, { length: 20, tie: 7n })]]), want('touch'), 1_000, by); return 'no' in got ? got.no : got.made }
+  const made = { row: '', path: [], value: 1, length: 20 }
+  assert.deepEqual([touched(7n), touched(8n)], [[{ ...made, tied: true }], [made]])
+})
+
 const J = 'j0'
-/** A write's record: its number, its batch, its path and value, and its end with the length it came from. */
-interface Line { readonly n: number, readonly batch?: number, readonly path?: string[], readonly value?: unknown, readonly end?: [number, number], readonly reason?: 'ttl', readonly refusal?: number }
+/** A write's record: its number, its batch, its path and value, its end with the length it came from, whether it ties the row, and the lock it was under. */
+interface Line { readonly n: number, readonly batch?: number, readonly path?: string[], readonly value?: unknown, readonly end?: [number, number], readonly tied?: true, readonly lock?: [string, number], readonly reason?: 'ttl' | 'session', readonly refusal?: number }
 const TIMES = [10, 20, 30, 40, 50, 60]
 const foldOf = (...lines: Line[]): Fold => {
   const records = lines.map((l, at): Rec => {
     const batch = l.batch ?? at
     const w = new Writer()
     if (l.end !== undefined) for (const x of l.end) w.varint(x)
-    const record = { seq: at + 1, more: new Uint8Array(l.end === undefined ? [] : [1]), tail: w.copy(), ...(l.reason === undefined ? {} : { reason: l.reason }) } as unknown as Rec['record']
+    if (l.lock !== undefined) { putText(w, l.lock[0]); w.varint(0); w.varint(l.lock[1]) }
+    const more = (l.end === undefined ? 0 : MORE_EXPIRY) | (l.tied === undefined ? 0 : MORE_TIE) | (l.lock === undefined ? 0 : MORE_LOCK)
+    const record = { seq: at + 1, more: new Uint8Array(more === 0 ? [] : [more]), tail: w.copy(), ...(l.reason === undefined ? {} : { reason: l.reason }) } as unknown as Rec['record']
     return {
       group: 0, at, batch, index: batch + 1, nth: 0, time: TIMES[batch] as number, slot: slotOfText(J), seq: at + 1, kind: l.refusal === undefined ? 'change' : 'outcome',
       stream: l.reason === undefined ? 7n : 0n, number: l.n, row: J, rows: [J], value: l.value, path: l.path ?? [], refusal: l.refusal ?? null, record,
@@ -71,13 +87,15 @@ const foldOf = (...lines: Line[]): Fold => {
 const done = (seq: number, value?: unknown): Ack => new Ack([J], versionText(0, seq), false, null, value === undefined ? null : { value })
 const ask = (n: number, wants: Want | Want[], answer: Judged['answer'], floor = 0): Judged => ({ process: 3, part: J, wants: [wants].flat(), stream: 7n, number: BigInt(n), invoked: 1, floor: floor === 0 ? null : { epoch: 0, seq: floor }, answered: 2, again: false, answer })
 const no = (code: string, seq?: number): Judged['answer'] => ({ code, outcome: 'refused', current: seq === undefined ? undefined : versionText(0, seq) })
-const holds = (fold: Fold, ...asks: Judged[]): JudgeCounts => {
+const holdsOf = (leases: ReadonlyMap<bigint, Lease>, fold: Fold, ...asks: Judged[]): JudgeCounts => {
   const counts: JudgeCounts = {}
-  judgedHold(fold, asks, counts)
+  judgedHold(fold, asks, counts, leases)
   return counts
 }
-const red = (monitor: string, re: RegExp, fold: Fold, ...asks: Judged[]): void => {
-  assert.throws(() => holds(fold, ...asks), (e: unknown) => e instanceof MonitorRed && e.message.startsWith(`monitor: ${monitor}:`) && re.test(e.message), String(re))
+const holds = (fold: Fold, ...asks: Judged[]): JudgeCounts => holdsOf(new Map(), fold, ...asks)
+const red = (monitor: string, re: RegExp, fold: Fold, ...asks: Judged[]): void => redOf(new Map(), monitor, re, fold, ...asks)
+const redOf = (leases: ReadonlyMap<bigint, Lease>, monitor: string, re: RegExp, fold: Fold, ...asks: Judged[]): void => {
+  assert.throws(() => holdsOf(leases, fold, ...asks), (e: unknown) => e instanceof MonitorRed && e.message.startsWith(`monitor: ${monitor}:`) && re.test(e.message), String(re))
 }
 
 const SET = want('set', [], { x: { n: 1 } }), INCR = want('incr', ['n'], { x: 2 })
@@ -122,4 +140,46 @@ test('ttl: an end is its length after the writer time, and a row goes past it, n
   red('ttl', /judged at 23/, foldOf({ n: 1, batch: 1, value: { n: 1 }, end: [38, 15] }), set)
   red('ttl', /judged at 9/, foldOf({ n: 1, batch: 1, value: { n: 1 }, end: [24, 15] }), set)
   red('log-end', /"length":15/, foldOf({ n: 1, batch: 1, value: { n: 1 } }), set)
+})
+
+test('ttl: a batch is judged at what its own `now` says, and not at a time another of its items kept', () => {
+  const now = want('now', ['t'], { x: 4 })
+  const [first, batch] = [ask(1, now, null), ask(2, [want('push', ['l'], { x: [1, 2] }), want('max', ['t'], { x: 1 }), now], null)]
+  const fold = foldOf({ n: 0, value: { l: [] } }, { n: 1, batch: 1, path: ['t'], value: 21 }, { n: 2, batch: 3, path: ['l', '0'], value: 1 }, { n: 2, batch: 3, path: ['l', '1'], value: 2 }, { n: 2, batch: 3, path: ['t'], value: 21 }, { n: 2, batch: 3, path: ['t'], value: 42 })
+  const unknown = { code: 'timeout', outcome: 'unknown', current: undefined } as const
+  const made = ask(0, want('set', [], { x: { l: [] } }), unknown)
+  // The first was judged at 17, its batch of 20; the batch at 38, after the one of 30.
+  assert.equal(holds(fold, made, { ...first, answer: unknown }, { ...batch, answer: unknown })['batches taken'], 1)
+  // The very first batch may have been judged at any time up to its own, 0 too, so nothing but the place tells which record it is.
+  const begun = foldOf({ n: 1, batch: 0, value: [0] }, { n: 1, batch: 0, value: 7 })
+  assert.equal(holds(begun, ask(1, [want('push', [], { x: [0] }), want('now', [], { x: 0 })], unknown))['batches taken'], 1)
+})
+
+test('log-end: a write under a lock carries it, and goes by the highest token taken before it', () => {
+  const held = { ...SET, cond: under('a', 5) }, late = { ...INCR, cond: under('a', 4) }
+  const first: Line = { n: 1, value: { n: 1 }, lock: ['a', 5] }
+  const set = ask(1, held, { acks: [done(1)] })
+  const counts = holds(foldOf(first), set, ask(2, late, no('fenced', 5)))
+  assert.deepEqual([counts['lock passed'], counts['lock failed'], counts['fenced']], [1, 1, 1])
+  red('log-end', /taken, where the model refuses item 1 fenced/, foldOf(first, { n: 2, path: ['n'], value: 3, lock: ['a', 4] }), set, ask(2, late, { acks: [done(2, 3)] }))
+  red('log-end', /was told fenced at sequence 4, which the model gives on no row there/, foldOf(first), set, ask(2, late, no('fenced', 4)))
+  red('log-end', /logged item 1 under the lock/, foldOf({ n: 1, value: { n: 1 } }), set)
+  red('log-end', /logged item 1 under the lock/, foldOf({ ...first, lock: ['a', 6] }), set)
+  red('log-end', /logged item 1 under the lock/, foldOf(first), ask(1, SET, { acks: [done(1)] }))
+})
+
+test('tied: a row tied to a session comes after its register, and goes for it once its lease is gone, and not before', () => {
+  const leases = (from: number, gone: number | null): ReadonlyMap<bigint, Lease> => new Map([[7n, { from, gone }]])
+  const set: Line = { n: 1, batch: 1, value: { n: 1 }, tied: true }, goes: Line = { n: 2, batch: 3, reason: 'session' }
+  const tied = ask(1, { ...SET, while: 'session' }, { acks: [done(1)] })
+  const counts = holdsOf(leases(20, 40), foldOf(set, goes), tied)
+  assert.deepEqual([counts['tied'], counts['gone with their session']], [1, 1])
+  assert.equal(holdsOf(leases(20, null), foldOf(set), tied)['tied'], 1, 'a session that lives keeps its row')
+  redOf(leases(21, null), 'tied', /ties it to session 7, whose register came 21/, foldOf(set), tied)
+  redOf(new Map(), 'tied', /whose register came never/, foldOf(set), tied)
+  redOf(leases(20, 41), 'tied', /fero removed it for a session at 40, its own 7, whose lease went at 41/, foldOf(set, goes), tied)
+  redOf(leases(20, null), 'tied', /whose lease went at no time/, foldOf(set, goes), tied)
+  redOf(leases(20, 40), 'tied', /is there at the end, tied to session 7, whose lease went at 40/, foldOf(set), tied)
+  redOf(leases(20, 40), 'tied', /its own none/, foldOf({ n: 1, batch: 1, value: { n: 1 } }, goes), ask(1, SET, { acks: [done(1)] }))
+  redOf(leases(20, null), 'log-end', /where the model makes/, foldOf({ n: 1, batch: 1, value: { n: 1 } }), tied)
 })

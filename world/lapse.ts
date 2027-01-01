@@ -50,22 +50,27 @@ const sessionOf = (row: string | null): bigint | null => {
 
 const hex = (s: bigint): string => s.toString(16).padStart(16, '0')
 
+/** A session's lease as `#sessions` has it: the writer times of its register and of its remove, null while it stands. */
+export interface Lease { readonly from: number, readonly gone: number | null }
+/** Each session's lease, held to `lapse-writer`: removed once at most, and never written after. */
+export const leasesOf = (sessions: readonly GroupLog[]): Map<bigint, Lease> => {
+  const leases = new Map<bigint, Lease>()
+  for (const r of sessions.flatMap((l) => l.records)) {
+    const s = r.kind === 'change' ? sessionOf(r.row) : null
+    if (s === null) continue
+    const was = leases.get(s)
+    if (was !== undefined && was.gone !== null) throw new LapseRed(`monitor: lapse-writer: the lease of session ${hex(s)} ${r.value === undefined ? 'removed twice' : 'written after its remove'} in #sessions`)
+    leases.set(s, { from: was?.from ?? r.time, gone: r.value === undefined ? r.time : null })
+  }
+  return leases
+}
+
 /**
  * Checks one seed. `sessions` is `#sessions`' two logs, `logs` every other resource's; `stopped`
  * is the session `lapse` stopped client 0 in, or null.
  */
 export const checkLapse = (sessions: readonly GroupLog[], logs: readonly GroupLog[], history: History, stopped: bigint | null): LapseCounts => {
-  // `lapse-writer`: each lease row removed at most once; the remove's writer time, by session.
-  const removed = new Map<bigint, number>()
-  for (const log of sessions) {
-    for (const r of log.records) {
-      if (r.kind !== 'change') continue
-      const s = sessionOf(r.row)
-      if (s === null) continue
-      if (removed.has(s)) throw new LapseRed(`monitor: lapse-writer: the lease of session ${hex(s)} ${r.value === undefined ? 'removed twice' : 'written after its remove'} in #sessions`)
-      if (r.value === undefined) removed.set(s, r.time)
-    }
-  }
+  const removed = new Map([...leasesOf(sessions)].flatMap(([s, { gone }]) => (gone === null ? [] : [[s, gone] as const])))
   if (stopped !== null && !removed.has(stopped)) throw new LapseRed(`monitor: lapse-writer: client 0's session ${hex(stopped)}, stopped past its lease, was never removed`)
   // `after-lapse`, in each group.
   let ended = 0

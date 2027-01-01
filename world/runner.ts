@@ -28,7 +28,7 @@ import { readSaid } from '../debug/questions.ts'
 import { SAID } from '../server/handler/ask.ts'
 import { type Asked, questions } from '../server/test/asks.ts'
 import { entries } from '../server/test/entries.ts'
-import { type LapseCounts, type LapseTold, type LeaseCounts, LapseRed, checkLapse, checkLease } from './lapse.ts'
+import { type LapseCounts, type LapseTold, type LeaseCounts, LapseRed, checkLapse, checkLease, leasesOf } from './lapse.ts'
 import { KIND, lineOver } from './line.ts'
 import { Fold, LogFault, readLog } from './log.ts'
 import { logExact } from './readers.ts'
@@ -640,9 +640,9 @@ export class Runner {
         const c = checksHold({ folds, history: this.#history })
         for (const k of Object.keys(c) as (keyof Checked)[]) this.counts.checked[k] += c[k]
       }
-      // `log-end` and `ttl` (judge.ts), over both clients' judged writes.
+      // `log-end`, `ttl` and `tied` (judge.ts), over both clients' judged writes.
       const on = judgedOn(config)
-      if (on !== null) judgedHold(folds.get(on.resource) as Fold, this.#endpoints.flatMap((p) => p.app.judges?.asks ?? []), this.counts.judged)
+      if (on !== null) judgedHold(folds.get(on.resource) as Fold, this.#endpoints.flatMap((p) => p.app.judges?.asks ?? []), this.counts.judged, leasesOf(sessions))
       // `alone`, `room-live` and `room-read` (rooms.ts), over the links of every life, a dead one's ended.
       if (inRooms(config)) {
         roomsHold(folds, this.#endpoints.flatMap((p) => p.app.rooms ?? []), this.#mirrors(), this.counts.judged)
