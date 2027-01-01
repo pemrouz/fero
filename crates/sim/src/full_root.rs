@@ -23,6 +23,7 @@
 
 use crate::exec::Out;
 use crate::full::{FullConfig, FullWorld, In, Msg, Setting, ADDRESSES};
+use crate::full_directory::EXTRA;
 use crate::full_disk::{spread, GroupLog, Held, PIECE};
 use crate::full_follow::Follow;
 use crate::full_journal::Journal;
@@ -1268,10 +1269,11 @@ impl FullWorld {
     }
 
     /// Whether `server` holds the resource at place `resource` of the
-    /// configuration's list.
+    /// configuration's list, or `extra` past its end, or may come to.
     #[must_use]
     pub fn holds(&self, server: u32, resource: u32) -> bool {
-        self.root.held(server, self.id(self.cfg.resources[ix(resource)]))
+        let id = self.id(self.cfg.resources.get(ix(resource)).copied().unwrap_or(EXTRA));
+        self.root.held(server, id) && self.can_open(id)
     }
 
     /// What this seed reached of the root's cases.

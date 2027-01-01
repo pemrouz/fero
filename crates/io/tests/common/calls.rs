@@ -1029,7 +1029,12 @@ fn health_lends_sixteen_rooms_and_its_mark_moves() -> Result<(), String> {
     let (all, wide) = (16 + 2 * beside().len(), if beside().is_empty() { 17 } else { 1 + holders() });
     let groups = |r: &[(u8, Vec<u8>)]| r.iter().filter(|x| x.0 == 1).count();
     let mark = |r: &[(u8, Vec<u8>)]| Reader::new(&r[0].1).varint().ok().filter(|_| r[0].0 == 3);
-    let first = health(&s, &mut room);
+    // An open has its threads before they hold its groups.
+    let (mut first, end) = (health(&s, &mut room), Instant::now() + Duration::from_secs(10));
+    while groups(&first) < all && Instant::now() < end {
+        thread::sleep(Duration::from_millis(2));
+        first = health(&s, &mut room);
+    }
     let at_home = s.rooms();
     let mut c = Client::new(&hosts[0]);
     let mut m = Vec::new();

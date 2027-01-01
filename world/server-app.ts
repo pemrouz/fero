@@ -329,7 +329,10 @@ export class ServerApp {
   mirror: Mirror | null = null
   /** What the runner does with each first open's handle once it resolves, or null. */
   opened: ((name: string, h: ServerOpened) => void) | null = null
-  /** Whether this server holds a resource: on a shared root another may, and an open or an own write of it waits here meanwhile (spec/DISK.md 2.10). */
+  /**
+   * Whether this server holds a resource: on a shared root another may, and an open or an own write of it waits here meanwhile (spec/DISK.md 2.10);
+   * in a directory world each that could say what `extra` holds may have closed it, and an open of it waits (spec/HEAL.md 5.1).
+   */
   holds: (name: string) => boolean = () => true
 
   constructor(at: number, main: Main, resources: readonly string[], solo: boolean, sessions: boolean, life = 1, methods: readonly string[] = [], deriving: Deriving | null = null, points = false, short = false, extra: number | null = null, owed: () => boolean = () => false, checks = false) {

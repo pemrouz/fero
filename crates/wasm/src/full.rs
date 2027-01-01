@@ -41,8 +41,9 @@
 //!   -> 0 | 1`: whether a wake of its main thread is owed.
 //!   `full_holds(server, resource) -> 0 | 1`: whether a server holds a
 //!   resource, by its place in the configuration's list, on a shared root
-//!   (spec/DISK.md 5.1); 1 on any other. `full_open_asks() -> n`:
-//!   the asks Node has taken and not yet answered.
+//!   (spec/DISK.md 5.1), and `extra`, past the list's end, in a directory
+//!   world (spec/HEAL.md 5.1); 1 on any other. `full_open_asks() -> n`: the
+//!   asks Node has taken and not yet answered.
 //! - `full_seed(config, seed_lo, seed_hi) -> events` runs one seed whole
 //!   with the Rust driver.
 //! - `full_tape(server, life, thread) -> len`: the tape of a life's kernel
@@ -554,7 +555,8 @@ pub extern "C" fn full_gone(server: u32) -> u32 {
     with(|f| u32::from(f.one().exec.world().machines.is_gone(server)))
 }
 
-/// Whether a server holds a resource of the configuration's list: 1, else 0.
+/// Whether a server holds a resource of the configuration's list, or `extra`
+/// past its end: 1, else 0.
 // SAFETY: the name `full_holds` is unique in the module; see the note above.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]

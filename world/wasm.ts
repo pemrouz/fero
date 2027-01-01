@@ -399,7 +399,7 @@ export class Sim {
   directory(): string | null { return this.x.full_directory() === 0 ? null : new TextDecoder().decode(this.output()) }
   /** Whether a machine is killed for good. */
   gone(server: number): boolean { return this.x.full_gone(server) === 1 }
-  /** Whether a server holds the resource at place `k` of its configuration's list, on a root it shares; elsewhere each does (spec/DISK.md 5.1). */
+  /** Whether a server holds the resource at place `k` of its configuration's list, on a root it shares (spec/DISK.md 5.1), or `EXTRA`, past its end, in a directory world (spec/HEAL.md 5.1); elsewhere each does. */
   holds(server: number, k: number): boolean { return this.x.full_holds(server, k) === 1 }
   /** In a directory world, the tick at which this life of a server closes `extra`; null elsewhere. */
   extra(server: number): number | null { return this.x.full_extra(server) >>> 0 || null }
