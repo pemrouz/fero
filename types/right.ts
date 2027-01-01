@@ -160,6 +160,11 @@ fero.derive(visits, pages, (visit) => {
   is<typeof visit.value, { page: string }>(true)
   return pages.set([visit.value.page, 'count'], op.incr(1), { from: visit })
 })
+const sold = await fero<{ paid: boolean, cents: number }>('sold', { server: true })
+fero.derive(sold, pages, (e, { row, prev }) => {
+  is<typeof row, { paid: boolean, cents: number } | undefined>(true)
+  if (row?.paid && !prev?.paid) return pages.set([e.partition, 'count'], op.incr(row.cents), { from: e })
+}, { rows: true })
 const log = await fero<typeof visits>('visits')
 await log.data.ada.set({ page: '/' })
 for await (const e of log.data.changes({ from: 'earliest' })) is<typeof e.value, { page: string }>(true)

@@ -15,6 +15,7 @@ const NONE = new Uint8Array(0)
 /** A whole-row write, a field write or a remove of source row `k`. */
 export const set = (k: string, value: unknown): Change => ({ type: 'update', rows: [k], path: [], at: null, value })
 export const field = (k: string, f: string, value: unknown): Change => ({ type: 'update', rows: [k], path: [f], at: null, value })
+export const gone = (k: string, ...path: string[]): Change => ({ type: 'remove', rows: [k], path, at: null, value: undefined })
 
 /** The source behind a stub of call 3: its batches, served to each SUB from its start, as flow's log read does. */
 export class Source implements Feed {

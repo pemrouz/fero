@@ -86,10 +86,18 @@ export interface ServedStream<Row = any> extends TypedStream<Row> {
 /** The methods a server was given: with none, `M` is its bound, any name. */
 type Given<M> = string extends keyof M ? {} : M
 
-/** `derive(source, target, fn)`: `fn` once for each record of `source`, giving its write to `target`. A stream's records write a value whole, always. */
+/** What `derive()` takes beside its function: the name its place is kept under, the target's by default. */
+interface DeriveOpts { name?: string, from?: 'earliest' }
+
+/**
+ * `derive(source, target, fn)`: `fn` once for each record of `source`, giving its write to `target`.
+ * With `rows: true` it is given the source's row right after the record and right before it too.
+ * A stream's records write a value whole, always.
+ */
 interface Derive {
-  <Row>(source: TypedStream<Row>, target: Typed | TypedStream, fn: (e: Derived<Row> & { readonly value: Row }) => unknown, opts?: { name?: string, from?: 'earliest' }): Runner
-  <Row>(source: Typed<Row>, target: Typed | TypedStream, fn: (e: Derived<Row>) => unknown, opts?: { name?: string, from?: 'earliest' }): Runner
+  <Row>(source: TypedStream<Row>, target: Typed | TypedStream, fn: (e: Derived<Row> & { readonly value: Row }) => unknown, opts?: DeriveOpts & { rows?: Steer<'a stream keeps no rows: each of its records has its whole value, e.value'> }): Runner
+  <Row>(source: Typed<Row>, target: Typed | TypedStream, fn: (e: Derived<Row>, rows: { readonly row: Row | undefined, readonly prev: Row | undefined }) => unknown, opts: DeriveOpts & { rows: true }): Runner
+  <Row>(source: Typed<Row>, target: Typed | TypedStream, fn: (e: Derived<Row>, rows: Steer<'the row and the one before it come with derive(source, target, fn, { rows: true })'>) => unknown, opts?: DeriveOpts & { rows?: false }): Runner
 }
 /** What `fero.of<Row>()` gives: a server's open, its methods' types worked out. */
 interface ServesRows<Row> {

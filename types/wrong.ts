@@ -239,4 +239,9 @@ await talker.data.general.edit('hi')
 await talker.data.general.remove()
 // wrong: fero.of<Row>()(name, { methods }) types both the rows and the methods
 await fero<Msg>('talks', { rows: 'grouped', methods: { say: { at: 'partition', run: () => 1 } } })
+const sold = await fero<Part>('sold', { server: true })
+// wrong: come with derive(source, target, fn, { rows: true })
+fero.derive(sold, stream, (e, { row }) => {})
+// wrong: each of its records has its whole value, e.value
+fero.derive(stream, sold, (e) => {}, { rows: true })
 void [n, p, handler, untyped]
