@@ -35,16 +35,17 @@ pub(super) fn a_life_after(rows: &[Row], first_chain: u64) -> (T, Vec<Restore>) 
 }
 
 /// D30 (spec/SHELL.md 5.1): a life that began on a journal holding rows restores its copies at the open, as a reopen
-/// does: no copy before the restore's last piece, then the copy keeps its
-/// vote, its term, its entries and its commit, and `Node::copy` shows it
-/// so.
+/// does: no copy before the restore's last piece, which `Node::copy` shows as
+/// far as its restore came, then the copy keeps its vote, its term, its
+/// entries and its commit, and `Node::copy` shows it so.
 #[test]
 fn d30_a_life_on_a_journal_restores_its_copies_at_the_open() {
     let rows = a_life_before();
     let last = rows.last().unwrap().chain;
     let (mut t, asked) = a_life_after(&rows, last + 1);
     assert_eq!(asked, [Restore { resource: id(), last, group: None, anew: true }]);
-    assert_eq!((t.node.kept(1, 0), t.node.copy(1, 0)), (None, None), "no copy before the restore's last piece");
+    let none = kernel::CopyView { term: 0, leader: None, leads: false, commit: 0, applied: 0, told: (0, None) };
+    assert_eq!((t.node.kept(1, 0), t.node.copy(1, 0)), (None, Some(none)), "no copy before the restore's last piece");
     t.step(NodeIn::Boot { group: asked[0].named(), first: 1, last, end: Ends::Last, rows: &rows });
     assert_eq!(t.node.kept(1, 0), Some((2, 2)), "applied 1, entry 2 above it");
     let want = kernel::CopyView { term: 1, leader: None, leads: false, commit: 1, applied: 1, told: (1, None) };
@@ -73,7 +74,7 @@ fn d30_a_take_s_rows_come_numbered_from_1() {
     let want = kernel::CopyView { term: 1, leader: None, leads: false, commit: 1, applied: 1, told: (1, None) };
     assert_eq!(t.node.copy(1, 0), Some(want));
     let (mut t, asked) = a_life_after(&[], 1);
-    assert_eq!(t.node.copy(1, 0), None, "no copy before the restore's last piece");
+    assert_eq!(t.node.kept(1, 0), None, "no copy before the restore's last piece");
     t.step(NodeIn::Boot { group: asked[0].named(), first: 1, last: 0, end: Ends::Last, rows: &[] });
     let want = kernel::CopyView { term: 0, leader: None, leads: false, commit: 0, applied: 0, told: (0, None) };
     assert_eq!(t.node.copy(1, 0), Some(want));

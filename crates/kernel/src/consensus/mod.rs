@@ -1057,7 +1057,7 @@ impl Drive {
         let Some(c) = self.copies.get_mut(&key) else { return };
         c.reading += 1;
         let leads = c.lt.is_some();
-        c.node.read_index(Some([&self.life[..], of].concat()));
+        c.node.read_index(Some(joined(&self.life, of)));
         if leads {
             self.look(key);
         }
@@ -1410,6 +1410,14 @@ impl Drive {
         }
         self.held.extend(m.responses.into_iter().map(|m| Held { mark: self.needs, key, m }));
     }
+}
+
+/// `a`, then `b`: a read index's context.
+fn joined(a: &[u8], b: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(a.len() + b.len());
+    out.extend_from_slice(a);
+    out.extend_from_slice(b);
+    out
 }
 
 /// An entry, its handle shared.

@@ -4,5 +4,5 @@
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 10.4 body: group, SHAPES 2: the resource id, 16 bytes, zero as in the simulator
 01 00                    # SHAPES 10.4 body: group, SHAPES 2: the group number u16, 1
 4e 00 00 00 00 00 00 00  # SHAPES 10.4 body: the piece's first chain number u64, 78
-4d 00 00 00 00 00 00 00  # SHAPES 10.4 body: its last chain number u64, 77
+4c 00 00 00 00 00 00 00  # SHAPES 10.4 body: its last chain number u64, 76: more than one below the first
 01                       # SHAPES 10.4 body: u8, 1, the restore's last piece

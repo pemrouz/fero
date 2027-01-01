@@ -25,7 +25,7 @@ use raft::raftpb as pb;
 use rule::rule;
 use wire::tape::Group;
 
-use super::{Drive, Key, Said};
+use super::{joined, Drive, Key, Said};
 
 /// What waits for a look.
 #[derive(Debug)]
@@ -115,7 +115,7 @@ impl Drive {
     /// Writes into `out` the read index asked of the server whose log
     /// `key`'s group follows, for this server's fresh point `point`.
     pub(crate) fn ask_read(&self, key: Key, point: u64, out: &mut Vec<u8>) {
-        self.put_read(key, pb::MsgReadIndex, 0, [self.life, point.to_le_bytes()].concat(), out);
+        self.put_read(key, pb::MsgReadIndex, 0, joined(&self.life, &point.to_le_bytes()), out);
     }
 
     /// Writes into `out` the answer to such an ask, its `context` as it
@@ -143,7 +143,7 @@ impl Drive {
     pub(crate) fn read_of(&mut self, key: Key, link: u32, m: &pb::Message) {
         let context = m.get_entries().first().map_or(&[][..], pb::Entry::get_data);
         if m.get_type() == pb::MsgReadIndex {
-            self.read_index(key, &[&link.to_le_bytes()[..], context].concat());
+            self.read_index(key, &joined(&link.to_le_bytes(), context));
         } else if let Some(said) = self.read_said(context, m.get_index()) {
             self.said.push((key, said));
         }
