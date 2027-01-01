@@ -13,7 +13,7 @@ import { DONE, DROPPED, MOVED, NO_LEADER, RETRY, WRONG_CLUSTER, codeName } from 
 import { type Answer, type CheckAnswer, hasRetry } from './codec/answer.ts'
 import { type AskHead } from './codec/ask.ts'
 import { VERSION } from './codec/frame.ts'
-import { sameBytes } from './codec/num.ts'
+import { hexOf, sameBytes } from './codec/num.ts'
 import { FeroError, fromWire, refused } from './error.ts'
 import { noRows } from './get.ts'
 import { clean } from './fault.ts'
@@ -44,6 +44,8 @@ export interface Resource {
   /** Its home group's incarnation, from its check's answer: 0 until then. */
   incarnation: number
   routes: Routes | null
+  /** The servers of the layout that refused its check since they last passed it: one each, and it is given up (`elsewhere`). */
+  readonly refusers: Set<string>
   /** Settled as its routes are learned, by `knows`: a log reader made before waits for it. */
   readonly known: Promise<void>
   readonly knows: () => void
@@ -129,6 +131,8 @@ export class Opens {
   #hints: Hint[] = []
   /** The removals under way. */
   #drops = 0
+  /** The id of each table this client heard was removed: none is opened again. */
+  readonly #gone = new Set<string>()
 
   /**
    * `learned` is told each check's answer taken: the resource, whose routes are known now, and its
@@ -156,7 +160,7 @@ export class Opens {
     const seeds = new Seeds(name, hosts, rendezvous, this.#net.now)
     let knows = (): void => {}
     const known = new Promise<void>((ok) => { knows = ok })
-    const res: Resource = { name, seeds, id: ZERO16, incarnation: 0, routes: null, known, knows, rows, said: rows !== null, get depth() { return depthOf(this.rows ??= true) }, learned: false, told: false, late: null, handles: 0, closed: false, failed: null, holds: new Set(), listeners: [], linger: keys.linger, wait: keys.wait, asked: -Infinity }
+    const res: Resource = { name, seeds, id: ZERO16, incarnation: 0, routes: null, refusers: new Set(), known, knows, rows, said: rows !== null, get depth() { return depthOf(this.rows ??= true) }, learned: false, told: false, late: null, handles: 0, closed: false, failed: null, holds: new Set(), listeners: [], linger: keys.linger, wait: keys.wait, asked: -Infinity }
     this.#resources.set(name, res)
     this.#finder.add(seeds)
     this.#hint(res, null)
@@ -213,6 +217,7 @@ export class Opens {
     const drop: Drop = { id: null, asked: false, named, over: (why) => {
       if (h.state === 'done') return
       h.state = 'done'
+      if (why === null && drop.id !== null) this.gone(drop.id)
       late()
       over(why, drop.id)
       this.#drops--
@@ -226,6 +231,9 @@ export class Opens {
     })
     this.#net.poke()
   }
+
+  /** The table `id` was removed. */
+  gone(id: Uint8Array): void { this.#gone.add(hexOf(id)) }
 
   /** The client ends: each removal under way is told `closed`. What a server was asked goes on there. */
   stop(what: string): void {
@@ -349,6 +357,12 @@ export class Opens {
       h.state = 'done'
       return this.#net.dropped(res)
     }
+    // A server that still has one open this client knows was removed is behind the others.
+    if (ans.code === DONE && ans.check !== null && this.#gone.has(hexOf(ans.check.resource))) {
+      link.checked.delete(res.name)
+      res.seeds.again()
+      return this.#next(h)
+    }
     if (drop !== null && ans.code === DONE) {
       if (ans.check === null) return drop.over(null)
       // The table's id: the server that gave it is asked next.
@@ -387,6 +401,7 @@ export class Opens {
       else if (h.fixed === null && ans.code === RETRY) {
         h.to = null
         h.turn++
+        res.seeds.again()
       }
       this.#again(h, Math.max(ans.retryAfter ?? 0, drop !== null ? this.#net.lineWait || AGAIN_MS : h.fixed === null ? this.#net.lineWait : AGAIN_MS))
       if (h.at <= this.#net.now) this.#net.poke()
@@ -396,7 +411,7 @@ export class Opens {
     // A link's own hint, refused: each subscription waiting on it stops.
     if (h.fixed !== null) {
       h.state = 'done'
-      this.#reads.refusedCheck(res, link, code)
+      this.#reads.refusedCheck(res, link, code, code === WRONG_CLUSTER && this.elsewhere(res, link.address))
       return
     }
     // `wrong-cluster` drops the address, and the next is tried; once each is dropped, `hosts`
@@ -427,6 +442,19 @@ export class Opens {
     if (!answered(h.res)) this.#failed(h.res, code)
   }
 
+  /**
+   * The server at `address` refused the check of `res` as no table of its own. Gives whether another
+   * server of the layout is still to be asked: this one's app may open it later than the others', as
+   * after a removal, or have closed it alone. Once each has refused it, it is given up.
+   */
+  elsewhere(res: Resource, address: string): boolean {
+    const { refusers } = res
+    refusers.add(address)
+    if (res.routes?.all().some((a) => !refusers.has(a)) === true) return true
+    refusers.clear()
+    return false
+  }
+
   /** Whether `check` names another id than the resource's first check gave (`soft-directory.13`). Off, any id is taken. */
   otherId(res: Resource, check: CheckAnswer): boolean {
     return rule('soft-directory.13', () => res.id !== ZERO16 && !sameBytes(res.id, check.resource), false)
@@ -443,6 +471,7 @@ export class Opens {
     res.id = check.resource
     res.incarnation = check.incarnation
     res.seeds.answered(check)
+    res.refusers.delete(link.address)
     res.routes ??= new Routes(() => { this.#net.pulse.beat() })
     const fresh = res.routes.learn(check)
     res.knows()

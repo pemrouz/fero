@@ -8,7 +8,7 @@ import { Writer } from '../src/codec/num.ts'
 import { slotOfStep } from '../src/codec/slot.ts'
 import { drop } from '../src/drop.ts'
 import type { FeroError } from '../src/error.ts'
-import { type Opened } from '../src/index.ts'
+import { type Opened, open } from '../src/index.ts'
 import { AGAIN_MS } from '../src/net.ts'
 import type { DropOptions } from '../src/types.ts'
 import { golden } from './golden.ts'
@@ -188,8 +188,58 @@ test('a handle this client has open ends with its own drop, and the name opened 
   await answer(s, s.drops[0]!)
   await p
   assert.equal((await fails(root(f)[keyIn(0)].set(1))).code, 'closed')
-  const g = await opened(s)
-  await root(g)[keyIn(0)].set(1)
+  // A server that is behind still has the old one open: it is asked again, and nothing of that is opened.
+  let g: Opened | undefined
+  const opens = opened(s).then((x) => { g = x })
+  const n = s.kind('hint').length
+  for (let i = 0; i < 20; i++) wait(s, 50)
+  await settle()
+  assert.equal(g, undefined)
+  assert.ok(s.kind('hint').length > n + 1)
+  s.anew('orders')
+  for (let i = 0; i < 20; i++) wait(s, 50)
+  await opens
+  await root(g as unknown as Opened)[keyIn(0)].set(1)
+  assert.deepEqual(s.kind('write').at(-1)!.ask.resource, s.idOf('orders'))
+})
+
+test('a server that is behind gives the table that went, and the others none yet: each is asked again until one has the new table', async () => {
+  const s = new Script()
+  for (const h of HOSTS) s.otherIdAt.add(h)
+  const f = await opened(s)
+  const p = start(s)
+  await answer(s, s.drops[0]!)
+  await p
+  assert.equal((await fails(root(f)[keyIn(0)].set(1))).code, 'closed')
+  s.otherIdAt.clear()
+  s.otherIdAt.add('c')
+  s.wrongAt.add('a').add('b')
+  const again = open('orders', { hosts: HOSTS }, s.client)
+  s.pump()
+  wait(s, 1000)
+  assert.equal(await settled(again), false)
+  s.wrongAt.clear()
+  for (let i = 0; i < 40 && !await settled(again); i++) wait(s, 50)
+  assert.equal(await settled(again), true, 'c alone was asked')
+  await again
+})
+
+test('a link whose server has not the table open goes to another that has; once each refused it, it ends `wrong-cluster`', async () => {
+  for (const all of [false, true]) {
+    const s = new Script()
+    const f = await opened(s)
+    for (const h of all ? HOSTS : ['a']) s.wrongAt.add(h)
+    for (const h of HOSTS) if (s.linkTo(h) >= 0) s.drop(s.linkTo(h))
+    let end = ''
+    const h = root(f).connect(() => { end = 'a picture' })
+    h.closed.catch((e: FeroError) => { end = e.code })
+    s.pump()
+    for (let i = 0; i < 60 && end === ''; i++) {
+      wait(s, 50)
+      await settle()
+    }
+    assert.equal(end, all ? 'wrong-cluster' : 'a picture')
+  }
 })
 
 test('a name that is another table now: each slot\'s first write there names no number before it, and a late answer of the old one says nothing', async () => {

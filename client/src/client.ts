@@ -613,6 +613,7 @@ export class Client {
   /** The table of `res` was removed: all of it ends here, as at its last handle's close(). */
   #removed(res: Resource): void {
     if (res.closed) return
+    this.#opens.gone(res.id)
     res.failed = removed(res.name)
     this.#attempts.removed(res.name)
     this.#behind.stop(res.name, null, 'fero.drop()')

@@ -135,10 +135,14 @@ export class Selections {
 
   /**
    * The check on `link` for `res` was refused for good, with the wire's `code`: each subscription
-   * waiting on it stops, and a one-time read rejects with that code.
+   * waiting on it stops, and a one-time read rejects with that code; or, `elsewhere`, each goes to
+   * another server, as at an `END retry`.
    */
-  refusedCheck(res: Resource, link: Link, code: number): void {
-    for (const s of this.#subs.waitingFor(res, link)) s.sel.reads.checkRefused(s, link.address, code)
+  refusedCheck(res: Resource, link: Link, code: number, elsewhere: boolean): void {
+    for (const s of this.#subs.waitingFor(res, link)) {
+      if (elsewhere) this.#subs.again(s, null, false)
+      else s.sel.reads.checkRefused(s, link.address, code)
+    }
   }
 
   /** The check on `link` for `res` was told moved: each subscription waiting on it goes to `where`, as at an `END moved`. */

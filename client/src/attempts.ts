@@ -656,6 +656,13 @@ export class Attempts {
           this.#again(a, 0, true)
           return
         }
+        // This server has not the table open, and another may (`Opens.elsewhere`).
+        if (!onLine && res !== undefined && this.#opens.elsewhere(res, link.address)) {
+          a.clear = true
+          this.#elsewhere(a, link)
+          this.#again(a, 0, true)
+          return
+        }
         // A failed check: the ask went no further, so its number is a hole on any copy; but a copy
         // before it may have been taken.
         this.#end(a, false, refusal(a, ans, a.unsure ? 'unknown' : 'refused'), true)

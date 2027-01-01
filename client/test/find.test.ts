@@ -123,6 +123,24 @@ test('a hosts address whose check is wrong-cluster is dropped and the next tried
   assert.deepEqual(hinted(t), ['a', 'b'])
 })
 
+test('a `retry` begins the round of hosts again: one that had not the table yet is asked once more (spec/DROP.md 3)', async () => {
+  const s = new Script()
+  s.auto.hints = false
+  const p = open('orders', { hosts: ['a', 'b'] }, s.client)
+  const turns = async (n: number, a: number): Promise<void> => {
+    for (let i = 0; i < n && !await settled(p); i++) {
+      s.pump()
+      for (const g of s.kind('hint')) if (!g.answered) s.reply(g, g.address === 'a' ? { code: a } : { code: RETRY, retryAfter: 100 })
+      s.flush()
+      s.tick(50)
+    }
+  }
+  await turns(20, WRONG_CLUSTER)
+  assert.equal(await settled(p), false)
+  await turns(40, 0)
+  assert.equal(await settled(p), true, 'b alone was asked')
+})
+
 test('a listed address whose check is wrong-cluster is dropped; once each is, the name is looked up again after the wait (soft-directory.8)', async () => {
   const s = new Script()
   s.wrongAt.add('x').add('y')
@@ -454,7 +472,7 @@ test('a directory that takes the dial and never answers does not hold the open: 
   assert.equal((await p).name, 'orders')
 })
 
-test('a root call passes over a member whose check was refused while a server that answered it is linked (soft-directory.8)', async () => {
+test('a write whose check one server refused goes to another, and a root call passes over the one that did (soft-directory.8, spec/DROP.md 3)', async () => {
   const s = new Script()
   s.auto.calls = false
   const f = await opened(s)
@@ -464,10 +482,12 @@ test('a root call passes over a member whose check was refused while a server th
   for (const m of ['a', 'b']) if (s.linkTo(m) >= 0) s.drop(s.linkTo(m))
   const w = [f.set([keyIn(0)], 1), f.set([keyIn(1)], 1)]
   s.pump()
-  for (const g of s.kind('write')) s.reply(g, g.address === 'a' ? { code: WRONG_CLUSTER } : { code: 0, version: { epoch: 0, seq: 1 } })
-  s.flush()
-  await assert.rejects(Promise.resolve(w[0]), (e: unknown) => e instanceof FeroError && e.code === 'wrong-cluster')
-  await w[1]
+  for (let i = 0; i < 40 && s.kind('write').some((g) => !g.answered); i++) {
+    for (const g of s.kind('write')) if (!g.answered) s.reply(g, g.address === 'a' ? { code: WRONG_CLUSTER } : { code: 0, version: { epoch: 0, seq: 1 } })
+    s.flush()
+    s.tick(50)
+  }
+  await Promise.all(w)
   // a's link is the first made and stays up; b answered the check.
   const c = (f.data as unknown as { total: (n: number) => PromiseLike<unknown> }).total(1)
   s.pump()

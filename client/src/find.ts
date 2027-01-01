@@ -11,7 +11,7 @@
 //
 // An address whose check is answered `wrong-cluster`, or names another id than the first check
 // gave, is dropped and the next tried (`soft-directory.8`, `.13`): once each of `hosts` is
-// dropped the open ends `wrong-cluster`. A listed address whose dial fails or whose link is lost
+// dropped, with no `retry` among their answers, the open ends `wrong-cluster`. A listed address whose dial fails or whose link is lost
 // has failed, and is still tried; once each listed address is dropped or has failed, the resource
 // looks up again after the wait a listing that names nothing gives. Once a check is answered, the
 // members it names are the seeds, a lookup not yet sent is called off and the wait starts again,
@@ -104,6 +104,12 @@ export class Seeds {
     if (this.finds && this.at === null && this.on === null) this.#later(now)
     return false
   }
+
+  /**
+   * A server at one of `hosts` has the name and not the table yet: another that was dropped may
+   * have opened it since, so each is asked again in its turn.
+   */
+  again(): void { if (!this.finds) this.#dropped?.clear() }
 
   /**
    * A check was answered: no lookup is owed, so one not yet sent is called off and the wait starts
