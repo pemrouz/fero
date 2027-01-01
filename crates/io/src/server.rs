@@ -311,7 +311,7 @@ impl Server {
                 // The process may live on and start again, so what the start
                 // took is let go and its record goes (spec/DISK.md 2.6).
                 if let Some(t) = tables {
-                    let _ = t.let_go(0);
+                    let _ = t.stop(0);
                 }
                 let _ = life.release();
                 Err(r)
@@ -906,7 +906,7 @@ impl Server {
     /// last. Whether the stop let go every hold and found its own record.
     pub fn stop(mut self) -> bool {
         let upto = self.halt_threads();
-        let let_go = self.tables.take().is_none_or(|t| t.let_go(upto).is_ok());
+        let let_go = self.tables.take().is_none_or(|t| t.stop(upto).is_ok());
         let_go && self.life.take().is_some_and(|l| l.release().unwrap_or(false))
     }
 

@@ -494,7 +494,7 @@ fn a_slow_disk_call_holds_up_no_look_at_rest() -> Result<(), String> {
     let line = a.pause(&[Op::SyncData], "hold-1*");
     let stop = {
         let tables = Arc::clone(&tables);
-        thread::spawn(move || tables.let_go(0))
+        thread::spawn(move || tables.stop(0))
     };
     looked("a let-go", &line)?;
     stop.join().map_err(|_| "the stop panicked")?.map_err(|e| e.to_string())

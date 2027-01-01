@@ -540,9 +540,9 @@ impl Tables {
         self.retake(name, g)
     }
 
-    /// The takes of `name`'s groups, on its own thread, until none waits:
-    /// each one's holder told while it waits, or that it waits for room, then
-    /// what it came to.
+    /// The takes of `name`'s groups, on its own thread, until none waits or
+    /// the server stopped: each one's holder told while it waits, or that it
+    /// waits for room, then what it came to.
     fn take(&self, name: &str) {
         let place = || self.feed.place();
         let waiting = |g: u16, now: Option<Waits>| self.waits(name, g, now);
@@ -625,13 +625,16 @@ impl Tables {
         Ok(())
     }
 
-    /// Lets every group go, with `upto` the chain number where this start's
+    /// The server stops: its takes end, in a process that may live on, and
+    /// every group is let go, with `upto` the chain number where this start's
     /// own lines stop ([`Takes::let_go`]).
     ///
     /// # Errors
     /// The disk's error.
-    pub fn let_go(&self, upto: u64) -> io::Result<()> {
+    pub fn stop(&self, upto: u64) -> io::Result<()> {
         let held = self.all_held();
+        self.state().tables.clear();
+        self.takes.naps.wake();
         let holds: Vec<_> = held.iter().map(|h| h.hold()).collect();
         self.takes.let_go(holds.iter().map(|h| &**h), upto)
     }

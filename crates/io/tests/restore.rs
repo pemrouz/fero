@@ -632,16 +632,16 @@ fn a_number_names_the_same_row_once_the_table_is_taken_again() {
     r.next = o.next;
     let (_, mark) = three_resources(&j, &mut r, 6);
     let own = r.next;
-    t.let_go(mark).unwrap();
+    t.stop(mark).unwrap();
     {
         let (o, j, reader, t) = this(&mut m, TINY);
         opened(&reader, &[GA]);
         r.next = o.next;
         let (_, mark) = three_resources(&j, &mut r, 6);
-        t.let_go(mark).unwrap();
+        t.stop(mark).unwrap();
         j.stop();
     }
-    (0..2).for_each(|g| t.retake("a", g).unwrap());
+    t.want("a").unwrap();
     opened(&reader, &[GA]);
     r.next = own;
     let (_, mark) = three_resources(&j, &mut r, 6);

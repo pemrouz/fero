@@ -24,6 +24,7 @@ pub const FOLLOW_ROWS: &[(&str, Row)] = &[
         "an_open_in_the_middle_of_a_take_is_answered_once_it_is_done",
         an_open_in_the_middle_of_a_take_is_answered_once_it_is_done,
     ),
+    ("a_follower_that_stopped_takes_nothing", a_follower_that_stopped_takes_nothing),
 ];
 
 /// A server as it ships: its groups on two shared threads.
@@ -309,5 +310,23 @@ fn an_open_in_the_middle_of_a_take_is_answered_once_it_is_done() -> Result<(), S
     between.go();
     check!(turn(&[&a, &b], 5_000, || a.holds(na)), "the take does not go on");
     check!(turn(&[&a, &b], 3_000, || b.s.is_open(nb)), "the second server's open waits though it can follow");
+    Ok(())
+}
+
+/// A follower stops, in a process that lives on, and then the holder does:
+/// the table stays as the holder let it go.
+fn a_follower_that_stopped_takes_nothing() -> Result<(), String> {
+    let (root, world) = (Scratch::new(), World::new());
+    let (r, da) = (root.path(), FaultDisk::new(who(41), &world));
+    let a = shared(r, &da, 41)?;
+    let na = open(&a.s, TABLE);
+    check!(turn(&[&a], 10_000, || a.holds(na)), "the first server never holds the table");
+    let b = shared(r, &FaultDisk::after(&da, who(42)), 42)?;
+    let nb = open(&b.s, TABLE);
+    check!(turn(&[&a, &b], 5_000, || b.s.is_open(nb)), "the second server's open waits");
+    check!(b.stop() && a.stop(), "a stop is not clean");
+    thread::sleep(Duration::from_millis(200));
+    let tops = [0, 1].map(|g| top(r, TABLE, g));
+    check!(tops == [Some(1); 2], "a server that stopped took the table: {tops:?}");
     Ok(())
 }

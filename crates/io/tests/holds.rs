@@ -69,6 +69,11 @@ fn a_follower_has_each_row_and_takes_the_table_with_them() {
 }
 
 #[test]
+fn a_follower_that_stopped_takes_nothing() {
+    row("a_follower_that_stopped_takes_nothing");
+}
+
+#[test]
 fn a_second_server_waits_and_takes_when_the_first_dies() {
     row("a_second_server_waits_and_takes_when_the_first_dies");
 }
