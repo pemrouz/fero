@@ -100,6 +100,19 @@ test('an open that still waits goes on to the new table of its name, and hears n
   assert.equal(opens(line).at(-1), 'close 2')
 }))
 
+test('a table removed as it opens here may still be said to be open: the open that went on is for the next one', () => withMain(async ({ line, turn }) => {
+  const a = fero('orders', { server: true, methods: { one: () => 1 } })
+  await turn([DROPPED, gone(1)])
+  await turn([OPENED, opened(1)], [CALL, callItem(9, 3, 'one', null, [], [])])
+  assert.deepEqual(opens(line), ['open orders', 'close 1 dropped', 'open orders'])
+  let open = false
+  void a.then(() => { open = true })
+  await turn()
+  assert.equal(open, false, 'the removed table opened it')
+  await turn([OPENED, opened(2)])
+  assert.equal((await a as ServerOpened).name, 'orders')
+}))
+
 test('the line of a table closed here already is passed over', () => withMain(async ({ line, turn }) => {
   const a = fero('orders', { server: true })
   await turn([OPENED, opened(1)])

@@ -228,6 +228,8 @@ export class Main {
   readonly #first = new Map<string, { readonly rows: Rows, readonly options: Uint8Array }>()
   readonly #closedIds: Uint8Array[] = []
   readonly #byNumber = new Map<number, Res>()
+  /** The last number call 8 gave: one up to it that is open no more was closed here. */
+  #opens = 0
   readonly #readers = new Map<number, { reader: LocalReader, resource: Uint8Array, group: number }>()
   readonly #leads = new Map<string, { leads: boolean, term: number }>()
   /** The step's own asks for its hand-in, each the local link and a whole ASK, and their count. */
@@ -611,7 +613,12 @@ export class Main {
       }
       case OPENED: {
         const r = this.#byNumber.get(it.number)
-        if (r === undefined) throw new Error(`fero: resource ${it.number} opened, which this main thread never opened`)
+        if (r === undefined) {
+          if (it.number > this.#opens) throw new Error(`fero: resource ${it.number} opened, which this main thread never opened`)
+          // Its table was removed as it opened here, and this open went on under a new number (kind 17).
+          this.#closedIds.push(it.id.slice())
+          return
+        }
         if (r.ready) throw new Error(`fero: resource ${it.number} opened twice`)
         r.ready = true
         r.id = it.id.slice()
@@ -647,8 +654,9 @@ export class Main {
     let rest: Promise<void> | null = null
     if (!r.ready && r.broken === null && r.handles > 0) {
       this.#byNumber.delete(number)
+      this.#closedNames.add(name)
       this.#line().close(number, true)
-      r.number = this.#line().open(name, openingOf(r.asks))
+      r.number = this.#opens = this.#line().open(name, openingOf(r.asks))
       this.#byNumber.set(r.number, r)
       r.holder = null
     } else {
@@ -902,7 +910,7 @@ export class Main {
 
   #make(name: string, system = false, asks = PLAIN): Res {
     const options = openingOf(asks)
-    const number = this.#line().open(name, options)
+    const number = this.#opens = this.#line().open(name, options)
     if (this.#byNumber.has(number)) throw new Error(`fero: Node gave ${name} the number of an open resource, ${number}`)
     let done: () => void = () => {}
     let fail: (e: Error) => void = () => {}
