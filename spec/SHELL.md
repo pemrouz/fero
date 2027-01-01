@@ -203,7 +203,7 @@ Rows that come during a flush go into the next round: that is group commit. A ro
 
 #### Segments
 
-A segment is 64 MiB (`segment`), reserved at full size before it is named (`journal.18`) with `fallocate`: the blocks reserved and the size set, nothing written. Writing zeros instead makes every small flush beside it wait and writes every byte twice. A segment made beside a small flush adds about 50 µs to it (provisional). A read passes over what was never written: the system says which blocks those are (`lseek`, `SEEK_DATA`).
+A segment is 64 MiB (`segment`), reserved at full size before it is named (`journal.18`) with `fallocate`: the blocks reserved and the size set, nothing written. Writing zeros instead makes every small flush beside it wait and writes every byte twice. A segment made beside a small flush adds about 50 µs to it (provisional). A read passes over what was never written: the system says which blocks those are (`lseek`, `SEEK_DATA`), and is not believed where the first page it leaves out holds bytes.
 
 The segment maker keeps one spare ahead: `<word>-spare-<n>`, with its header, reserved, flushed, and its folder flushed (`journal.11`). When a round leaves less than `margin` (5 MiB) in the segment, the journal thread asks for the next one, named by the next chain number, and then makes its own flush. The maker fills in the spare's head, flushes it, renames it `<word>-<chain>`, flushes the folder and makes the next spare, beside the journal's own flush; if it is late the journal thread waits. It keeps the reserve too, for when no spare can be made (`journal.13`, `.14`; HEAL 2.11).
 

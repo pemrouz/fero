@@ -70,6 +70,7 @@ pub const BOOT_ROWS: &[(&str, super::Row)] = &[
     ("a_condemned_dir_or_another_dir_s_file_is_refused", a_condemned_dir_or_another_dir_s_file_is_refused),
     ("read_only_flush_survives_a_power_cut", read_only_flush_survives_a_power_cut),
     ("unnamed_folder_ends_at_the_next_folder", unnamed_folder_ends_at_the_next_folder),
+    ("rows_the_system_calls_never_written_are_read", rows_the_system_calls_never_written_are_read),
     ("a_named_empty_segment_is_passed_over", a_named_empty_segment_is_passed_over),
     (
         "a_segment_whose_first_row_is_not_its_own_is_passed_over",
@@ -1021,6 +1022,21 @@ fn read_only_flush_survives_a_power_cut() -> Result<(), String> {
         };
         let (_d3, o3) = m.life()?;
         reads_as(&o3, &want).map_err(|e| format!("boot between {boot_between}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// A take reads each row though the system calls the blocks its last ones are
+/// in never written: in part of a file, and in all of it.
+fn rows_the_system_calls_never_written_are_read() -> Result<(), String> {
+    let mut m = Machine::new();
+    let (_, _o, j, mut rows) = first(&mut m)?;
+    let all = rows.entries(GA, 20, 1_000);
+    write_all(&j, &all, 3)?;
+    for bytes in [0, 8 << 10, 1 << 30] {
+        let (d, o) = m.life()?;
+        d.hides(bytes);
+        check!(booted(&o)?.rows == all, "a take reads other rows with {bytes} bytes hidden");
     }
     Ok(())
 }

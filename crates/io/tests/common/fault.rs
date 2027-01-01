@@ -377,6 +377,9 @@ pub struct FaultDisk {
     room: Mutex<Option<u64>>,
     /// The file system's kind every folder is on, when planted.
     kind: Mutex<Option<i64>>,
+    /// How many bytes at the end of each written part the system calls never
+    /// written.
+    hides: AtomicU64,
     /// Touches land nowhere: a holder paused past its lease, whose
     /// threads may still wake.
     quiet: AtomicBool,
@@ -436,6 +439,7 @@ impl FaultDisk {
             short: Mutex::new(None),
             room: Mutex::new(None),
             kind: Mutex::new(None),
+            hides: AtomicU64::new(0),
             quiet: AtomicBool::new(false),
             tear: Mutex::new(Tear::Lost),
         })
@@ -490,6 +494,12 @@ impl FaultDisk {
     /// magic number (spec/DISK.md 2.12).
     pub fn kind(&self, magic: i64) {
         *lock(&self.kind) = Some(magic);
+    }
+
+    /// The system calls the last `bytes` of each written part of a file never
+    /// written, as some do of bytes written a moment ago ([`Disk::written`]).
+    pub fn hides(&self, bytes: u64) {
+        self.hides.store(bytes, Ordering::Release);
     }
 
     /// How many of `len` bytes at `at` fit in the room, which they take;
@@ -870,7 +880,9 @@ impl Disk for FaultDisk {
     }
 
     fn written(&self, h: &Handle, from: u64) -> io::Result<Vec<Range<u64>>> {
-        self.real.written(h, from)
+        let hides = self.hides.load(Ordering::Acquire);
+        let parts = self.real.written(h, from)?.into_iter().map(|p| p.start..p.end.saturating_sub(hides));
+        Ok(parts.filter(|p| !p.is_empty()).collect())
     }
 
     fn sync_data(&self, h: &Handle) -> io::Result<()> {

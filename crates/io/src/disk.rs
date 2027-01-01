@@ -11,6 +11,7 @@
 use std::fmt;
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{self, Read};
+use std::iter;
 use std::ops::Range;
 use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt};
@@ -266,6 +267,9 @@ fn not_utf8(path: &Path) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, format!("a name that is not UTF-8 in {}", path.display()))
 }
 
+/// A page of zeros.
+const PAGE: [u8; 4096] = [0; 4096];
+
 /// Reads file `h`, of about `room` bytes, from byte `from` in pieces of at
 /// most 256 KiB, which stay in the processor's cache between the read and
 /// the copy; with `short`, to its first piece of zeros alone. Gives its
@@ -279,9 +283,9 @@ pub(crate) fn read_pieces(
     room: usize,
     short: bool,
 ) -> io::Result<(Vec<u8>, usize)> {
-    const PAGE: [u8; 4096] = [0; 4096];
     let past = |at: u64| usize::try_from(at.saturating_sub(from)).unwrap_or(usize::MAX);
-    let (size, parts) = (past(d.size(h)?), d.written(h, from)?);
+    let size = d.size(h)?;
+    let (parts, size) = (parts_of(d, h, from..size)?, past(size));
     let (mut out, mut piece) = (vec![0; if short { 0 } else { room }], vec![0; room.clamp(4096, 256 << 10)]);
     let mut end = 0;
     for part in parts.iter().take(if short { 1 } else { usize::MAX }) {
@@ -309,6 +313,24 @@ pub(crate) fn read_pieces(
     out.resize(if short { end } else { size.max(end) }, 0);
     let blank = out.len() - end;
     Ok((out, blank))
+}
+
+/// The parts of `all` of `h` that may not be zeros, as [`Disk::written`] says;
+/// the whole of it where the first page of what it leaves out is not zeros. A
+/// file system may call bytes written a moment ago never written (ZFS did,
+/// until 2023), and a log's rows leave no gap.
+fn parts_of(d: &dyn Disk, h: &Handle, all: Range<u64>) -> io::Result<Vec<Range<u64>>> {
+    let parts = d.written(h, all.start)?;
+    let mut page = PAGE;
+    for at in iter::once(all.start).chain(parts.iter().map(|p| p.end)) {
+        if at < all.end && parts.iter().all(|p| p.start != at) {
+            let n = d.read_at(h, at, &mut page)?;
+            if page[..n] != PAGE[..n] {
+                return Ok(vec![all]);
+            }
+        }
+    }
+    Ok(parts)
 }
 
 impl Disk for RealDisk {
