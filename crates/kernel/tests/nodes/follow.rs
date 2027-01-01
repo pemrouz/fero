@@ -113,6 +113,24 @@ fn n_follow_a_followed_table_is_open_and_goes_on_as_its_holder_does() {
     f.t.done();
 }
 
+/// A client reads a table held here, which is lost with no word of who has
+/// it: the read stands until the holder is known, and is then sent there,
+/// since these rows come later than the holder's.
+#[test]
+fn n_follow_a_client_s_read_is_sent_to_the_holder_once_it_is_known() {
+    let (x, rows) = founded();
+    let mut f = Follower::new(x);
+    f.piece(&rows, Ends::Last);
+    f.t.client(1);
+    f.t.frame(1, &framed(&sub_msg(7, x, wire::flow::WHOLE, wire::flow::STATE, 0, &[], None), 1));
+    f.t.step(NodeIn::Hand(Hand::Holder { resource: 1, address: "" }));
+    f.t.step(NodeIn::Store { resource: 1, form: KEEP, id: x });
+    assert_eq!(ends(&f.t, 1), []);
+    f.t.step(follows(C));
+    assert_eq!(ends(&f.t, 1), [(7, MOVED, Some(String::from(C)))]);
+    f.t.done();
+}
+
 /// Wherever the pieces are cut, and whatever each says comes after it, the
 /// last one leaves what a take that read every line at once does: the
 /// saves byte for byte and the copies.

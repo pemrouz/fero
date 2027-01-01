@@ -18,7 +18,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ::io::link::{self, Came, Got, Inbound, Why};
-use ::io::links::{Arrived, Close, Dials, Links, Opts, Out, Outgoing, Returned, Shared, ToLinks, Ups};
+use ::io::links::{Arrived, Close, Dials, Links, Opts, Out, Outgoing, Returned, Shared, Siblings, ToLinks, Ups};
 use ::io::names::Cluster;
 use ::io::port::Bell;
 use kernel::{Node, NodeIn, NodeOpts, NodeOut, Tape};
@@ -64,6 +64,7 @@ pub const SOCKET_ROWS: &[(&str, Row)] = &[
     ("a_link_with_no_hello_is_closed_for_silence", a_link_with_no_hello_is_closed_for_silence),
     ("a_client_link_is_never_closed_for_silence", a_client_link_is_never_closed_for_silence),
     ("a_failed_dial_is_made_again", a_failed_dial_is_made_again),
+    ("a_start_of_the_root_is_dialled_while_it_is_followed", a_start_of_the_root_is_dialled_while_it_is_followed),
     (
         "of_two_member_links_the_higher_number_stays_with_a_real_node",
         of_two_member_links_the_higher_number_stays_with_a_real_node,
@@ -578,6 +579,8 @@ struct Side {
     a: Vec<Arrived>,
     /// The `Sent` counts, summed by link.
     sent: BTreeMap<u32, u64>,
+    /// The other starts of its root that it follows.
+    siblings: Arc<Siblings>,
 }
 
 impl Side {
@@ -601,6 +604,7 @@ impl Side {
         let (atx, asks) = sync_channel(inbox);
         let (rtx, returns) = channel();
         let ups = Ups { members: mtx, asks: atx, returns: rtx, kernel: Some(bound_bell()) };
+        let siblings = Arc::default();
         let opts = Opts {
             cluster,
             open: false,
@@ -610,12 +614,13 @@ impl Side {
             asks: None,
             keys,
             rendezvous: Vec::new(),
-            siblings: Arc::default(),
+            siblings: Arc::clone(&siblings),
             watch: None,
         };
         let start = if routed { Links::start_routed } else { Links::start };
         let (links, to) = start(opts, ups).map_err(|e| format!("{e:?}"))?;
-        Ok(Side { links: Some(links), to, members, asks, returns, m: Vec::new(), a: Vec::new(), sent: BTreeMap::new() })
+        let (m, a, sent) = (Vec::new(), Vec::new(), BTreeMap::new());
+        Ok(Side { links: Some(links), to, members, asks, returns, m, a, sent, siblings })
     }
 
     fn links(&self) -> &Links {
@@ -935,6 +940,24 @@ fn a_failed_dial_is_made_again() -> Result<(), String> {
     let mut side = Side::start(&hosts, lo, DIALS, 64)?;
     check!(side.until(WAIT_MS, |s| s.links().dials() >= 3), "dials: {}", side.links().dials());
     check!(side.m.is_empty(), "heard: {:?}", side.m);
+    side.stop()
+}
+
+/// DISK 2.13: another start of this server's root is dialled, and again when
+/// that fails, for as long as the reader says this one follows it.
+fn a_start_of_the_root_is_dialled_while_it_is_followed() -> Result<(), String> {
+    let hosts = ports(2);
+    let mut side = Side::start(&hosts[..1], 0, DIALS, 64)?;
+    for _ in 0..2 {
+        let before = side.links().dials();
+        side.siblings.say([hosts[1].clone()].into());
+        check!(side.until(WAIT_MS, |s| s.links().dials() >= before + 3), "dials: {}", side.links().dials());
+        side.siblings.say([].into());
+        // One may be on its way as it is said.
+        side.until(100, |_| false);
+        let after = side.links().dials();
+        check!(!side.until(200, |s| s.links().dials() > after), "dialled and not followed");
+    }
     side.stop()
 }
 
