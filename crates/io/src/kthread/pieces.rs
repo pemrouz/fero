@@ -44,6 +44,11 @@ impl Run {
                     self.step(Input::Read, NodeIn::Hand(Hand::Follows { resource, address: &address }));
                 }
             }
+            Some(Step::Wants((name, group))) => {
+                if let Some(resource) = self.node.resource(&name, group) {
+                    self.step(Input::Read, NodeIn::Hand(Hand::Wants { resource }));
+                }
+            }
             Some(Step::Next(_)) | None => return false,
         }
         self.read_ahead();

@@ -225,7 +225,7 @@ impl Follower {
     /// One turn; with `poll` each hold is looked at.
     fn turn(&mut self, poll: bool) -> Result<bool, String> {
         self.now += if poll { 1 << 40 } else { 0 };
-        let t = self.reader.turn(self.now, &mut |_| {});
+        let t = self.reader.turn(self.now, &mut |_, _| false);
         check!(t.failed.is_none(), "a turn stops the server: {:?}", t.failed);
         t.steps.into_iter().try_for_each(|(g, steps)| self.takes(g, steps))?;
         Ok(t.more)
@@ -451,7 +451,7 @@ fn lines_whose_look_fails_are_not_given() -> Result<(), String> {
     h.writes(&more)?;
     f.d.crash_at(Op::FileIdOf, "hold-*");
     for _ in 0..3 {
-        let t = f.reader.turn(f.now, &mut |_| {});
+        let t = f.reader.turn(f.now, &mut |_, _| false);
         t.steps.into_iter().try_for_each(|(g, steps)| f.takes(g, steps))?;
     }
     check!(f.d.down(), "no look");

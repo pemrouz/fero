@@ -5,11 +5,12 @@ mod common;
 
 /// Runs row `name` of the table.
 fn row(name: &str) {
-    use common::hrows::{follow, fresh, full, left, lost, sweeps, takers, HOLD_ROWS};
+    use common::hrows::{follow, fresh, full, give, left, lost, sweeps, takers, HOLD_ROWS};
     let more = [
         follow::FOLLOW_ROWS,
         fresh::FRESH_ROWS,
         full::FULL_ROWS,
+        give::GIVE_ROWS,
         left::LEFT_ROWS,
         lost::LOST_ROWS,
         sweeps::SWEEP_ROWS,
@@ -35,6 +36,26 @@ fn followers_have_the_groups_between_them_once_the_holder_dies() {
 #[test]
 fn the_groups_of_a_server_that_goes_are_shared_out_evenly() {
     row("the_groups_of_a_server_that_goes_are_shared_out_evenly");
+}
+
+#[test]
+fn a_group_moves_to_a_new_server_under_load() {
+    row("a_group_moves_to_a_new_server_under_load");
+}
+
+#[test]
+fn new_servers_have_their_share_and_no_more() {
+    row("new_servers_have_their_share_and_no_more");
+}
+
+#[test]
+fn a_group_given_comes_back_while_its_asker_hangs() {
+    row("a_group_given_comes_back_while_its_asker_hangs");
+}
+
+#[test]
+fn a_server_killed_as_a_group_moves_loses_no_answered_write() {
+    row("a_server_killed_as_a_group_moves_loses_no_answered_write");
 }
 
 #[test]

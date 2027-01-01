@@ -58,10 +58,11 @@ use crate::parts::{self, BackRead};
 use crate::port::{Bell, PortIn, PortOut, Taker, Weigh};
 use crate::ranges::Reads;
 use crate::saves::{Cursor, Run, SavedRows};
+use crate::share::Of;
 use crate::tables::{Held, Table, Tables};
 use crate::Refused;
 
-pub use crate::follow::Turn;
+pub use crate::follow::{Turn, Until};
 
 /// One piece of a restore (tape kind 6): its first and last chain number,
 /// what comes after it, and its rows in chain order.
@@ -88,6 +89,9 @@ pub enum Step {
     /// The steps after it are of the log of the live server at an address,
     /// which holds the table of this name (DISK 2.13).
     Follows(Told),
+    /// This start should hold the group, which it follows: its holder is
+    /// asked for it (DISK 2.14).
+    Wants(Of),
     /// The next run of a group's saved rows, not yet read
     /// ([`ReadAsk::Run`]).
     Next(Cursor),
@@ -409,8 +413,8 @@ impl JournalReader {
 
     /// The next steps of the restores of the tables followed (DISK 2.13), as
     /// at `now`: what their holders wrote since. `watch` is called with each
-    /// log file read to its end.
-    pub fn turn(&self, now: u64, watch: &mut dyn FnMut(&Path)) -> Turn {
+    /// log file read to its end, and what ends a hold.
+    pub fn turn(&self, now: u64, watch: &mut dyn FnMut(&Path, Until) -> bool) -> Turn {
         let mut turn = self.follower.borrow_mut().turn(&self.tables, self.piece, now, watch);
         self.tells.borrow_mut().append(&mut turn.lost);
         turn
@@ -568,7 +572,7 @@ impl Asked {
     /// Whether a step waits here for Node alone.
     #[must_use]
     pub fn waits(&self) -> bool {
-        matches!(self.steps.front(), Some(Step::Follows(..) | Step::Load(..) | Step::Boot(..)))
+        !matches!(self.steps.front(), Some(Step::Next(_)) | None)
     }
 
     /// The step Node takes next, if it waits here.
@@ -819,7 +823,7 @@ fn serve(
         wakes.files(&reader.tables.takes().log(), follows);
         let mut next = rests;
         if !follows || now >= rests {
-            let turn = reader.turn(now, &mut |file| wakes.watch(file));
+            let turn = reader.turn(now, &mut |file, until| wakes.watch(file, until));
             let to = |(g, steps)| Some((*asked.get(&g)?, ReadAnswer::Next(steps)));
             done.extend(turn.steps.into_iter().filter_map(to));
             if let Some(holders) = turn.holders {

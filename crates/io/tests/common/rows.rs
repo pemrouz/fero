@@ -500,7 +500,7 @@ fn bad_dials_are_refused_before_the_disk() -> Result<(), String> {
         Dials { lease_ns: 2 * DIALS.touch_ns, ..DIALS },
         Dials { poll_ns: DIALS.touch_ns + 1, ..DIALS },
         Dials { poll_ns: 0, ..DIALS },
-        Dials { lease_ns: 0, touch_ns: 0, poll_ns: 0 },
+        Dials { lease_ns: 0, touch_ns: 0, poll_ns: 0, ..DIALS },
     ];
     for dials in bent {
         let r = dir::open(Arc::clone(&d), dir.path(), &Opts { dials, ..opts() }, hook().0);

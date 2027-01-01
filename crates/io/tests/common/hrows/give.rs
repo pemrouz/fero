@@ -1,0 +1,164 @@
+//! A group given by a live holder to another server of its root (spec/DISK.md
+//! 2.14): the one with fewer groups asks for it, the holder lets it go once
+//! nothing of it is under way, and no write is lost or cut off, whoever stops
+//! on the way.
+
+use wire::answer::DONE;
+use wire::code::{MOVED, NO_LEADER, RETRY};
+
+use super::super::scratch::founded;
+use super::follow::{codes, each, held, rows, settled, OWN, TABLES};
+use super::sweeps::held_by_the_next;
+use super::*;
+
+pub const GIVE_ROWS: &[(&str, Row)] = &[
+    ("a_group_moves_to_a_new_server_under_load", a_group_moves_to_a_new_server_under_load),
+    ("new_servers_have_their_share_and_no_more", new_servers_have_their_share_and_no_more),
+    ("a_group_given_comes_back_while_its_asker_hangs", a_group_given_comes_back_while_its_asker_hangs),
+    (
+        "a_server_killed_as_a_group_moves_loses_no_answered_write",
+        a_server_killed_as_a_group_moves_loses_no_answered_write,
+    ),
+];
+
+/// A server as it ships, that asks for a group once the servers have been the
+/// same for `settle` ms.
+fn evens(root: &Path, disk: &Arc<FaultDisk>, pid: u32, settle: u64) -> Result<Up, String> {
+    let lease = Dials { settle_ns: settle * 1_000_000, ..DIALS };
+    let dials = (lease, journal::Dials::SHELL, Threads::Shared(2));
+    start_at(root, disk, pid, (&ports(1), 0), dials, thread::current())
+}
+
+/// One server holds a table under load. A second opens it, asks for one of its
+/// two groups and gets it, with every row. Nothing either app or a client
+/// asked of the group meanwhile is cut off: each copy of a write is answered
+/// `done`, or by a code that says it never ran. Then the two are even, and
+/// nothing moves.
+fn a_group_moves_to_a_new_server_under_load() -> Result<(), String> {
+    let (root, world) = (Scratch::new(), World::new());
+    let (r, da) = (root.path(), FaultDisk::new(who(41), &world));
+    let a = evens(r, &da, 41, 50)?;
+    let na = open(&a.s, TABLE);
+    check!(turn(&[&a], 10_000, || a.holds(na)), "the first server never holds the table");
+    let b = evens(r, &FaultDisk::after(&da, who(42)), 42, 50)?;
+    let w = Writer::among(&[a.host.clone(), b.host.clone()], TABLE, FIRST, 0);
+    check!(turn(&[&a], 10_000, || w.count() >= 50), "the first server answers {} of 50 writes", w.count());
+    let nb = open(&b.s, TABLE);
+    check!(turn(&[&a, &b], 5_000, || b.s.is_open(nb)), "the second server's open waits");
+    let (id, moved) = (founded(r, "shop", TABLE), || b.leads(1) && !a.leads(1));
+    let (mut k, mut said, end) = (0, Vec::new(), Instant::now() + Duration::from_secs(10));
+    let mut after = 0;
+    while after < 8 {
+        check!(Instant::now() < end, "the group never moves: {:?}", held_of(r));
+        after += u64::from(moved());
+        k += 1;
+        for (u, stream) in [(&a, OWN), (&b, OWN + 1)] {
+            let codes = codes(u, id, (stream, 1), k, 5_000);
+            check!(codes.last() == Some(&DONE), "write {k} of a server's app is answered {codes:?}");
+            said.extend(codes);
+        }
+        turn(&[&a, &b], 1, || false);
+    }
+    let unrun = [DONE, RETRY, MOVED, NO_LEADER];
+    check!(said.iter().all(|c| unrun.contains(c)), "an ask was cut off as the group moved: {said:?}");
+    let so_far = w.count();
+    check!(turn(&[&a, &b], 10_000, || w.count() >= so_far + 50), "the writes stand still after the move");
+    turn(&[&a, &b], 200, || false);
+    check!(held_of(r) == (Some(1), Some(2)) && a.leads(0), "a group moved on: {:?}", held_of(r));
+    let answered = [(FIRST, w.end()), (OWN, (1..=k).collect()), (OWN + 1, (1..=k).collect())];
+    settled(&[(&a, na), (&b, nb)])?;
+    check!(a.stop() && b.stop(), "a stop is not clean");
+    kept(r, TABLE, &answered)
+}
+
+/// The highest hold of each group of `TABLE`.
+fn held_of(r: &Path) -> (Option<u64>, Option<u64>) {
+    (top(r, TABLE, 0), top(r, TABLE, 1))
+}
+
+/// Six groups on one server: two more servers come, and have two each, of
+/// which each moved once. One that opens no table is asked for nothing, and
+/// its place in the order holds up nobody: the next server has its share.
+fn new_servers_have_their_share_and_no_more() -> Result<(), String> {
+    let (root, world) = (Scratch::new(), World::new());
+    let (r, first) = (root.path(), FaultDisk::new(who(41), &world));
+    let up = |pid: u32, tables: &[&str]| -> Result<(Up, Vec<u64>), String> {
+        let disk = if pid == 41 { Arc::clone(&first) } else { FaultDisk::after(&first, who(pid)) };
+        let u = evens(r, &disk, pid, 50)?;
+        let opens = tables.iter().map(|t| open(&u.s, t)).collect();
+        Ok((u, opens))
+    };
+    let (a, na) = up(41, &TABLES)?;
+    check!(turn(&[&a], 10_000, || na.iter().all(|n| a.s.is_open(*n))), "the first server never has the tables");
+    let (idle, _) = up(44, &[])?;
+    let (b, _) = up(42, &TABLES)?;
+    let (c, _) = up(43, &TABLES)?;
+    let all = [&a, &b, &c, &idle];
+    check!(turn(&all, 10_000, || each(r) == [0, 2, 2, 2]), "they hold {:?}", each(r));
+    turn(&all, 300, || false);
+    let moves: u64 = held(r)?.iter().map(|(n, _)| n - 1).sum();
+    check!(each(r) == [0, 2, 2, 2] && moves == 4, "{moves} moves, for {:?}", each(r));
+    for u in [b, c, idle, a] {
+        check!(u.stop(), "a stop is not clean");
+    }
+    Ok(())
+}
+
+/// The asker hangs between the group let go and its own take: the last holder
+/// takes the group back, with every row. Once the asker goes on it follows, as
+/// before, asks again, and holds the group.
+fn a_group_given_comes_back_while_its_asker_hangs() -> Result<(), String> {
+    // Longer than the last holder waits for the asker.
+    const SETTLE: u64 = 500;
+    let (root, world) = (Scratch::new(), World::new());
+    let (r, da) = (root.path(), FaultDisk::new(who(41), &world));
+    let a = evens(r, &da, 41, SETTLE)?;
+    let na = open(&a.s, TABLE);
+    check!(turn(&[&a], 10_000, || a.holds(na)), "the first server never holds the table");
+    let w = Writer::new(&a.host, TABLE, FIRST, 0);
+    check!(turn(&[&a], 10_000, || w.count() >= 50), "the first server answers {} of 50 writes", w.count());
+    let answered = w.end();
+    let db = FaultDisk::after(&da, who(42));
+    let hangs = db.pause(&[Op::HardLink], "hold-2");
+    let b = evens(r, &db, 42, SETTLE)?;
+    let nb = open(&b.s, TABLE);
+    check!(turn(&[&a, &b], 5_000, || b.s.is_open(nb)), "the second server's open waits");
+    let had = settled(&[(&a, na), (&b, nb)])?;
+    let back = || held_of(r).1 == Some(2) && a.leads(1);
+    check!(turn(&[&a, &b], 5_000, back), "the last holder does not take the group back: {:?}", held_of(r));
+    check!(hangs.arrived() && !b.leads(1), "the asker never took the group");
+    hangs.go();
+    check!(turn(&[&a, &b], 5_000, || b.leads(1) && a.leads(0)), "the asker never asks again: {:?}", held_of(r));
+    check!(settled(&[(&a, na), (&b, nb)])? == had, "the rows changed as the group moved");
+    check!(rows(&b, nb) == had && a.stop() && b.stop(), "a stop is not clean");
+    kept(r, TABLE, &[(FIRST, answered)])
+}
+
+/// Either server killed at a call of its disk while the group moves between
+/// them, under load: the other holds the table with every answered write, and
+/// so does the next start.
+fn a_server_killed_as_a_group_moves_loses_no_answered_write() -> Result<(), String> {
+    let jobs: Vec<(bool, u64)> = (0..480).step_by(23).flat_map(|k| [(true, k), (false, k)]).collect();
+    super::each(&jobs, |&(holder, k)| {
+        let (root, world) = (Scratch::new(), World::new());
+        let (r, da) = (root.path(), FaultDisk::new(who(41), &world));
+        let db = FaultDisk::after(&da, who(42));
+        let a = evens(r, &da, 41, 50)?;
+        let na = open(&a.s, TABLE);
+        check!(turn(&[&a], 10_000, || a.holds(na)), "the first server never holds the table");
+        let b = evens(r, &db, 42, 50)?;
+        let w = Writer::among(&[a.host.clone(), b.host.clone()], TABLE, FIRST, 0);
+        let nb = open(&b.s, TABLE);
+        check!(turn(&[&a, &b], 10_000, || b.s.is_open(nb) && w.count() >= 5), "the table is not open on both");
+        let (d, goes, stays, n) = if holder { (&da, a, b, nb) } else { (&db, b, a, na) };
+        d.crash_at_call(d.calls() + k);
+        turn(&[&goes, &stays], 5_000, || d.down());
+        goes.die(&world);
+        check!(turn(&[&stays], 5_000, || stays.holds(n)), "the one left does not hold the table: {:?}", held_of(r));
+        let so_far = w.count();
+        check!(turn(&[&stays], 10_000, || w.count() >= so_far + 5), "the one left answers nothing");
+        let answered = w.end();
+        stays.die(&world);
+        held_by_the_next(r, &da, &[(FIRST, answered)])
+    })
+}

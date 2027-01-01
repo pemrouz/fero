@@ -26,6 +26,9 @@
 //! it wrote before (2.4). A keep asked before the loss is dropped: the take
 //! then answers what the table holds.
 //!
+//! **A group given** to another start (2.14) is let go first, by the ask its
+//! thread makes in the same way, and then asked for again as one lost.
+//!
 //! **An ask that finds no room** on the disk (2.3) waits, as a take does:
 //! it is done again once a second until there is room, and its open says
 //! so. A keep's does not, since its table is open.
@@ -39,7 +42,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::thread::{self, Thread};
 
-use kernel::opens::{StoreAsk, CREATE, KEEP, WRITE};
+use kernel::opens::{StoreAsk, CREATE, GIVE, KEEP, WRITE};
 use rule::rule;
 use wire::file::Header;
 use wire::ids::{put_store_id, read_store_id, StoreId};
@@ -255,6 +258,9 @@ pub struct Asked {
     /// The group asked for: a lost one, else group 0, which says the table's
     /// id.
     group: u16,
+    /// The chain number every line of the group is below or at, for one
+    /// given.
+    upto: u64,
     /// Where its answer goes, and the thread's bell.
     to: Sender<Done>,
     bell: Bell,
@@ -324,10 +330,10 @@ pub struct Ends {
 }
 
 impl Ends {
-    /// Hands `ask`, of group `group`, to the store thread, its answer rung on
-    /// `bell`; false once the thread is gone.
-    pub fn ask(&self, ask: StoreAsk, group: u16, bell: &Bell) -> bool {
-        let asked = Asked { ask, group, to: self.to.clone(), bell: bell.clone() };
+    /// Hands `ask`, of group `group`, whose lines are none past `upto`, to the
+    /// store thread, its answer rung on `bell`; false once the thread is gone.
+    pub fn ask(&self, ask: StoreAsk, (group, upto): (u16, u64), bell: &Bell) -> bool {
+        let asked = Asked { ask, group, upto, to: self.to.clone(), bell: bell.clone() };
         let sent = self.asks.as_ref().is_some_and(|tx| tx.send(asked).is_ok());
         self.thread.unpark();
         sent
@@ -378,9 +384,16 @@ fn serve(mut store: Store, rx: &Receiver<Asked>) {
         let mut gone = false;
         loop {
             match rx.try_recv() {
-                Ok(asked) => {
-                    if let Err(e) = store.tables.want(&asked.ask.name) {
+                Ok(mut asked) => {
+                    let wanted = match asked.ask.form {
+                        GIVE => store.tables.give(&asked.ask.name, asked.group, asked.upto),
+                        _ => store.tables.want(&asked.ask.name),
+                    };
+                    if let Err(e) = wanted {
                         return tell(&asked, Err(Bad::Disk(e).halt()));
+                    }
+                    if asked.ask.form == GIVE {
+                        asked.ask.form = WRITE;
                     }
                     wait(&mut waiting, asked);
                 }

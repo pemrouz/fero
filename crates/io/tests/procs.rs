@@ -233,7 +233,7 @@ fn a_follower_takes_the_table_as_its_holder_dies() {
     let (dir, hosts, halts) = (Scratch::new(), ports(2), Halts::default());
     let mut held = Proc::start_up(dir.path(), &hosts[..1], 0, &[]);
     let second = 1_000_000_000;
-    let lease = Dials { lease_ns: 90 * second, touch_ns: 30 * second, poll_ns: 30 * second };
+    let lease = Dials { lease_ns: 90 * second, touch_ns: 30 * second, poll_ns: 30 * second, ..Dials::SHELL };
     let s = Server::start(Opts { lease, ..opts_at(&dir, &hosts[1..], 0, &halts) }).unwrap();
     let n = open(&s, NAME);
     assert!(turn_until(&s, 10_000, |s| s.is_open(n)), "the server does not follow the holder");

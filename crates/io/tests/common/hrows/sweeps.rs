@@ -93,7 +93,7 @@ fn life(r: &Path, d: &Arc<FaultDisk>, pid: u32, world: &World) -> Vec<u64> {
 
 /// The next start on `d`, in the next boot, holds the table with every
 /// answered write.
-fn held_by_the_next(r: &Path, d: &Arc<FaultDisk>, answered: &[(u64, Vec<u64>)]) -> Result<(), String> {
+pub(super) fn held_by_the_next(r: &Path, d: &Arc<FaultDisk>, answered: &[(u64, Vec<u64>)]) -> Result<(), String> {
     let (up, w) = holder(r, &FaultDisk::after(d, Who { boot: "boot-b".into(), ..who(49) }), 49, (49, 1))?;
     let _ = w.end();
     check!(up.stop(), "the last stop is not clean");

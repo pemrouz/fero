@@ -310,7 +310,7 @@ impl Feed {
     }
 
     /// `groups` of `table` are held no more: their saved rows count no more.
-    fn left(&self, table: &str, groups: impl Iterator<Item = u16>) {
+    pub(crate) fn left(&self, table: &str, groups: impl Iterator<Item = u16>) {
         let mut sizes = self.sizes.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(size) = sizes.get_mut(table) else { return };
         let gone = groups.map(|g| std::mem::take(&mut size[usize::from(g)])).sum();

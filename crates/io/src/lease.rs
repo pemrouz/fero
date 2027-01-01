@@ -44,12 +44,16 @@ pub struct Dials {
     pub touch_ns: u64,
     /// The watch before stale reads the touch time this often.
     pub poll_ns: u64,
+    /// The starts of a root have been the same this long before one asks for
+    /// a group of another's (DISK 2.14): HEAL 2.6's `settle.ms`.
+    pub settle_ns: u64,
 }
 
 impl Dials {
     /// The shell's dials: a lease of 10 s, a touch each 1 s, a poll each
-    /// 0.5 s.
-    pub const SHELL: Dials = Dials { lease_ns: 10_000_000_000, touch_ns: 1_000_000_000, poll_ns: 500_000_000 };
+    /// 0.5 s, and 30 s to settle.
+    pub const SHELL: Dials =
+        Dials { lease_ns: 10_000_000_000, touch_ns: 1_000_000_000, poll_ns: 500_000_000, settle_ns: 30_000_000_000 };
 
     /// Whether the dials hold together (SHELL 2.4): a lease of at least 3
     /// touches, so a holder that misses two touches in a row is still live
@@ -59,7 +63,7 @@ impl Dials {
     /// # Errors
     /// `InvalidInput` for dials that do not.
     pub fn check(&self) -> io::Result<()> {
-        let Dials { lease_ns, touch_ns, poll_ns } = *self;
+        let Dials { lease_ns, touch_ns, poll_ns, .. } = *self;
         let three_touches = touch_ns.checked_mul(3).is_some_and(|t| lease_ns >= t);
         if three_touches && poll_ns <= touch_ns && poll_ns > 0 {
             return Ok(());
@@ -733,15 +737,15 @@ mod tests {
     #[test]
     fn the_shell_s_dials_hold_together_and_bent_ones_do_not() {
         assert!(Dials::SHELL.check().is_ok());
-        let ok = Dials { lease_ns: 30, touch_ns: 10, poll_ns: 10 };
+        let ok = Dials { lease_ns: 30, touch_ns: 10, poll_ns: 10, settle_ns: 0 };
         assert!(ok.check().is_ok());
         for bent in [
             Dials { lease_ns: 29, ..ok },
             Dials { poll_ns: 11, ..ok },
             Dials { poll_ns: 0, ..ok },
             Dials { touch_ns: 0, poll_ns: 0, ..ok },
-            Dials { lease_ns: 0, touch_ns: 0, poll_ns: 0 },
-            Dials { lease_ns: u64::MAX, touch_ns: u64::MAX / 2, poll_ns: 1 },
+            Dials { lease_ns: 0, touch_ns: 0, poll_ns: 0, ..ok },
+            Dials { lease_ns: u64::MAX, touch_ns: u64::MAX / 2, poll_ns: 1, ..ok },
         ] {
             let e = bent.check().err();
             assert_eq!(e.map(|e| e.kind()), Some(io::ErrorKind::InvalidInput), "{bent:?}");

@@ -38,7 +38,7 @@ fn saving(root: &Path, disk: &Arc<FaultDisk>, pid: u32, save: u64) -> Result<Up,
 }
 
 /// The rows of resource `n` as `u`'s app reads them, all of them.
-fn rows(u: &Up, n: u64) -> Vec<u8> {
+pub(super) fn rows(u: &Up, n: u64) -> Vec<u8> {
     let a = u.s.call(Call::Read { resource: n, form: 3, operands: vec![0, 0], room: Room::new(4 << 20) });
     a.room.map(|r| r.filled(a.line).to_vec()).unwrap_or_default()
 }
@@ -51,7 +51,7 @@ fn count(u: &Up, n: u64) -> u64 {
 
 /// The rows of the table each of `ups` has open, once all have the same and
 /// they stand still: a load that stopped may leave writes on their way.
-fn settled(ups: &[(&Up, u64)]) -> Result<Vec<u8>, String> {
+pub(super) fn settled(ups: &[(&Up, u64)]) -> Result<Vec<u8>, String> {
     let of: Vec<&Up> = ups.iter().map(|u| u.0).collect();
     let end = Instant::now() + Duration::from_secs(5);
     loop {
@@ -66,7 +66,7 @@ fn settled(ups: &[(&Up, u64)]) -> Result<Vec<u8>, String> {
 }
 
 /// The stream of the follower's own writes.
-const OWN: u64 = 0xc3;
+pub(super) const OWN: u64 = 0xc3;
 
 /// The ask number and the code of an own ask's answer, as a take gives it.
 fn answered((kind, body): &(u8, Vec<u8>)) -> Option<(u64, u8)> {
@@ -83,7 +83,13 @@ fn answered((kind, body): &(u8, Vec<u8>)) -> Option<(u64, u8)> {
 
 /// Write `k` of `u`'s app, a row of its own, to `TABLE`, whose id is `id`,
 /// handed in again until it is answered `done`: whether it is by `ms`.
-fn own(u: &Up, id: [u8; 16], (stream, g): (u64, u16), k: u64, ms: u64) -> bool {
+fn own(u: &Up, id: [u8; 16], of: (u64, u16), k: u64, ms: u64) -> bool {
+    codes(u, id, of, k, ms).last() == Some(&DONE)
+}
+
+/// What each copy of such a write is answered, in the order handed in.
+pub(super) fn codes(u: &Up, id: [u8; 16], (stream, g): (u64, u16), k: u64, ms: u64) -> Vec<u8> {
+    let mut codes = Vec::new();
     let (mut room, end) = (Room::new(TAKE_ROOM), Instant::now() + Duration::from_millis(ms));
     let mut copy = 0;
     while Instant::now() < end {
@@ -101,13 +107,14 @@ fn own(u: &Up, id: [u8; 16], (stream, g): (u64, u16), k: u64, ms: u64) -> bool {
         let _ = u.s.call(Call::HandIn(m));
         let mine = |i: &(u8, Vec<u8>)| answered(i).filter(|a| a.0 == ask);
         let got = takes(&u.s, &mut room, ms, |got| got.iter().any(|i| mine(i).is_some()));
-        if got.iter().find_map(mine).is_some_and(|a| a.1 == DONE) {
-            return true;
+        codes.extend(got.iter().find_map(mine).map(|a| a.1));
+        if codes.last() == Some(&DONE) {
+            break;
         }
         copy += 1;
         thread::sleep(Duration::from_millis(10));
     }
-    false
+    codes
 }
 
 /// DISK 2.13: the second server's open is answered while the first holds the
@@ -218,13 +225,32 @@ fn followers_have_the_groups_between_them_once_the_holder_dies() -> Result<(), S
     kept(root.path(), TABLE, &answered)
 }
 
+/// Three tables, so six groups.
+pub(super) const TABLES: [&str; 3] = [TABLE, OTHER, "users"];
+
+/// Each group's hold, and its holder's word.
+pub(super) fn held(root: &Path) -> Result<Vec<(u64, String)>, String> {
+    let hold = |(t, g)| {
+        let n = top(root, t, g).unwrap_or(0);
+        Ok((n, hold_word(root, t, g, n)?))
+    };
+    TABLES.iter().flat_map(|t| [(*t, 0), (*t, 1)]).map(hold).collect()
+}
+
+/// How many of the groups each live server holds, fewest first.
+pub(super) fn each(root: &Path) -> Vec<usize> {
+    let (held, live) = (held(root).unwrap_or_default(), records(root));
+    let mut each: Vec<_> = live.iter().map(|w| held.iter().filter(|(_, by)| by == w).count()).collect();
+    each.sort_unstable();
+    each
+}
+
 /// Three tables whose six groups one server holds. Once it dies, the three
 /// that follow it have two each; one of them stops, and the two left have
 /// three each. No group moves but those of the one that goes, and each of
 /// those once (DISK 2.14). A server that never opened a table is named for
 /// groups of it, and takes none: the one left has them all.
 fn the_groups_of_a_server_that_goes_are_shared_out_evenly() -> Result<(), String> {
-    const TABLES: [&str; 3] = [TABLE, OTHER, "users"];
     let (root, world) = (Scratch::new(), World::new());
     let first = FaultDisk::new(who(41), &world);
     let up = |pid: u32, tables: &[&str]| -> Result<(Up, Vec<u64>), String> {
@@ -233,22 +259,7 @@ fn the_groups_of_a_server_that_goes_are_shared_out_evenly() -> Result<(), String
         let opens = tables.iter().map(|t| open(&u.s, t)).collect();
         Ok((u, opens))
     };
-    // Each group's hold, and its holder's word.
-    let held = || -> Result<Vec<(u64, String)>, String> {
-        let groups = TABLES.iter().flat_map(|t| [(*t, 0), (*t, 1)]);
-        let hold = |(t, g)| {
-            let n = top(root.path(), t, g).unwrap_or(0);
-            Ok((n, hold_word(root.path(), t, g, n)?))
-        };
-        groups.map(hold).collect()
-    };
-    // How many groups each live server holds, fewest first.
-    let each = || {
-        let (held, live) = (held().unwrap_or_default(), records(root.path()));
-        let mut each: Vec<_> = live.iter().map(|w| held.iter().filter(|(_, by)| by == w).count()).collect();
-        each.sort_unstable();
-        each
-    };
+    let (held, each) = (|| held(root.path()), || each(root.path()));
     let (a, na) = up(41, &TABLES)?;
     check!(turn(&[&a], 10_000, || na.iter().all(|n| a.s.is_open(*n))), "the first server never has the tables");
     check!(each() == [6], "one server alone holds {:?} groups", each());

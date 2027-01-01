@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use ::io::disk::{Disk, Op, RealDisk};
 use ::io::journal;
 use ::io::kthread;
+use ::io::lease::Dials;
 use ::io::line::TAKE_ROOM;
 use ::io::load::{self, Load};
 use ::io::room::Room;
@@ -38,6 +39,7 @@ use crate::check;
 pub mod follow;
 pub mod fresh;
 pub mod full;
+pub mod give;
 pub mod left;
 pub mod lost;
 pub mod sweeps;
@@ -277,23 +279,23 @@ fn start_on(
     what: (journal::Dials, Threads),
     main: thread::Thread,
 ) -> Result<Up, String> {
-    start_at(root, disk, pid, (&ports(1), 0), what, main)
+    start_at(root, disk, pid, (&ports(1), 0), (DIALS, what.0, what.1), main)
 }
 
-/// [`start_on`], at place `me` of `hosts`.
+/// [`start_on`], at place `me` of `hosts`, with the lease's dials `lease`.
 fn start_at(
     root: &Path,
     disk: &Arc<FaultDisk>,
     pid: u32,
     (hosts, me): (&[String], usize),
-    (dials, threads): (journal::Dials, Threads),
+    (lease, dials, threads): (Dials, journal::Dials, Threads),
     main: thread::Thread,
 ) -> Result<Up, String> {
     let halts: Halts = Arc::default();
     let (h, l) = (Arc::clone(&halts), Arc::clone(&halts));
     let o = Opts {
         disk: Arc::clone(disk) as Arc<dyn Disk>,
-        lease: DIALS,
+        lease,
         journal: dials,
         threads,
         wake: Some(kthread::unpark(main)),
@@ -758,7 +760,7 @@ fn two_places_of_one_hosts_list_on_one_root_are_refused_by_name() -> Result<(), 
     let world = World::new();
     let hosts = ports(2);
     let at = |me: usize, pid: u32| {
-        let what = (journal::Dials::SHELL, Threads::One);
+        let what = (DIALS, journal::Dials::SHELL, Threads::One);
         start_at(r, &FaultDisk::new(who(pid), &world), pid, (&hosts, me), what, thread::current())
     };
     let a = at(0, 41)?;

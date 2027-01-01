@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use ::io::lease::Dials;
 
 /// The lease table's dials: a lease of 300 ms, a touch each 15 ms, a poll
-/// each 5 ms (SHELL 2.4).
-pub const DIALS: Dials = Dials { lease_ns: 300_000_000, touch_ns: 15_000_000, poll_ns: 5_000_000 };
+/// each 5 ms (SHELL 2.4), and no group asked for.
+pub const DIALS: Dials = Dials { lease_ns: 300_000_000, touch_ns: 15_000_000, poll_ns: 5_000_000, settle_ns: u64::MAX };
 
 /// A fresh empty folder, removed when dropped, in a folder of its own, so
 /// the store beside it (`objects`, spec/HEAL.md 2.3) is its own too.

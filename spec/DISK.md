@@ -223,7 +223,7 @@ One server start holds a table. Every other start of the root whose app opened i
 
 ### 2.14 The servers of a root share its groups
 
-*D3. Built: a group held alone, and who takes one that is free. Fixed here, not built: the move of a group from a live holder, which the share's third step asks for.*
+*D3. Built, but for its part of the test world (6).*
 
 **Why.** App code, as a row's method or a guard, runs on the one main thread of the server that leads the group. With every group on one server, the others of its root only read along. *(Measured, cloud box, four cores, clients on the same box: three resources whose row methods each run 200 µs of app code took 4,117 calls a second on one server and 8,521 with one on each of three. Plain writes never reach a main thread; with every core busy they lost 16 %, to three logs flushed in place of one.)*
 
@@ -233,13 +233,13 @@ One server start holds a table. Every other start of the root whose app opened i
 
 1. A group whose holder lives stays where it is.
 2. Each group with no live holder goes, in the order of their names, to the live start that has the fewest so far, the lower word first. The start that let a group go is no longer one that counts, for that group and for what it still holds: it stops, and the rest of its groups come next.
-3. Once the starts have been the same for `settle.ms` (30 s; HEAL 2.6), and while one start has at least two groups more than another, the last by name of the one with the most, the higher word first, goes to the one with the fewest, the lower word first.
+3. While one start has at least two groups more than another, and the starts have been the same and so uneven for `settle.ms` (30 s; HEAL 2.6), a group of the one with the most, the higher word first, goes to the one with the fewest, the lower word first: the last by name of those that one follows and has read to their end. A start that has not opened the table asks for nothing, so each next in that order asks `settle.ms` after the one before it, where it too has at least two fewer.
 
-Every start works it out alone, and comes to the same answer: for all the free groups at once, when it finds the first of them free, from the holders it knew until then, and it keeps to that while the starts stay the same, whoever takes which first. One that knew less may come to another answer; then two take one group, which costs a take and never a write (2.10), or none does, and the wait below ends. Step 3 stops by itself: each move brings the two nearer, and a difference of one is left.
+Every start works it out alone, and comes to the same answer. For the free groups: for all at once, when it finds the first of them free, from the holders it knew until then, and it keeps to that while the starts stay the same, whoever takes which first. One that knew less may come to another answer; then two take one group, which costs a take and never a write (2.10), or none does, and the wait below ends. Step 3 stops by itself: each move brings the two nearer, and a difference of one is left.
 
 **When a holder goes**, the start that the share names for a group takes it at once. Any other waits 50 ms first *(fixed: a start that runs makes its hold within a few ms, and from then on the group has a live holder; one named that is frozen, or that never opened the table, costs the wait and no more)*. So the groups of a server that stops are spread over those left, and none of them moves twice; a roll moves only what it must.
 
-**Moving a group from a live holder** is a hand-over, so that no ask is cut off. Once the start the share names has read that group to its end (2.13), it asks the holder for it by `TRANSFER` (SHAPES 7.4), on the link it has as its follower; its `io` tells the group's kernel thread to (form 28, SHAPES 10.4). One ask at a time: the next once it holds the group, or after `settle.ms`. The wait before the ask is the hand-back's (HEAL 2.6). The holder then:
+**Moving a group from a live holder** is a hand-over, so that no ask is cut off. The start the share names asks the holder for the group by `TRANSFER` (SHAPES 7.4), on the link it has as its follower (2.13); its `io` tells the group's kernel thread to (form 28, SHAPES 10.4). One ask at a time: the next once it holds the group, or after `settle.ms`. The wait before the ask is the hand-back's (HEAL 2.6). The holder then:
 
 1. takes no new call at the group: each is told `retry`. Writes go on, those of the calls it runs among them;
 2. once no call runs there, takes no new write either, until each row it wrote is flushed and answered;
@@ -247,7 +247,7 @@ Every start works it out alone, and comes to the same answer: for all the free g
 
 It says `retry` and not `moved`, since the asker passes each ask on to the holder until it holds the group itself. The holder's rows are whole to the last, so nothing that reads them ends, and no call at the table's root does: what such a call asks of the group goes to the next holder. A fresh read whose point the last holder let go with the group is asked of the next one.
 
-The asker looks at the hold each millisecond while its ask is out, for `election.ms` at most, and takes the group as after a clean stop, with only the lines since its last look to read. A holder not done within `election.ms` takes asks again, keeps the group, and forgets the `TRANSFER`. The ask may be lost, and the asker may die after it: the group is then free, and goes to the start the share names, or back to its last holder after the 50 ms. A start takes an ask for a table it is still founding, or while it gives another, as none: it comes again.
+The system tells the asker when the holder closes the hold it let go, as it tells of a record (2.13), so the group waits for a flush and a take and for no poll; the asker takes it as after a clean stop, with only the lines since its last look to read. Where the system cannot tell, it does not ask: its next poll may come after the 50 ms, when the last holder has taken the group back. A holder not done within `election.ms` takes asks again, keeps the group, and forgets the `TRANSFER`. The ask may be lost, and the asker may die after it: the group is then free, and goes to the start the share names, or back to its last holder after the 50 ms. A start takes an ask for a table it is still founding, or while it gives another, as none: it comes again.
 
 *(The builder's picks: the order of 1 and 2, since a call that runs must be able to write; and the wait for the asks under way, rather than an end to them, since an ask cut off is answered `unknown`.)*
 
@@ -335,7 +335,7 @@ The `dir-lease` family is said again of holds, in place: `.1` (a hold made in on
 - **D2.** Saves into `rows/`, built. Left: a save sent to another computer, the delete rule, the tidier for tables nobody opens.
 - **D4, built but for its use.** A server that waits follows the holder in memory (2.13), so several servers share one root. Left: `fero run` and `hosts` on one root.
 - **Once a computer has one root** (D4): founding by the take, and `objects/` goes (2.9).
-- **D3.** The servers of a root share its groups (2.14), in four parts, each green alone: a group taken, looked at, lost and let go by itself; the share, and who takes first when a holder goes; the hand-over from a live holder; the test world's shared root with a hold a group, and its eighth clause: once calm for `settle.ms`, no live server of the root holds two groups more than another, and no hand-over ended an ask `unknown`.
+- **D3.** The servers of a root share its groups (2.14), in four parts, each green alone, the first three built: a group taken, looked at, lost and let go by itself; the share, and who takes first when a holder goes; the hand-over from a live holder. Left: the test world's shared root with a hold a group, and its eighth clause: once calm for `settle.ms`, no live server of the root holds two groups more than another, and no hand-over ended an ask `unknown`.
 - Then several machines, each with its own root.
 - Later, after several machines: the disk form run as a program of its own, so that every copy can be read with no app running.
 

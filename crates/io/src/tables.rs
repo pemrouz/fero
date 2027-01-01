@@ -13,6 +13,9 @@
 //! wrote is flushed (2.4, `store.rs`). Under the test setting `one` a table
 //! is held whole: its groups are lost, and taken again, together.
 //!
+//! Which start takes a group that is free, and which asks a live holder for
+//! one, is the share's to say ([`crate::share`], 2.14).
+//!
 //! A group whose take is refused, or whose lines do not read while it is
 //! held, is broken (2.3): it stays so for the life of this start, its thread
 //! is told it is lost, and the others go on. A take that finds no room on
@@ -30,6 +33,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
+use crate::clock;
 use crate::hold::{id_of, Hold, Log, Says, Taken, Takes, Waits};
 use crate::journal::Feed;
 use crate::lease::{live_starts, Error};
@@ -39,7 +43,7 @@ use crate::offsets::Offsets;
 use crate::port::Taker;
 use crate::saves::SavedRows;
 use crate::segment::{full, AGAIN};
-use crate::share::share;
+use crate::share::{asks, share, Evens, Of};
 use crate::Refused;
 
 use wire::start::Table as Mark;
@@ -102,22 +106,51 @@ struct State {
     full: BTreeMap<String, String>,
     /// The groups whose holder's lines did not read here: their takes wait,
     /// and nothing follows them.
-    unread: BTreeSet<(String, u16)>,
+    unread: BTreeSet<Of>,
     /// The starts the share was last worked out for (DISK 2.14).
     starts: Vec<(u64, String)>,
     /// Where it sends each group that had no holder then and has none yet.
-    named: BTreeMap<(String, u16), u64>,
+    named: BTreeMap<Of, u64>,
+    /// The ask for a group a live start holds.
+    evens: Evens,
     /// The threads woken at each change.
     bells: Vec<Taker>,
 }
 
 impl State {
+    /// Each group whose lines are not known to be broken, and the word of the
+    /// live start of `starts` that holds it; `me` is this start.
+    fn holders<'a>(&'a self, starts: &'a [(u64, String)], me: u64) -> impl Iterator<Item = (Of, Option<u64>)> + 'a {
+        let holder = move |t: &Table| match t {
+            Table::Held(h) if !h.watch.lost() => Some(Some(me)),
+            Table::Broken(_) | Table::Stopped(_) => None,
+            Table::Taking(Some(w)) => Some(starts.iter().find(|(_, address)| *address == w.address).map(|s| s.0)),
+            _ => Some(None),
+        };
+        let each = self.tables.iter().flat_map(|(name, t)| (0..).zip(t).map(move |(g, t)| (name, g, t)));
+        each.filter_map(move |(name, g, t)| Some(((name.clone(), g), holder(t)?)))
+    }
+
+    /// Whether a live start known to hold groups has two more than this one,
+    /// with no disk call.
+    fn uneven(&self) -> bool {
+        let (mut mine, mut theirs) = (0, BTreeMap::<&str, usize>::new());
+        for t in self.tables.values().flatten() {
+            match t {
+                Table::Held(h) if !h.watch.lost() => mine += 1,
+                Table::Taking(Some(w)) if !w.address.is_empty() => *theirs.entry(&w.address).or_default() += 1,
+                _ => {}
+            }
+        }
+        theirs.values().any(|n| *n >= mine + 2)
+    }
+
     /// The start of `starts` that the share names for `group`, which is free;
     /// `me` is this start. The share is worked out once the starts are others
     /// or `group` is one it does not know, for every free group at once and
     /// from the holders known before, so that each start comes to the same
     /// one whichever group it finds free first (DISK 2.14).
-    fn named(&mut self, mut starts: Vec<(u64, String)>, group: (String, u16), me: u64) -> Option<u64> {
+    fn named(&mut self, mut starts: Vec<(u64, String)>, group: Of, me: u64) -> Option<u64> {
         // A live holder that let a group go is about to stop.
         if let Some(Table::Taking(Some(w))) = self.tables.get(&group.0).map(|t| &t[of(group.1)]) {
             starts.retain(|(_, address)| *address != w.address);
@@ -127,15 +160,11 @@ impl State {
             // On their way to those named for them before.
             let mut named = std::mem::take(&mut self.named);
             named.retain(|_, word| words.contains(word));
-            let word = |at: &str| starts.iter().find(|(_, address)| address == at).map(|s| s.0);
-            let holder = |of: &(String, u16), t: &Table| match t {
-                Table::Held(h) if !h.watch.lost() => Some(Some(me)),
-                Table::Broken(_) | Table::Stopped(_) => None,
-                Table::Taking(Some(w)) if word(&w.address).is_some() => Some(word(&w.address)),
-                _ => Some(named.get(of).copied()),
+            let to = |(of, h): (Of, Option<u64>)| {
+                let h = h.or_else(|| named.get(&of).copied());
+                (of, h)
             };
-            let each = self.tables.iter().flat_map(|(name, t)| (0..).zip(t).map(|(g, t)| ((name.clone(), g), t)));
-            let more = share(&words, each.filter_map(|(of, t)| holder(&of, t).map(|h| (of, h))));
+            let more = share(&words, self.holders(&starts, me).map(to));
             named.extend(more);
             (self.starts, self.named) = (starts, named);
         }
@@ -392,6 +421,7 @@ impl Tables {
             let group = (String::from(name), g);
             st.unread.remove(&group);
             st.named.remove(&group);
+            st.evens.taken(&group);
             if let Some(groups) = st.tables.get_mut(name) {
                 groups[of(g)] = t;
             }
@@ -444,16 +474,72 @@ impl Tables {
         }
     }
 
-    /// Whether the share names this start for group `g` of `name`, which is
-    /// free (DISK 2.14).
-    fn mine(&self, name: &str, g: u16) -> bool {
+    /// The live starts that share this one's groups, each its word and its
+    /// address, by their words.
+    fn starts(&self) -> io::Result<Vec<(u64, String)>> {
         let t = &self.takes;
-        // With no starts to read, whoever finds it free takes it.
-        let Ok(live) = live_starts(&*t.disk, &t.me, t.dials, &t.log()) else { return true };
+        let live = live_starts(&*t.disk, &t.me, t.dials, &t.log())?;
         let beside = live.into_iter().filter(|(_, h)| t.beside(&h.record));
-        let starts = beside.map(|(word, h)| (word, h.address)).collect();
-        let named = self.state().named(starts, (String::from(name), g), self.takes.word);
+        Ok(beside.map(|(word, h)| (word, h.address)).collect())
+    }
+
+    /// Whether group `g` of `name`, which is free, is this start's to take: it
+    /// asked for it, or the share names it (DISK 2.14).
+    fn mine(&self, name: &str, g: u16) -> bool {
+        let group = (String::from(name), g);
+        if self.state().evens.out(clock::steady_ns(), self.takes.dials.settle_ns) == Some(&group) {
+            return true;
+        }
+        // With no starts to read, whoever finds it free takes it.
+        let Ok(starts) = self.starts() else { return true };
+        let named = self.state().named(starts, group, self.takes.word);
         named.is_none_or(|word| word == self.takes.word)
+    }
+
+    /// The group this start asks its live holder for, as at `now` (DISK 2.14):
+    /// of those in `read`, each with its holder's word, which it follows and
+    /// has read to their end, the last by name of the start with the most.
+    pub(crate) fn wants(&self, now: u64, read: impl Iterator<Item = (u64, Of)>) -> Option<Of> {
+        let settle = self.takes.dials.settle_ns;
+        {
+            let mut st = self.state();
+            if !st.uneven() {
+                st.evens.even();
+                return None;
+            }
+            if st.evens.out(now, settle).is_some() {
+                return None;
+            }
+        }
+        let (starts, me) = (self.starts().ok()?, self.takes.word);
+        let words: Vec<u64> = starts.iter().map(|s| s.0).collect();
+        let st = &mut *self.state();
+        let (from, turn) = asks(&words, st.holders(&starts, me).map(|(_, h)| h), me)?;
+        if !st.evens.due(words, turn, now, settle) {
+            return None;
+        }
+        let group = read.filter(|(word, _)| *word == from).map(|(_, group)| group).max()?;
+        st.evens.ask(group.clone(), now);
+        Some(group)
+    }
+
+    /// Group `g` of `name`, which has no row of this start's on its way, goes
+    /// to the start that asked for it (DISK 2.14): let go, with `upto` the
+    /// chain number where this start's own lines stop, and waited for again.
+    ///
+    /// # Errors
+    /// The disk's error; as [`Tables::want`].
+    pub fn give(self: &Arc<Self>, name: &str, g: u16, upto: u64) -> io::Result<()> {
+        let Some(held) = self.held(name, g) else { return Ok(()) };
+        {
+            let hold = held.hold();
+            // No look tells its loss from here, and no save of it is named.
+            held.watch.lose(|| ());
+            self.takes.let_go([&*hold], upto.max(hold.start.own_from - 1))?;
+        }
+        self.feed.left(name, [g].into_iter());
+        drop(held);
+        self.retake(name, g)
     }
 
     /// The takes of `name`'s groups, on its own thread, until none waits:
@@ -533,7 +619,8 @@ impl Tables {
     /// The disk's error, on a group still held.
     pub(crate) fn saved(&self, name: &str, rows: SavedRows, hard: (u64, u64)) -> io::Result<()> {
         let Some(held) = self.held(name, rows.group.group) else { return Ok(()) };
-        if self.takes.saved(name, &mut held.hold(), &rows, hard)? {
+        let mut hold = held.hold();
+        if !held.watch.lost() && self.takes.saved(name, &mut hold, &rows, hard)? {
             self.feed.sized(name, &rows);
             held.log().saved = Some(Arc::new(rows));
         }

@@ -239,8 +239,10 @@ impl Follower {
     /// log is read on, up to [`TURN`] of it; and the rows read are given,
     /// in pieces of at most `cap` bytes, once a look says their hold stands.
     /// `watch` is called with a log file read to its end, before a last read
-    /// of it, and with the record of a start whose log is read first.
-    pub(crate) fn turn(&mut self, t: &Tables, cap: u64, now: u64, watch: &mut dyn FnMut(&Path)) -> Turn {
+    /// of it, and with what closes as its holder ends or lets a group go: the
+    /// record of a start whose log is read first, and the hold of a group
+    /// asked for (DISK 2.14).
+    pub(crate) fn turn(&mut self, t: &Tables, cap: u64, now: u64, watch: &mut dyn FnMut(&Path, Until) -> bool) -> Turn {
         if !self.any() && self.holders.is_empty() {
             self.tails.clear();
             return mem::take(&mut self.out);
@@ -299,6 +301,9 @@ impl Follower {
         for (group, address) in over {
             self.over(group, address);
         }
+        if all {
+            self.wants(t, now, watch);
+        }
         let words: BTreeSet<u64> = self.follows.values().filter_map(|f| f.at.as_ref()).map(|at| at.word).collect();
         self.tails.retain(|word, _| words.contains(word));
         let holders: BTreeSet<&str> =
@@ -310,10 +315,26 @@ impl Follower {
         mem::take(&mut self.out)
     }
 
+    /// The holder of a group followed is asked for it, where the share says so
+    /// ([`Tables::wants`]): its hold is watched first, so the take looks as
+    /// soon as it is let go; where the system cannot tell of that, nothing is
+    /// asked, or the last holder would take it back first.
+    fn wants(&mut self, t: &Tables, now: u64, watch: &mut dyn FnMut(&Path, Until) -> bool) {
+        let read = self.follows.iter().filter_map(|(group, f)| Some((group, f, f.at.as_ref().filter(|at| at.told)?)));
+        let Some(of) = t.wants(now, read.clone().map(|(g, f, at)| (at.word, (f.name.clone(), g.group)))) else {
+            return;
+        };
+        if let Some((group, _, at)) = read.into_iter().find(|(g, f, _)| f.name == of.0 && g.group == of.1) {
+            if watch(&at.eye.own, Until::Closed) {
+                self.out.steps.push((*group, vec![Step::Wants(of)]));
+            }
+        }
+    }
+
     /// Reads each log on, each row to the group it is of; with `all` each is
     /// checked to be at its end. The groups whose lines do not read, each with
     /// its table's name.
-    fn read(&mut self, t: &Tables, all: bool, watch: &mut dyn FnMut(&Path)) -> Vec<(Group, String)> {
+    fn read(&mut self, t: &Tables, all: bool, watch: &mut dyn FnMut(&Path, Until) -> bool) -> Vec<(Group, String)> {
         let mut over = Vec::new();
         for (&word, tail) in &mut self.tails {
             let follows = &mut self.follows;
@@ -478,7 +499,7 @@ impl Tail {
         &mut self,
         (takes, word): (&Takes, u64),
         all: bool,
-        watch: &mut dyn FnMut(&Path),
+        watch: &mut dyn FnMut(&Path, Until) -> bool,
         see: &mut dyn FnMut(&WireRow<'_>) -> bool,
     ) -> Result<bool, Lack> {
         let path = |first: u64| takes.log().join(format!("{}-{first}", word_name(word)));
@@ -494,7 +515,7 @@ impl Tail {
             let Some(first) = first else { return Ok(false) };
             self.file = opened(takes, &path(first))?;
             self.next = first;
-            watch(&takes.log().join(word_name(word)));
+            let _ = watch(&takes.log().join(word_name(word)), Until::Closed);
         }
         while got < TURN {
             let Some((h, at)) = &mut self.file else { return Ok(false) };
@@ -530,7 +551,7 @@ impl Tail {
             // No line came since the last time around, if this is not the first.
             at_end = if used == 0 { at_end + 1 } else { 1 };
             match at_end {
-                1 => watch(h.path()),
+                1 => _ = watch(h.path(), Until::Grown),
                 2 if checks && names()?.iter().any(|n| chain_of(n, word) > Some(self.next)) => {}
                 2 => {
                     self.ended = true;
@@ -554,6 +575,16 @@ fn opened(takes: &Takes, path: &Path) -> Result<Option<(Handle, u64)>, Lack> {
         Head::Torn => Ok(None),
         _ => Err(Refusal::Version(path.display().to_string()).named().into()),
     }
+}
+
+/// What a file is watched for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Until {
+    /// Its next write.
+    Grown,
+    /// Its writer closes it: a start's record as the start ends, a hold as it
+    /// is let go.
+    Closed,
 }
 
 /// What wakes the reader's thread: an ask, a table that changed, and, while
@@ -591,12 +622,16 @@ impl Wakes {
         }
     }
 
-    /// Tells once when `file` grows, or its writer closes it.
-    pub(crate) fn watch(&self, file: &Path) {
-        if let Some(files) = &self.files {
-            let told = AddWatchFlags::IN_MODIFY | AddWatchFlags::IN_CLOSE_WRITE | AddWatchFlags::IN_ONESHOT;
-            let _ = files.add_watch(file, told);
-        }
+    /// Tells once when `file` is grown, or its writer closes it: whether it
+    /// will.
+    pub(crate) fn watch(&self, file: &Path, until: Until) -> bool {
+        self.files.as_ref().is_some_and(|files| {
+            let told = match until {
+                Until::Grown => AddWatchFlags::IN_MODIFY,
+                Until::Closed => AddWatchFlags::IN_CLOSE_WRITE,
+            };
+            files.add_watch(file, told | AddWatchFlags::IN_ONESHOT).is_ok()
+        })
     }
 
     /// Waits for one of them, `most` at most: whether a file watched was
