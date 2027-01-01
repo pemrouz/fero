@@ -73,6 +73,8 @@ pub(crate) struct Read {
     whole: bool,
     /// A past's (`past-reader.1`).
     past: bool,
+    /// The sequence its start names, a version's, or 0.
+    pub(crate) own: u64,
     /// The first index from its start on, once found, for a feed that
     /// begins before it, a past's of a version the one after its commit: no
     /// end lies below it.
@@ -338,7 +340,8 @@ impl Links {
         // So does a past's, of a row or a room too. Off, at its start.
         let whole = below || rule!("past-reader.1", s.past, off = false);
         let path = body.path.bytes().to_vec();
-        let read = Read { path, whole, past: s.past, from: 0, slot, end, window: None, out: 0, seek: None };
+        let own = if let Start::Version(v) = body.start { v.seq() } else { 0 };
+        let read = Read { path, whole, past: s.past, own, from: 0, slot, end, window: None, out: 0, seek: None };
         if let Some(me) = self.subs.get_mut(&(link, sub)) {
             me.read = Some(Box::new(read));
             self.readers += 1;
@@ -816,14 +819,8 @@ impl Links {
             f.raise(s.key_slot, had);
             ends = r.reached(index, had);
         }
-        let time = b.head().time;
-        let run = if let Some((key, slot)) = s.part() {
-            let (mut bytes, mut count) = (Vec::new(), 0u32);
-            for rec in b.records().filter(|r| partition_of(r) == Some(key)) {
-                bytes.extend_from_slice(rec.bytes);
-                count += 1;
-            }
-            Part::new(key, bytes, count, slot, &touched, time).map(Run::Part)
+        let run = if s.part().is_some() {
+            Part::cut(s, b, &touched).map(Run::Part)
         } else {
             (!touched.is_empty()).then(|| Run::Whole(Rc::new(Entry::new(index, batch, b, touched))))
         };

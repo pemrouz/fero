@@ -62,6 +62,7 @@ use wire::flow::{begin_snap, end_snap, put_cut_row, put_piece, put_row, CUT, FIR
 use wire::num::{ix64, len64, varint_len};
 use wire::Version;
 
+use crate::part::begins;
 use crate::queue::{Item, Link};
 use crate::{Group, GroupNo, LinkId, Links, State, EPOCH};
 
@@ -303,9 +304,8 @@ impl Picture<'_> {
             return Took::Gone;
         }
         let Some(s) = self.links.subs.get(&(self.link, self.sub)) else { return Took::Gone };
-        // Only the rows it names: a key that begins with its steps. A step's
-        // bytes say where they end, and a count is one byte.
-        if !key.get(1..).is_some_and(|steps| steps.starts_with(s.of.get(1..).unwrap_or_default())) {
+        // Only the rows it names.
+        if !begins(key, &s.of) {
             return Took::Row;
         }
         let len = len64(key) + position_len(version) + bytes_len(len64(value));

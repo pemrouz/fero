@@ -766,7 +766,7 @@ pub const ROWS: Table = &[
     ("a_walk_back_holds_one_top_part", a_walk_back_holds_one_top_part),
     ("a_first_snap_below_a_row_holds_its_row", a_first_snap_below_a_row_holds_its_row),
     ("a_feed_below_a_row_begins_at_its_whole_value", a_feed_below_a_row_begins_at_its_whole_value),
-    ("a_reader_at_depth_2_reads_its_partition", a_reader_at_depth_2_reads_its_partition),
+    ("a_reader_at_depth_2_reads_its_row", a_reader_at_depth_2_reads_its_row),
 ];
 
 /// L2 (spec/LOG.md picks 2, 3 and 6): a log reader over a link, against a
@@ -1338,7 +1338,7 @@ fn a_feed_below_a_row_begins_at_its_whole_value() -> Result<(), String> {
         let (mut l, log) = depth_two(ring);
         let fx = reader(&mut l, 1, (&["u1", "r1"], &["a"]), Start::Back(1), Until::Never, &[]);
         let (seqs, _, _) = got(&serve_with(&mut l, &fx, &log, &[], 2, &[])?, 1);
-        check(seqs == [1, 2, 3], &format!("depth 2, ring {ring}: fed {seqs:?}"))?;
+        check(seqs == [1, 3], &format!("depth 2, ring {ring}: fed {seqs:?}"))?;
     }
     // While its picture waits for Node's walk, the ring drops batches past
     // its start: a start looked for is found all the same, and one at now
@@ -1358,14 +1358,15 @@ fn a_feed_below_a_row_begins_at_its_whole_value() -> Result<(), String> {
     Ok(())
 }
 
-/// A reader whose lens is a row at depth 2 reads its partition, as a
-/// partition's link does: its runs are the partition's (`log-reader.6`),
-/// and a version of the partition is its own (`positions.7`). Red with
-/// the partition taken as the row's two steps.
-fn a_reader_at_depth_2_reads_its_partition() -> Result<(), String> {
+/// A reader whose lens is a row at depth 2 gets the batches of that row
+/// alone, in the ring and below it, while a version of any of the room's
+/// rows is a place it may start at (`positions.7`), and that commit comes
+/// too. Red with the room's runs, or with the partition taken as the row's
+/// two steps.
+fn a_reader_at_depth_2_reads_its_row() -> Result<(), String> {
     let v2 = Start::Version(Version::new(0, 2).unwrap());
     for ring in [1 << 20, 1] {
-        for (start, want) in [(Start::Earliest, &[1, 2, 3][..]), (v2, &[2, 3][..])] {
+        for (start, want) in [(Start::Earliest, &[1, 3][..]), (v2, &[2, 3][..])] {
             let (mut l, log) = depth_two(ring);
             let fx = reader(&mut l, 1, (&["u1", "r1"], &[]), start, Until::Never, &[]);
             let (seqs, _, end) = got(&serve(&mut l, &fx, &log, &[], 2)?, 1);

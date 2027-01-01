@@ -28,6 +28,7 @@ use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::cell::Cell;
 
+use wire::batch::{open, Batch};
 use wire::crc::crc32;
 use wire::num::{len64, Reader};
 use wire::record::{Body, Record};
@@ -73,6 +74,28 @@ impl Part {
         Some(Rc::new(Part { key: key.to_vec(), records, count, touched, time, crc: Cell::new(None) }))
     }
 
+    /// The part of `b` that the log reader `s` reads, for it alone: its
+    /// partition's records, or of one row of a room the row's and the one
+    /// its start names. After those goes the room's last of the batch, if
+    /// it is another, so a commit's place is the same whoever reads it.
+    pub(crate) fn cut(s: &Sub, b: &Batch<'_>, touched: &[Touched]) -> Option<Rc<Part>> {
+        let own = s.read.as_ref().map_or(0, |r| r.own);
+        let (mut records, mut count, mut last) = (Vec::new(), 0u32, None);
+        for rec in b.records() {
+            let Some(key) = key_of(&rec).filter(|k| first_step(k) == Some(&s.key)) else { continue };
+            last = Some(rec.bytes);
+            if begins(key, &s.of) || rec.seq == own {
+                records.extend_from_slice(rec.bytes);
+                (count, last) = (count + 1, None);
+            }
+        }
+        if let Some(last) = last.filter(|_| count > 0) {
+            records.extend_from_slice(last);
+            count += 1;
+        }
+        Part::new(&s.key, records, count, s.key_slot, touched, b.head().time)
+    }
+
     /// What the ring's cap counts for it: its records' and its key's bytes,
     /// and [`PART_COST`].
     pub(crate) fn cost(&self) -> u64 {
@@ -90,14 +113,26 @@ pub(crate) fn first_step(list: &[u8]) -> Option<&[u8]> {
     Some(r.since(start))
 }
 
-/// The partition a record is of, as its row key's first step: a change's
-/// or an outcome's; none for a bare mark or a kind a reader may skip.
-pub(crate) fn partition_of<'a>(rec: &Record<'a>) -> Option<&'a [u8]> {
+/// The row key a record names, as its list's bytes: a change's or an
+/// outcome's; none for a bare mark or a kind a reader may skip.
+fn key_of<'a>(rec: &Record<'a>) -> Option<&'a [u8]> {
     match rec.body {
-        Body::Change { change, .. } => first_step(change.rows().bytes()),
-        Body::Outcome { row, .. } => first_step(row.bytes()),
+        Body::Change { change, .. } => Some(change.rows().bytes()),
+        Body::Outcome { row, .. } => Some(row.bytes()),
         Body::Mark { .. } | Body::Skipped { .. } => None,
     }
+}
+
+/// The partition a record is of, as its row key's first step, where it
+/// names one.
+pub(crate) fn partition_of<'a>(rec: &Record<'a>) -> Option<&'a [u8]> {
+    key_of(rec).and_then(first_step)
+}
+
+/// Whether the row key `key` begins with the steps of `of`, each a list's
+/// bytes: a step's bytes say where they end, and a count is one byte.
+pub(crate) fn begins(key: &[u8], of: &[u8]) -> bool {
+    key.get(1..).is_some_and(|steps| steps.starts_with(of.get(1..).unwrap_or_default()))
 }
 
 /// What one subscriber gets of one batch: its records whole, or one
@@ -114,10 +149,16 @@ pub(crate) enum Run {
 impl Run {
     /// The run `s`, a member of group `g`, gets of `e`, or none: a batch
     /// that touched no slot is no run of a `DELTA`, and a batch with no
-    /// record of a partition's is no run on its link.
+    /// record of a partition's is no run on its link. A log reader of one
+    /// row of a room gets the batches that hold some of the row's, cut to
+    /// those ([`Part::cut`]).
     pub(crate) fn of(s: &Sub, e: &Rc<Entry>, g: &Group) -> Option<Run> {
         if let Some((key, _)) = s.part() {
-            return e.part(key, g).map(Run::Part);
+            let part = e.part(key, g)?;
+            if s.of.first() == Some(&2) {
+                return Part::cut(s, &open(&e.batch, e.checked).ok()?, &e.touched).map(Run::Part);
+            }
+            return Some(Run::Part(part));
         }
         if e.touched.is_empty() {
             return None;

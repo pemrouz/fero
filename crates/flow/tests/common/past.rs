@@ -148,9 +148,11 @@ struct Made {
 /// field, from each start to each end, below the ring and in it, past a cut
 /// now and then. What is fed up to the start folds to the lens's value
 /// there, every record of the partition from the start to the end follows,
-/// and the past ends; `expired` comes only where the cut took what the lens's
-/// value needs. Red with the walk stopped at a field's write, the last
-/// record at the start taken for one before it, or a cut log read on.
+/// and the past ends. Of one row of a room the row's do, with the last of
+/// the room in each batch of them, and of the others only the one a version
+/// names. `expired` comes only where the cut took what the lens's value
+/// needs. Red with the walk stopped at a field's write, the last record at
+/// the start taken for one before it, or a cut log read on.
 fn seeded_pasts_fold_to_the_row_or_room_as_it_was() -> Result<(), String> {
     for seed in 1..=400u64 {
         seeded(&mut Seeds(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1)).map_err(|e| format!("seed {seed}: {e}"))?;
@@ -321,6 +323,14 @@ fn one_past(r: &mut Seeds, l: (&mut Links, &[(u64, Vec<u8>)]), all: &[Made], gro
     let (had, rest): (Vec<u64>, Vec<u64>) = seqs.iter().partition(|&&q| q <= from);
     let (got, want) = (value(from, Some(&had)), value(from, None));
     check(got == want, &format!("{at}: {had:?} fold to {got}, want {want}"))?;
-    let want: Vec<u64> = mine.iter().map(|m| m.1).filter(|&q| q > from && q <= to).collect();
+    let named = if let Start::Version(v) = start { v.seq() } else { 0 };
+    let reads = |x: &&(u64, &str, Did)| !grouped || lens.0.len() == 1 || x.1 == "r1" || x.0 == named;
+    let mut known = Vec::new();
+    for m in all.iter().filter(|m| m.mine.iter().any(|x| reads(&x))) {
+        known.extend(m.mine.iter().filter(reads).map(|x| x.0));
+        known.extend(m.mine.last().map(|x| x.0).filter(|q| known.last() != Some(q)));
+    }
+    check(had.iter().all(|q| known.contains(q)), &format!("{at}: another row's among {had:?}"))?;
+    let want: Vec<u64> = known.into_iter().filter(|&q| q > from && q <= to).collect();
     check(rest == want, &format!("{at}: then {rest:?}, want {want:?}; seen {seen}"))
 }
