@@ -5,7 +5,9 @@
 use ::io::kthread::Call;
 use wire::answer::DONE;
 use wire::ask::{AskHead, AskKind, Guard, NO_PATH};
+use wire::line::health;
 use wire::value::Value;
+use wire::Reader;
 
 use super::super::client::{head, part, write_under};
 use super::super::scratch::founded;
@@ -15,6 +17,7 @@ use super::*;
 pub const FOLLOW_ROWS: &[(&str, Row)] = &[
     ("a_follower_has_each_row_and_takes_the_table_with_them", a_follower_has_each_row_and_takes_the_table_with_them),
     ("a_table_founded_after_its_follower_began_is_followed", a_table_founded_after_its_follower_began_is_followed),
+    ("servers_of_a_folder_name_each_other_while_they_live", servers_of_a_folder_name_each_other_while_they_live),
     (
         "followers_have_the_groups_between_them_once_the_holder_dies",
         followers_have_the_groups_between_them_once_the_holder_dies,
@@ -47,7 +50,7 @@ pub(super) fn rows(u: &Up, n: u64) -> Vec<u8> {
 /// The number of them.
 fn count(u: &Up, n: u64) -> u64 {
     let a = u.s.call(Call::Read { resource: n, form: 4, operands: Vec::new(), room: Room::new(64) });
-    a.room.and_then(|r| wire::Reader::new(r.filled(a.line)).varint().ok()).unwrap_or(0)
+    a.room.and_then(|r| Reader::new(r.filled(a.line)).varint().ok()).unwrap_or(0)
 }
 
 /// The rows of the table each of `ups` has open, once all have the same and
@@ -71,7 +74,7 @@ pub(super) const OWN: u64 = 0xc3;
 
 /// The ask number and the code of an own ask's answer, as a take gives it.
 fn answered((kind, body): &(u8, Vec<u8>)) -> Option<(u64, u8)> {
-    let mut r = wire::Reader::new(body);
+    let mut r = Reader::new(body);
     let mut read = || {
         let ask = (r.u32()?, r.varint()?).1;
         let flags = (r.u8()?, r.u8()?).1;
@@ -160,6 +163,55 @@ fn a_follower_has_each_row_and_takes_the_table_with_them() -> Result<(), String>
     let more = w.end();
     check!(b.stop(), "the second server's stop is not clean");
     kept(root.path(), TABLE, &[(FIRST, answered), (OWN, (1..=9).collect()), (0xb2, more)])
+}
+
+/// Each server of a folder is told of each other that lives (DISK 2.14), as
+/// its health says by address, and who holds each group it reads along; of
+/// one that stopped it is told no more.
+fn servers_of_a_folder_name_each_other_while_they_live() -> Result<(), String> {
+    let (root, world) = (Scratch::new(), World::new());
+    let da = FaultDisk::new(who(41), &world);
+    let a = shared(root.path(), &da, 41)?;
+    let na = open(&a.s, TABLE);
+    check!(turn(&[&a], 10_000, || a.holds(na)), "the first server never holds the table");
+    check!(named(&a) == (vec![], vec![String::new(); 2]), "a server alone names {:?}", named(&a));
+    let b = shared(root.path(), &FaultDisk::after(&da, who(42)), 42)?;
+    let nb = open(&b.s, TABLE);
+    check!(turn(&[&a, &b], 5_000, || b.s.is_open(nb)), "the second server's open waits though it can follow");
+    let says = (vec![a.host.clone()], vec![a.host.clone(); 2]);
+    check!(turn(&[&a, &b], 5_000, || named(&b) == says), "the second server names {:?}", named(&b));
+    let says = (vec![b.host.clone()], vec![String::new(); 2]);
+    check!(turn(&[&a, &b], 5_000, || named(&a) == says), "the first server names {:?}", named(&a));
+    check!(b.stop(), "the second server's stop is not clean");
+    let says = (vec![], vec![String::new(); 2]);
+    check!(turn(&[&a], 5_000, || named(&a) == says), "the first server still names {:?}", named(&a));
+    check!(a.stop(), "the first server's stop is not clean");
+    Ok(())
+}
+
+/// Whom `up`'s health names: the other servers of its folder, and who holds
+/// each group of its table.
+fn named(up: &Up) -> (Vec<String>, Vec<String>) {
+    let a = up.s.call(Call::Health(Room::new(TAKE_ROOM)));
+    let room = a.room.expect("health's room");
+    let mut r = Reader::new(room.filled(a.line));
+    let (mut beside, mut holders) = (vec![], vec![]);
+    while !r.is_done() {
+        let kind = r.u8().expect("a row's kind");
+        let len = r.varint().expect("a row's length");
+        let mut body = Reader::new(r.take(len).expect("a row's body"));
+        if kind == health::BESIDE {
+            beside.push(body.text().expect("an address").to_string());
+        } else if kind == health::GROUP {
+            let _ = body.take(19);
+            for _ in 0..4 {
+                let _ = body.varint();
+            }
+            let _ = body.take(2);
+            holders.push(body.text().expect("a holder's address").to_string());
+        }
+    }
+    (beside, holders)
 }
 
 /// Two servers begin on a root with no table in it, so neither's boot reads

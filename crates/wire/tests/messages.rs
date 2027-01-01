@@ -1033,23 +1033,25 @@ fn each_refusal_is_named() {
         }
     }
     // A group's members out of order, and one member twice: they strictly
-    // rise by peer id.
-    let members = |peers: &[u8]| {
+    // rise by peer id, then by address, as the servers of one folder do.
+    let members = |all: &[(u8, u8)]| {
         let mut b = vec![3, 0, 0];
         b.extend_from_slice(&RES);
         b.extend_from_slice(&[1, 0, 1, 0, 0, 0x80, 0x20, 0, 0, 0, 0, 0, 0]);
-        b.extend_from_slice(&[1, 0, 0, 0, u8::try_from(peers.len()).unwrap()]);
-        for &p in peers {
+        b.extend_from_slice(&[1, 0, 0, 0, u8::try_from(all.len()).unwrap()]);
+        for &(p, address) in all {
             b.extend_from_slice(&u64::from(p).to_le_bytes());
             b.extend_from_slice(&[p; 16]);
-            b.extend_from_slice(&[1, b'a']);
+            b.extend_from_slice(&[1, address]);
         }
         b.extend_from_slice(&[255, 0]);
         msg(ANSWER, answer::HAS_CHECK, &b)
     };
-    assert!(again(&members(&[1, 2])).is_ok());
-    cases.push((members(&[2, 1]), Refused::BadLayout));
-    cases.push((members(&[1, 1]), Refused::BadLayout));
+    assert!(again(&members(&[(1, b'b'), (2, b'a')])).is_ok());
+    assert!(again(&members(&[(1, b'a'), (1, b'b'), (2, b'a')])).is_ok());
+    for bad in [[(2, b'a'), (1, b'b')], [(1, b'a'), (1, b'a')], [(1, b'b'), (1, b'a')]] {
+        cases.push((members(&bad), Refused::BadLayout));
+    }
     // SUB: a selector, a partition's link, a mode, a one-time read in log mode,
     // an empty key, a cursor out of order, a slot past 4,095, a count past
     // 4,096.

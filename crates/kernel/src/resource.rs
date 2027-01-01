@@ -46,10 +46,10 @@ pub(crate) struct Held {
     /// Whether `flow` was told so.
     pub(crate) loaded: bool,
     /// Under `Threads::Group`: the last term a leader-known word named,
-    /// and the term and leader last handed to the other group's thread
-    /// as form 1.
+    /// and the term, leader and holder last handed to the other group's
+    /// thread as form 1.
     pub(crate) heard: u64,
-    pub(crate) told: Option<(u64, Option<u32>)>,
+    pub(crate) told: Option<(u64, Option<u32>, String)>,
     /// A save of it under way, and a load (`saves.rs`).
     pub(crate) save: Option<crate::saves::Saving>,
     pub(crate) load: Option<crate::snap::Load>,
@@ -105,8 +105,10 @@ pub(crate) struct Resource {
 /// (spec/SHELL.md 2.15's forms).
 #[derive(Debug, Default)]
 pub(crate) struct Other {
-    /// Form 1: its term and the leader it knows.
+    /// Form 1: its term and the leader it knows, and the other live server of
+    /// this folder that holds it, `""` for none.
     pub(crate) leader: Option<(u64, Option<u32>)>,
+    pub(crate) holder: String,
     /// Form 5, on the home thread: group 1's leader and row count, once it
     /// is held and applied.
     pub(crate) half: Option<(Option<u32>, u64)>,

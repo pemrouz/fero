@@ -771,6 +771,7 @@ impl FullWorld {
         self.root_serve(server, out.now);
         self.root_reads_on(server, out);
         self.root_evens(server, out.now);
+        self.root_beside(server, out.now);
         self.root_saves(server, out);
         if out.now.is_multiple_of(LEASE / 2) {
             rule!("dir-lease.8/rest", {

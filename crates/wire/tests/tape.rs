@@ -80,6 +80,7 @@ const POINTED_FRAME: &[u8] = &[
 const STEP_ENDS: &[u8] = &[1, 7, 0, 0, 0, 3, 0, 2, 0];
 const SESSIONS_ONE: &[u8] = &[1, 5, 0, 0, 0, 0, 0, 0, 0];
 const SESSIONS_TWO: &[u8] = &[2, 5, 0, 0, 0, 0, 0, 0, 0, 8, 7, 6, 5, 4, 3, 2, 1];
+const BESIDE: &[u8] = b"\x02\x03a:1\x03a:2";
 
 /// Kind 25's part, one message of a frame of two, each a `PING` with no
 /// body: the whole frame's header, then the message taken.
@@ -257,7 +258,20 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-kind-18", BadEvent(Bad::Kind)),
     ("bad-tape-kind-31", BadEvent(Bad::Kind)),
     // Kinds 23 to 25 (SHAPES 10.4).
-    ("tape-hand-leader", Case::Event(Event::Hand(Hand::Leader { resource: 3, group: G_BACK, term: 300, leader: 2 }))),
+    (
+        "tape-hand-leader",
+        Case::Event(Event::Hand(Hand::Leader { resource: 3, group: G_BACK, term: 300, leader: 2, holder: "" })),
+    ),
+    (
+        "tape-hand-leader-holder",
+        Case::Event(Event::Hand(Hand::Leader {
+            resource: 3,
+            group: G_BACK,
+            term: 300,
+            leader: 0,
+            holder: "127.0.0.1:4000",
+        })),
+    ),
     ("tape-hand-coming", Case::Event(Event::Hand(Hand::Coming { resource: 300, sessions: SESSIONS_TWO }))),
     ("tape-hand-held", Case::Event(Event::Hand(Hand::Held { resource: 1, sessions: SESSIONS_ONE }))),
     (
@@ -306,13 +320,15 @@ const CASES: &[(&str, Case)] = &[
     ("tape-hand-holder", Case::Event(Event::Hand(Hand::Holder { resource: 3, address: "127.0.0.1:4000" }))),
     ("tape-hand-follows", Case::Event(Event::Hand(Hand::Follows { resource: 3, address: "127.0.0.1:4000" }))),
     ("tape-hand-wants", Case::Event(Event::Hand(Hand::Wants { resource: 300 }))),
+    ("tape-hand-beside", Case::Event(Event::Hand(Hand::Beside { addresses: BESIDE }))),
+    ("bad-tape-hand-beside-twice", BadEvent(Bad::HandOff)),
     ("tape-hand-known", Case::Event(Event::Hand(Hand::Known { sessions: SESSIONS_TWO }))),
     ("tape-hand-taken", Case::Event(Event::Hand(Hand::Taken))),
     ("tape-hand-records", Case::Event(Event::Hand(Hand::Records { resource: 3, index: 300, records: &[9, 8, 7] }))),
     ("bad-tape-hand-form-0", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-form-16", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-form-23", BadEvent(Bad::HandOff)),
-    ("bad-tape-hand-form-29", BadEvent(Bad::HandOff)),
+    ("bad-tape-hand-form-30", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-open-code-4", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-group-2", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-half-reserved", BadEvent(Bad::HandOff)),
@@ -594,12 +610,13 @@ mod json {
 
     fn hand(h: &Hand<'_>) -> String {
         let body = match h {
-            Hand::Leader { resource, group: g, term, leader } => format!(
-                "\"form\":\"leader\",\"resource\":{},\"group\":{},\"term\":{},\"leader\":{}",
+            Hand::Leader { resource, group: g, term, leader, holder } => format!(
+                "\"form\":\"leader\",\"resource\":{},\"group\":{},\"term\":{},\"leader\":{},\"holder\":{}",
                 num(resource),
                 group(g),
                 num(term),
-                num(leader)
+                num(leader),
+                text(holder)
             ),
             Hand::Coming { resource, sessions } => {
                 format!("\"form\":\"coming\",\"resource\":{},\"sessions\":{}", num(resource), hex(sessions))
@@ -653,6 +670,7 @@ mod json {
                 format!("\"form\":\"follows\",\"resource\":{},\"address\":{}", num(resource), text(address))
             }
             Hand::Wants { resource } => format!("\"form\":\"wants\",\"resource\":{}", num(resource)),
+            Hand::Beside { addresses } => format!("\"form\":\"beside\",\"addresses\":{}", hex(addresses)),
             Hand::Taken => "\"form\":\"taken\"".to_string(),
             Hand::Records { resource, index, records } => format!(
                 "\"form\":\"records\",\"resource\":{},\"index\":{},\"records\":{}",
@@ -890,7 +908,10 @@ fn one_of_each() -> Vec<Event<'static>> {
             group: Group { resource: MEMBER, group: 1 },
             term: 1 << 40,
             leader: 0,
+            holder: "127.0.0.1:4000",
         }),
+        Event::Hand(Hand::Beside { addresses: BESIDE }),
+        Event::Hand(Hand::Beside { addresses: &[0] }),
         Event::Hand(Hand::Coming { resource: u64::MAX, sessions: SESSIONS_TWO }),
         Event::Hand(Hand::Held { resource: 1, sessions: &[0] }),
         Event::Hand(Hand::Lapses { lapsed: SESSIONS_TWO, waiting: SESSIONS_ONE }),

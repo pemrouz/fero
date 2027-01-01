@@ -4,7 +4,7 @@
 use alloc::vec::Vec;
 
 use super::event::{put_group, Group};
-use super::lists::session_list;
+use super::lists::{address_list, session_list};
 use super::read::Bad;
 use crate::num::{len64, put_u16, put_u32, put_varint, varint_len};
 use crate::text::put_text;
@@ -61,6 +61,8 @@ pub mod hand {
     /// A table followed that this server start should hold: its holder is
     /// asked for it, from `io` (spec/DISK.md 2.14).
     pub const WANTS: u8 = 28;
+    /// The folder's other live servers, from `io` (spec/DISK.md 2.14).
+    pub const BESIDE: u8 = 29;
 }
 
 /// One hand-off (SHAPES 10.4, kind 23): what crosses from one kernel thread
@@ -80,6 +82,9 @@ pub enum Hand<'a> {
         /// The leader: its peer id, 0 for none (each thread numbers its own
         /// machines).
         leader: u64,
+        /// The address of the other live server of this folder that holds it,
+        /// `""` for none.
+        holder: &'a str,
     },
     /// Form 2: a lapse coming.
     Coming {
@@ -234,6 +239,12 @@ pub enum Hand<'a> {
         /// The resource number.
         resource: u64,
     },
+    /// Form 29: the folder's other live servers.
+    Beside {
+        /// Their addresses ([`put_addresses`](super::put_addresses),
+        /// [`addresses`](super::addresses)).
+        addresses: &'a [u8],
+    },
 }
 
 impl Hand<'_> {
@@ -258,6 +269,7 @@ impl Hand<'_> {
             Hand::Holder { .. } => hand::HOLDER,
             Hand::Follows { .. } => hand::FOLLOWS,
             Hand::Wants { .. } => hand::WANTS,
+            Hand::Beside { .. } => hand::BESIDE,
             Hand::Known { .. } => hand::KNOWN,
             Hand::Taken => hand::TAKEN,
             Hand::Records { .. } => hand::RECORDS,
@@ -286,8 +298,11 @@ impl Hand<'_> {
     /// How many bytes its body takes after the form.
     pub(super) fn len(&self) -> u64 {
         let v = |n: u64| u64::from(varint_len(n));
+        let text = |t: &str| v(len64(t.as_bytes())) + len64(t.as_bytes());
         match self {
-            Hand::Leader { resource, term, leader, .. } => v(*resource) + 18 + v(*term) + v(*leader),
+            Hand::Leader { resource, term, leader, holder, .. } => {
+                v(*resource) + 18 + v(*term) + v(*leader) + text(holder)
+            }
             Hand::Coming { resource, sessions } | Hand::Held { resource, sessions } => v(*resource) + len64(sessions),
             Hand::Lapses { lapsed, waiting } => len64(lapsed) + len64(waiting),
             Hand::Half { resource, len, leader, rows, .. } => {
@@ -297,19 +312,13 @@ impl Hand<'_> {
             Hand::Applied { resource, sessions, .. } => v(*resource) + len64(sessions) + 1,
             Hand::Gone { resource } | Hand::Wants { resource } => v(*resource),
             Hand::Dropped { sub, .. } => 4 + v(*sub),
-            Hand::Open { resource, name, options, .. } => {
-                let n = len64(name.as_bytes());
-                1 + v(*resource) + 2 + 16 + v(n) + n + len64(options)
-            }
+            Hand::Open { resource, name, options, .. } => 1 + v(*resource) + 2 + 16 + text(name) + len64(options),
             Hand::Close { resource } => 1 + v(*resource),
             Hand::Fresh { resource, point } => v(*resource) + v(*point),
             Hand::Gather | Hand::Taken => 0,
             Hand::Paused { .. } | Hand::Go { .. } => 4,
-            Hand::Holder { resource, address } | Hand::Follows { resource, address } => {
-                let n = len64(address.as_bytes());
-                v(*resource) + v(n) + n
-            }
-            Hand::Known { sessions } => len64(sessions),
+            Hand::Holder { resource, address } | Hand::Follows { resource, address } => v(*resource) + text(address),
+            Hand::Known { sessions: list } | Hand::Beside { addresses: list } => len64(list),
             Hand::Records { resource, index, records } => v(*resource) + v(*index) + v(len64(records)) + len64(records),
         }
     }
@@ -320,11 +329,12 @@ impl Hand<'_> {
 pub fn put_hand(out: &mut Vec<u8>, h: &Hand<'_>) {
     out.push(h.form());
     match h {
-        Hand::Leader { resource, group, term, leader } => {
+        Hand::Leader { resource, group, term, leader, holder } => {
             put_varint(out, *resource);
             put_group(out, group);
             put_varint(out, *term);
             put_varint(out, *leader);
+            put_text(out, holder);
         }
         Hand::Coming { resource, sessions } | Hand::Held { resource, sessions } => {
             put_varint(out, *resource);
@@ -380,7 +390,7 @@ pub fn put_hand(out: &mut Vec<u8>, h: &Hand<'_>) {
             put_varint(out, *resource);
             put_text(out, address);
         }
-        Hand::Known { sessions } => out.extend_from_slice(sessions),
+        Hand::Known { sessions: list } | Hand::Beside { addresses: list } => out.extend_from_slice(list),
         Hand::Records { resource, index, records } => {
             put_varint(out, *resource);
             put_varint(out, *index);
@@ -418,7 +428,8 @@ pub(super) fn hand_body<'a>(b: &mut Reader<'a>, keys: &mut Keys) -> Result<Hand<
             let resource = b.varint()?;
             let id = b.id16()?;
             let g = group(b)?;
-            Hand::Leader { resource, group: Group { resource: id, group: g }, term: b.varint()?, leader: b.varint()? }
+            let (term, leader) = (b.varint()?, b.varint()?);
+            Hand::Leader { resource, group: Group { resource: id, group: g }, term, leader, holder: b.text()? }
         }
         hand::COMING => Hand::Coming { resource: b.varint()?, sessions: session_list(b)? },
         hand::HELD => Hand::Held { resource: b.varint()?, sessions: session_list(b)? },
@@ -460,6 +471,7 @@ pub(super) fn hand_body<'a>(b: &mut Reader<'a>, keys: &mut Keys) -> Result<Hand<
         hand::HOLDER => Hand::Holder { resource: b.varint()?, address: b.text()? },
         hand::FOLLOWS => Hand::Follows { resource: b.varint()?, address: b.text()? },
         hand::WANTS => Hand::Wants { resource: b.varint()? },
+        hand::BESIDE => Hand::Beside { addresses: address_list(b)? },
         hand::KNOWN => Hand::Known { sessions: session_list(b)? },
         hand::TAKEN => Hand::Taken,
         hand::RECORDS => {

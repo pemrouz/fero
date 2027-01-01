@@ -344,7 +344,7 @@ impl Template {
                 downs: None,
             }),
             kept: Arc::clone(&self.kept),
-            store: self.store.ends(),
+            store: self.store.ends_of(&bell),
             saves: self.saver.saves(k),
         };
         let (cluster, disk) = (self.cluster.clone(), self.header.member);

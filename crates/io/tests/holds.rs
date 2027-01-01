@@ -29,6 +29,11 @@ fn a_table_founded_after_its_follower_began_is_followed() {
 }
 
 #[test]
+fn servers_of_a_folder_name_each_other_while_they_live() {
+    row("servers_of_a_folder_name_each_other_while_they_live");
+}
+
+#[test]
 fn followers_have_the_groups_between_them_once_the_holder_dies() {
     row("followers_have_the_groups_between_them_once_the_holder_dies");
 }

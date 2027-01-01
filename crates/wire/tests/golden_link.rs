@@ -189,6 +189,7 @@ const CASES: &[&str] = &[
     "msg-answer-timeout",
     "msg-answer-hint",
     "msg-answer-conflict-check",
+    "msg-answer-hint-beside",
     "msg-answer-hint-three-runs",
     "msg-answer-hint-group-300",
     "bad-msg-answer-skipped-refused",

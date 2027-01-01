@@ -336,8 +336,10 @@ test('ANSWER: each code\'s fields round trip, and only with their code', () => {
     ],
     shape: GROUPED,
   }
+  const folder: CheckAnswer = { ...check, groups: [{ number: 0, incarnation: 0, leader: 1, members: [{ peer: 1n, id: id(1), address: 'a' }, { peer: 1n, id: id(1), address: 'b' }] }, check.groups[1] as Group] }
   const answers: Answer[] = [
     base,
+    { ...base, check: folder },
     { ...base, version: { epoch: 0, seq: 77 } },
     { ...base, skipped: true },
     { ...base, result: { value: undefined } },
@@ -405,7 +407,8 @@ test('ANSWER: each code\'s fields round trip, and only with their code', () => {
     [{ ...base, check: { ...check, groups: [check.groups[1] as Group, check.groups[0] as Group] } }, 'BadLayout', 'groups that fall'],
     [{ ...base, check: { ...check, groups: [check.groups[0] as Group, check.groups[0] as Group, check.groups[1] as Group] } }, 'BadLayout', 'a group twice'],
     [{ ...base, check: { ...check, groups: [{ ...(check.groups[0] as Group), members: [...(check.groups[0] as Group).members].reverse() }, check.groups[1] as Group] } }, 'BadLayout', 'members that fall'],
-    [{ ...base, check: { ...check, groups: [{ ...(check.groups[0] as Group), leader: 0, members: [{ peer: 4n, id: id(1), address: 'a' }, { peer: 4n, id: id(2), address: 'b' }] }, check.groups[1] as Group] } }, 'BadLayout', 'one peer id twice'],
+    [{ ...base, check: { ...check, groups: [{ ...(check.groups[0] as Group), leader: 0, members: [{ peer: 4n, id: id(1), address: 'b' }, { peer: 4n, id: id(1), address: 'b' }] }, check.groups[1] as Group] } }, 'BadLayout', 'one server twice'],
+    [{ ...base, check: { ...check, groups: [{ ...(check.groups[0] as Group), leader: 0, members: [{ peer: 4n, id: id(1), address: 'b' }, { peer: 4n, id: id(1), address: 'a' }] }, check.groups[1] as Group] } }, 'BadLayout', 'the servers of one folder falling'],
     [{ ...base, check: { ...check, groups: [{ number: 0, incarnation: 0, leader: 1, members: [] }] } }, 'BadCode', 'a leader hint past the members'],
     [{ ...base, check: { ...check, incarnation: 2 ** 53 } }, 'UnsafeNumber', 'an incarnation past 2^53'],
     [{ ...base, check: { ...check, groups: [{ number: 0, incarnation: 0, leader: 255, members: [{ peer: -1n, id: id(1), address: 'a' }] }] } }, 'Unencodable', 'a negative peer id'],

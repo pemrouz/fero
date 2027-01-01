@@ -36,7 +36,8 @@
 // 255 for none. The layout has one legal form, the whole map: its runs start at slot 0, each
 // where the last ended, each of a slot or more, and end at exactly 4,096; two touching runs are
 // never of one group; the groups' numbers strictly rise, and every run's group is listed; a
-// group's members strictly rise by peer id. Anything else is BadLayout. A leader hint is below
+// group's members strictly rise by peer id, then by address, since the servers of one folder are
+// one member (spec/DISK.md 2.14). Anything else is BadLayout. A leader hint is below
 // its group's count of members, or 255 (BadCode). As in wire, a run whose group is not listed
 // is found only once every group is read, so a later group's own fault is named first.
 //
@@ -174,12 +175,15 @@ const readCheckAnswer = (r: Reader): CheckAnswer => {
     const n = r.varintOrBig()
     const members: Member[] = []
     let peerBefore = -1n
+    let addressBefore = ''
     for (let k = 0; k < n; k++) {
       const peer = r.u64()
       const id = readId16(r)
-      members.push({ peer, id, address: readText(r) })
-      if (peer <= peerBefore) throw new Refused('BadLayout', 'members that do not rise by peer id')
+      const address = readText(r)
+      members.push({ peer, id, address })
+      if (peer < peerBefore || (peer === peerBefore && address <= addressBefore)) throw new Refused('BadLayout', 'members that do not rise by peer id and address')
       peerBefore = peer
+      addressBefore = address
     }
     const leader = r.u8()
     if (leader !== NO_LEADER_HINT && leader >= n) throw new Refused('BadCode', 'a leader hint past the members')

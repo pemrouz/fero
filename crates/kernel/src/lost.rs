@@ -90,7 +90,10 @@ impl Node {
         };
         let waits = r.lost.as_mut().filter(|l| l.stage == Stage::Asked);
         let wall = match waits {
-            Some(l) if l.goes_on && !address.is_empty() => return l.holder = String::from(address),
+            Some(l) if l.goes_on && !address.is_empty() => {
+                l.holder = String::from(address);
+                return self.touch(number);
+            }
             waits => waits.map(|l| l.wall),
         };
         let asked = wall.is_some();
@@ -99,6 +102,7 @@ impl Node {
         if r.holds(0) {
             self.opens.said.push((number, wall));
         }
+        self.touch(number);
         self.subs_moved(number, address, out);
         if !asked {
             self.parted(number, WRITE, out);
@@ -159,6 +163,7 @@ impl Node {
         let follows = || Stage::Follows(name_hash(&self.project, address));
         let stage = if address.is_empty() { Stage::Held } else { follows() };
         r.lost = Some(Lost { holder: String::from(address), stage, wall: self.wall, goes_on: true });
+        self.touch(number);
         // The reads stand, and a fresh one that waits goes to the holder.
         if let Some(to) = self.moved_to(address) {
             self.rounds_over(number, None, Some(to), out);
@@ -178,6 +183,16 @@ impl Node {
             Stage::Follows(name) => self.links.sibling_fell(&name),
         };
         (!gone && !l.holder.is_empty()).then_some(&l.holder)
+    }
+
+    /// A link may have been one to another server of this folder: who holds
+    /// each group followed here is told the other thread again
+    /// ([`Node::holder_of`]).
+    pub(crate) fn beside_moved(&mut self) {
+        let followed: Vec<u64> = self.resources.iter().filter(|(_, r)| r.lost.is_some()).map(|(&n, _)| n).collect();
+        for number in followed {
+            self.touch(number);
+        }
     }
 
     /// The link to the server whose log the table numbered `number` follows

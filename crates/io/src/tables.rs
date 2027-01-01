@@ -34,6 +34,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 
@@ -44,15 +45,16 @@ use crate::lease::{live_starts, Error};
 use crate::look::Watch;
 use crate::naps::Pace;
 use crate::offsets::Offsets;
-use crate::port::Taker;
+use crate::port::{Bell, Taker};
 use crate::saves::SavedRows;
 use crate::seen::Seen;
 use crate::segment::{full, AGAIN};
 use crate::share::{asks, share, Evens, Of};
+use crate::store::{Done, Stored};
 use crate::Refused;
 
 use wire::start::Table as Mark;
-use wire::tape::Group;
+use wire::tape::{put_addresses, Group};
 
 /// A group of a table as this start has it.
 #[derive(Debug)]
@@ -132,9 +134,24 @@ struct State {
     evens: Evens,
     /// The threads woken at each change.
     bells: Vec<Taker>,
+    /// The addresses of the other starts that live, as hand-off form 29 lists
+    /// them, and the kernel threads told.
+    beside: Arc<[u8]>,
+    told: Vec<(Sender<Done>, Bell)>,
 }
 
 impl State {
+    /// Each kernel thread is told which other starts live; one that ended is
+    /// forgotten.
+    fn tell(&mut self) {
+        let beside = &self.beside;
+        self.told.retain(|(to, bell)| {
+            let told = to.send(Ok(Stored::Beside(Arc::clone(beside)))).is_ok();
+            bell.ring();
+            told
+        });
+    }
+
     /// Group `g` of `name` closed here, and was held by `held`: nothing waits
     /// for it any more, and nothing follows it.
     fn left(&mut self, name: &str, g: u16, held: Option<(Arc<Held>, u64)>) {
@@ -558,6 +575,33 @@ impl Tables {
         unread.insert((String::from(name), g));
         w.follows = None;
         w.address.clone()
+    }
+
+    /// A kernel thread, whose bell is `bell`, is told by `to` of the other
+    /// starts that live, from now on.
+    pub(crate) fn tells(&self, to: Sender<Done>, bell: &Bell) {
+        let st = &mut *self.state();
+        st.told.push((to, bell.clone()));
+        if !st.beside.is_empty() {
+            st.tell();
+        }
+    }
+
+    /// Reads which other starts live, and tells the kernel threads when they
+    /// are others than before (DISK 2.14).
+    pub fn heed(&self) {
+        // Starts that do not read now are read at the next touch.
+        let Ok(starts) = self.starts() else { return };
+        let mut all: Vec<String> = starts.into_iter().filter(|s| s.0 != self.takes.word).map(|s| s.1).collect();
+        all.sort_unstable();
+        all.dedup();
+        let mut list = Vec::new();
+        put_addresses(&mut list, &all);
+        let st = &mut *self.state();
+        if *st.beside != *list && !(st.beside.is_empty() && all.is_empty()) {
+            st.beside = list.into();
+            st.tell();
+        }
     }
 
     /// One look at the hold of each group held, group 0's alone of a table

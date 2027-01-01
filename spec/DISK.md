@@ -263,6 +263,8 @@ The system tells the asker when the holder closes the hold it let go, as it tell
 
 **A clean stop** does not do this yet: it lets its groups go as they stand, and a call it runs is cut off. It comes with the drain (HEAL 2.7).
 
+**Who is there.** A start tells its kernel threads the addresses of the others that live, when they changed: as it opens a table, and with each touch of its record (2.2), so within a second (form 29, SHAPES 10.4). So a client is told of each server of the folder, and a server's `f.cluster` names them ([CLUSTER](CLUSTER.md) 2).
+
 **Where other computers vote**, a group's hold is a voter's copy, and moving it restarts that voter. That waits for several machines (6): until then a holder that is not the group's only voter passes the ask over.
 
 ## 3. Bytes

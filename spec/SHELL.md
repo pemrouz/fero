@@ -586,7 +586,7 @@ An own ask has no other server to go to. One refused `retry`, `no-leader` or `mo
 
 #### Health
 
-Call 4 fills whole rows, in order, until one does not fit: the journal's durable mark, each group (role, term, the leader known, commit, applied, its config's voter and learner counts), then each member link that is up. The shell reads it by `health()`: a leader is its place in `hosts` plus 1, or 0 for none known, and a row kind it does not know is passed over, since call 4 may grow (SHAPES 10.5). Health in full is slice 2's (HEAL 2.17).
+Call 4 fills whole rows, in order, until one does not fit: the journal's durable mark, each group (role, term, the leader known, commit, applied, its config's voter and learner counts, who holds one read along), then each member link that is up, then each other server of the folder. The shell reads it by `health()`: a leader is its place in `hosts` plus 1, or 0 for none known, and a row kind it does not know is passed over, since call 4 may grow (SHAPES 10.5). Health in full is slice 2's (HEAL 2.17).
 
 #### A main thread that falls behind
 

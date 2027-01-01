@@ -35,8 +35,9 @@ use crate::node::LOCAL;
 const ENTRY_LINK: u32 = 4;
 
 /// What a thread is lent past the caller's room for its health rows: its own
-/// journal row at its longest, 12 bytes, and a group row at its longest, 61.
-const HEALTH_PAST: u64 = 73;
+/// journal row at its longest, 12 bytes, and a group row at its longest, 323:
+/// 61 and the longest `host:port`.
+const HEALTH_PAST: u64 = 335;
 
 /// One part of a call: the thread that takes it, and what it takes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -467,8 +468,8 @@ impl Line {
         out.extend_from_slice(&mark);
         let bad = "kernel: a thread's health rows read";
         // Each group's row by its body's first 18 bytes, and the front's
-        // link and machine rows, as they came: every thread's table holds
-        // the same machines.
+        // other rows, as they came: every thread knows the same machines and
+        // servers.
         let mut groups: Vec<(&[u8], &[u8])> = Vec::new();
         let mut fronts: Vec<&[u8]> = Vec::new();
         for (&thread, g) in threads.iter().zip(&got) {
@@ -480,7 +481,7 @@ impl Line {
                 let body = rd.take(len).expect(bad);
                 match kind {
                     health::GROUP => groups.push((&body[..18], rd.since(from))),
-                    health::LINK | health::MACHINE if thread == FRONT => fronts.push(rd.since(from)),
+                    health::LINK | health::MACHINE | health::BESIDE if thread == FRONT => fronts.push(rd.since(from)),
                     _ => {}
                 }
             }

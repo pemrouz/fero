@@ -331,6 +331,9 @@ pub enum Stored {
     /// address, `""` for a table that is broken or waits for room: the
     /// open's number (DISK 2.3, 2.10), as hand-off form 15.
     Holder(u64, String),
+    /// The other starts of this root that live, as hand-off form 29 lists
+    /// them: from the lease's thread, when they changed (DISK 2.14).
+    Beside(Arc<[u8]>),
 }
 
 /// The store's answer to one ask, or what stops the server.
@@ -367,6 +370,15 @@ impl StoreThread {
         let (to, done) = mpsc::channel();
         let (asks, tables) = (self.tx.clone(), Arc::clone(&self.tables));
         Ends { asks, to, done: PortIn::new(done), thread: self.thread.clone(), tables }
+    }
+
+    /// The ends of the kernel thread whose bell is `bell`, which is told of the
+    /// other starts that live too ([`Stored::Beside`]).
+    #[must_use]
+    pub fn ends_of(&self, bell: &Bell) -> Ends {
+        let ends = self.ends();
+        self.tables.tells(ends.to.clone(), bell);
+        ends
     }
 }
 

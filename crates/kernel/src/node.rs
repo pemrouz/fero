@@ -464,6 +464,9 @@ pub struct Node {
     /// group's members in a resource check's answer (SHAPES 7.5 field 12;
     /// HEAL 2.1).
     pub(crate) by_peer: Vec<u32>,
+    /// The addresses of the other live servers of this folder, rising
+    /// (spec/DISK.md 2.14).
+    pub(crate) beside: Vec<String>,
     /// This server's number.
     pub(crate) me: u32,
     /// The last tick's steady clock, in milliseconds; 0 before the first.
@@ -643,6 +646,7 @@ impl Node {
             mfx: crate::members::Fx::new(),
             grow: crate::grow::Grow::new(&o.consensus),
             by_peer: Vec::new(),
+            beside: Vec::new(),
             me,
             now: 0,
             ticked: false,
@@ -911,6 +915,7 @@ impl Node {
                 if self.machines.count() > self.drive.as_ref().expect(IN).servers() {
                     self.machines_known();
                 }
+                self.beside_moved();
                 self.member_up(*link, out);
                 self.words_up(*link, hello);
                 if self.links.role(*link) == Some(wire::link::Role::Directory) {
@@ -919,6 +924,7 @@ impl Node {
             }
             NodeIn::LinkDown { link } => {
                 self.links.down(*link);
+                self.beside_moved();
                 self.gone(*link);
                 self.drops.left(*link);
                 // Its root calls: under `Threads::Group` the hub no longer
@@ -1079,7 +1085,8 @@ impl Node {
         for (n, r) in &self.resources {
             for h in r.groups.iter().flatten() {
                 if self.touched.binary_search(n).is_err() {
-                    let now = (h.heard.max(h.term.unwrap_or(0)), h.leader);
+                    let holder = self.holder_of(*n).unwrap_or_default();
+                    let now = (h.heard.max(h.term.unwrap_or(0)), h.leader, holder);
                     let owed = h.g.opts().group == 1 && !r.other.halved && !r.untaken();
                     let half = owed && h.caught_up();
                     assert!(
@@ -1091,7 +1098,7 @@ impl Node {
                         "kernel: resource {n} holds a row past its end or a lapsed session's tied rows unnoted"
                     );
                     assert!(
-                        self.thread.is_none() || (h.told == Some(now) && !half),
+                        self.thread.is_none() || (h.told.as_ref().is_some_and(|t| (t.0, t.1, &*t.2) == now) && !half),
                         "kernel: resource {n} owes a hand-off, and the step did not note it"
                     );
                 }

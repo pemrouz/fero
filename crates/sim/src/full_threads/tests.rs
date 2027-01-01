@@ -567,7 +567,7 @@ fn row_8_an_answer_names_the_other_group_s_leader_after_it_changes() {
             let mut body = Vec::new();
             put_hand(
                 &mut body,
-                &Hand::Leader { resource: first, group: of, term: 1 << 40, leader: u64::from(old) + 1 },
+                &Hand::Leader { resource: first, group: of, term: 1 << 40, leader: u64::from(old) + 1, holder: "" },
             );
             let (from, to) = (two[ix(u32::from(group))], two[ix(u32::from(1 - group))]);
             w.arrives(at, Carried { from, to, body }, out);

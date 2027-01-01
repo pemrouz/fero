@@ -380,14 +380,15 @@ impl<'a> Reader<'a> {
         let incarnation = r.varint()?;
         let count = r.varint()?;
         let first = r;
-        // The members strictly rise by peer id: one group, one form.
-        let mut before: Option<u64> = None;
+        // The members strictly rise by peer id, then by address, since the
+        // servers of one folder are one member: one group, one form.
+        let mut before: Option<(u64, &str)> = None;
         for _ in 0..count {
-            let peer = r.member()?.peer;
-            if before.is_some_and(|b| peer <= b) {
+            let m = r.member()?;
+            if before.is_some_and(|b| (m.peer, m.address) <= b) {
                 return Err(Refused::BadLayout);
             }
-            before = Some(peer);
+            before = Some((m.peer, m.address));
         }
         let members = Members { left: count, r: Reader::new(r.since(first)) };
         let leader = r.u8()?;
@@ -406,7 +407,7 @@ impl<'a> Reader<'a> {
     /// legal form (a run of no slot, a gap, an overlap, a run past slot
     /// 4,095, a layout that ends short, two touching runs of one group,
     /// groups whose numbers do not strictly rise, a group whose members do
-    /// not strictly rise by peer id, or a run whose group is
+    /// not strictly rise by peer id and then address, or a run whose group is
     /// not listed); [`Refused::BadCode`] for a leader hint past its
     /// members or a shape past the last; and as the readers of each part.
     pub fn check_answer(&mut self) -> Result<CheckAnswer<'a>, Refused> {

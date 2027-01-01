@@ -69,7 +69,7 @@ use crate::lead::{MOVED, NO_LEADER, UNKNOWN};
 use crate::line::item;
 use crate::link::{self, BAD_SHAPE, VERSION};
 use crate::node::{Node, NodeOut, LOCAL};
-use crate::resource::{Held, Resource};
+use crate::resource::Held;
 use crate::sessions::LAPSE_LINK;
 
 /// Bit 0 of a reply's tag: the answer carries field 12.
@@ -715,51 +715,43 @@ impl Node {
         self.check = check;
     }
 
-    /// Field 12's hint of group `g` of `r`: its copy's, by `hint`, or under
-    /// `Threads::Group` the leader the other group's thread last handed as
-    /// form 1 (spec/SHELL.md 2.15).
-    fn hint_of(&self, r: &Resource, g: u16, hint: &impl Fn(&Held) -> u8) -> u8 {
-        match &r.groups[ix(u32::from(g))] {
-            Some(h) => hint(h),
-            None => r
-                .other
-                .leader
-                .and_then(|(_, l)| l)
-                .and_then(|l| self.by_peer.iter().position(|&n| n == l))
-                .and_then(|p| u8::try_from(p).ok())
-                .filter(|&p| p != NO_LEADER_HINT)
-                .unwrap_or(NO_LEADER_HINT),
-        }
+    /// The address of the server known to lead group `g` of resource `number`,
+    /// or of the other live server of this folder that holds it: as its copy
+    /// here knows, or, under `Threads::Group`, as the other group's thread
+    /// last handed it as form 1 (spec/SHELL.md 2.15). This server only while
+    /// this copy leads: a relayed `moved` can name it before its `Gained`
+    /// comes.
+    fn led_at(&self, number: u64, g: u16) -> Option<&str> {
+        let r = &self.resources[&number];
+        let (leader, holder) = match &r.groups[ix(u32::from(g))] {
+            Some(h) => (h.leader.filter(|&l| l != self.me || h.term.is_some()), self.holder_of(number)),
+            None => (r.other.leader.and_then(|(_, l)| l), Some(&*r.other.holder).filter(|a| !a.is_empty())),
+        };
+        leader.map(|l| self.address_of(l)).or(holder)
     }
 
     /// Resource `number`'s check answer (SHAPES 7.5 field 12): its id,
     /// version 1, incarnation 0, the layout's two runs, and both groups of
     /// incarnation 0 with each host that has a row, in rising peer id
-    /// (HEAL 2.1), and the leader known's place among them, or 255: this
-    /// server only while this copy leads.
+    /// (HEAL 2.1), this one with each live server of its folder (spec/DISK.md
+    /// 2.14), and the leader known's place among them, or 255.
     fn put_check(&self, number: u64, out: &mut Vec<u8>) {
         let r = &self.resources[&number];
-        let members: Vec<Member<'_>> = self
-            .by_peer
-            .iter()
-            .filter_map(|&n| self.machines.get(n))
-            .map(|m| Member { peer: m.peer, id: m.who.map_or([0; 16], |w| w.name), address: &m.address })
-            .collect();
-        // The hint names this server only while this copy leads: a relayed
-        // `moved` can name it before its `Gained` comes.
-        let hint = |h: &Held| {
-            h.leader
-                .filter(|&l| l != self.me || h.term.is_some())
-                .and_then(|l| self.by_peer.iter().position(|&n| n == l))
-                .and_then(|p| u8::try_from(p).ok())
-                .filter(|&p| p != NO_LEADER_HINT)
-                .unwrap_or(NO_LEADER_HINT)
+        let mut members: Vec<Member<'_>> = Vec::new();
+        for (n, m) in self.by_peer.iter().filter_map(|&n| Some((n, self.machines.get(n)?))) {
+            let (peer, id) = (m.peer, m.who.map_or([0; 16], |w| w.name));
+            let beside = self.beside.iter().filter(|_| n == self.me);
+            let mut all: Vec<&str> = beside.map(|a| &**a).chain([&*m.address]).collect();
+            all.sort_unstable();
+            all.dedup();
+            members.extend(all.into_iter().map(|address| Member { peer, id, address }));
+        }
+        let hint = |g| {
+            let at = self.led_at(number, g).and_then(|a| members.iter().position(|m| m.address == a));
+            at.and_then(|p| u8::try_from(p).ok()).unwrap_or(NO_LEADER_HINT)
         };
-        let groups = [
-            CheckGroup { number: 0, incarnation: 0, members: &members, leader: self.hint_of(r, 0, &hint) },
-            CheckGroup { number: 1, incarnation: 0, members: &members, leader: self.hint_of(r, 1, &hint) },
-        ];
-        put_check_answer(out, &r.id, (VERSION, 0), &LAYOUT, &groups, r.shape);
+        let group = |number| CheckGroup { number, incarnation: 0, members: &members, leader: hint(number) };
+        put_check_answer(out, &r.id, (VERSION, 0), &LAYOUT, &[group(0), group(1)], r.shape);
     }
 
     /// Puts `msg`, one whole message, in this step's frame to `link`, or in

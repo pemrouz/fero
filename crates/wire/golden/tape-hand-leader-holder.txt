@@ -1,0 +1,11 @@
+= {"form":"tape-event","event":{"kind":"hand","form":"leader","resource":"3","group":{"resource":"0102030405060708090a0b0c0d0e0f10","group":"1"},"term":"300","leader":"0","holder":"127.0.0.1:4000"}}
+17                       # SHAPES 10.4 field 1 kind: 23, a hand-off (11.10)
+26                       # SHAPES 10.4 field 2 length: varint, 38 bytes of body
+01                       # SHAPES 10.4 body: form u8: 1, a group's leader known
+03                       # SHAPES 10.4 body: the resource number varint, 3
+01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10 # SHAPES 10.4 body: the group, section 2: the resource id
+01 00                    # SHAPES 10.4 body: the group, section 2: group number u16, 1
+ac 02                    # SHAPES 10.4 body: the term varint, 300
+00                       # SHAPES 10.4 body: the leader varint: none
+0e 31 32 37 2e 30 2e 30  # SHAPES 10.4 body: the address of the server of this folder that holds it, text
+2e 31 3a 34 30 30 30     # SHAPES 10.4 body: (the address's last 7 bytes)

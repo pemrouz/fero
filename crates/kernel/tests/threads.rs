@@ -838,8 +838,18 @@ fn form_1_field_12_names_the_other_group_s_leader() {
     assert_eq!(w.ts[1].hints(), [NONE, 0]);
     // A form of another open: dropped.
     let g = tape::Group { resource: id(ORDERS), group: 0 };
-    w.ts[1].form(&Hand::Leader { resource: 9, group: g, term: 7, leader: 1 });
+    w.ts[1].form(&Hand::Leader { resource: 9, group: g, term: 7, leader: 1, holder: "" });
     assert_eq!(w.ts[1].hints(), [NONE, 0], "resource 9 is no open here");
+    // Another live server of this folder holds group 0: group 1's thread
+    // names it, by its address, once it is among those that live (form 29).
+    let form = Hand::Leader { resource: ORDERS_NO, group: g, term: 8, leader: 0, holder: "10.0.0.0:1" };
+    w.ts[1].form(&form);
+    assert_eq!(w.ts[1].hints(), [NONE, 0]);
+    let mut list = Vec::new();
+    tape::put_addresses(&mut list, &["10.0.0.0:1".into()]);
+    w.ts[1].form(&Hand::Beside { addresses: &list });
+    let beside = w.ts[1].hints();
+    assert!(beside[0] != NONE && beside[1] != NONE && beside[0] != beside[1], "{beside:?}");
     w.done();
 }
 

@@ -9,7 +9,8 @@
 //! `Threads::One` no hand-off is made and none is taken.
 //!
 //! The forms (SHAPES 10.4, kind 23), as this file steps them:
-//! 1. a group's leader known, kept beside the resource for field 12;
+//! 1. a group's leader known, or the other server of this folder that holds
+//!    it, kept beside the resource for field 12;
 //! 2. a lapse coming: each attempt of those sessions that reaches this
 //!    thread's judge is held, unjudged, and `io` is told (form 3);
 //! 3. a lapse held everywhere: the `#sessions` thread applies the entry it
@@ -39,12 +40,13 @@
 //! each session it holds.
 
 use alloc::collections::BTreeMap;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use rule::rule;
 use wire::batch::Checked;
 use wire::num::ix64;
-use wire::tape::{put_hand, sessions, Hand};
+use wire::tape::{addresses, put_hand, sessions, Hand};
 
 use crate::consensus::log::View;
 use crate::input::{Entry, Held};
@@ -159,23 +161,25 @@ impl Node {
 
     /// One hand-off, stepped (tape kind 23).
     pub(crate) fn hand_off(&mut self, h: &Hand<'_>, out: &mut NodeOut) {
-        // Forms 13, 14, 15, 27 and 28 come under every setting: under `one`
-        // its Node takes them (spec/SURFACE.md 5.19 pick 4; spec/DISK.md 2.10,
-        // 2.13, 2.14).
+        // Forms 13, 14, 15 and 27 to 29 come under every setting: under
+        // `one` its Node takes them (spec/SURFACE.md 5.19 pick 4;
+        // spec/DISK.md 2.10, 2.13, 2.14).
         let links = matches!(h, Hand::Paused { .. } | Hand::Go { .. });
-        let every = links || matches!(h, Hand::Holder { .. } | Hand::Follows { .. } | Hand::Wants { .. });
+        let holds = matches!(h, Hand::Holder { .. } | Hand::Follows { .. } | Hand::Wants { .. });
+        let every = links || holds || matches!(h, Hand::Beside { .. });
         assert!(
             self.thread.is_some() || every,
             "kernel: a hand-off on a Node of `Threads::One` is the caller's fault (spec/SHELL.md 2.15)"
         );
         match *h {
-            Hand::Leader { resource, group, term, leader } => {
+            Hand::Leader { resource, group, term, leader, holder } => {
                 // Forms 1 and 5 name a leader by its peer id, since each
                 // thread numbers its own machines (spec/HEAL.md 2.1).
                 let leader = self.number_of_peer(leader);
                 let Some(r) = self.resources.get_mut(&resource) else { return };
                 if r.id == group.resource && group.group < 2 && !r.holds(group.group) {
                     r.other.leader = Some((term, leader));
+                    r.other.holder = String::from(holder);
                 }
             }
             Hand::Coming { resource, sessions: s } => {
@@ -234,6 +238,7 @@ impl Node {
             Hand::Holder { resource, address } => self.holder(resource, address, out),
             Hand::Follows { resource, address } => self.follows(resource, address, out),
             Hand::Wants { resource } => self.wants(resource, out),
+            Hand::Beside { addresses: list } => self.beside = addresses(list).map(String::from).collect(),
             Hand::Open { resource, group, id, founds, name, options } => {
                 assert!(
                     group < 2 && !self.resources.contains_key(&resource) && !self.names.contains_key(name),
@@ -268,7 +273,7 @@ impl Node {
     }
 
     /// At each step's end under `Threads::Group`: form 1 for each group
-    /// whose term or leader known moved since its last form 1, form 5 once
+    /// whose term, leader or holder known moved since its last form 1, form 5 once
     /// group 1 is held and applied and the main thread may read it, with
     /// the rows applied then, and each fresh point's half reached so
     /// ([`Node::fresh_gathered`]); then every hand-off of the step goes out.
@@ -279,19 +284,24 @@ impl Node {
             return;
         }
         for &number in &self.touched {
-            let Some(r) = self.resources.get_mut(&number) else { continue };
+            if !self.resources.contains_key(&number) {
+                continue;
+            }
+            let holder = String::from(self.holder_of(number).unwrap_or_default());
+            let r = self.resources.get_mut(&number).expect(crate::node::IN);
             let id = r.id;
             let other = r.other.halved || r.untaken();
             let mut half = None;
             for h in r.groups.iter_mut().flatten() {
                 let group = h.g.opts().group;
-                let now = (h.heard.max(h.term.unwrap_or(0)), h.leader);
-                if h.told != Some(now) {
-                    h.told = Some(now);
-                    let leader = crate::machines::peer_of(&self.machines, now.1);
+                let (term, l) = (h.heard.max(h.term.unwrap_or(0)), h.leader);
+                if h.told.as_ref().is_none_or(|t| (t.0, t.1, &t.2) != (term, l, &holder)) {
+                    h.told = Some((term, l, holder.clone()));
+                    let leader = crate::machines::peer_of(&self.machines, l);
                     let to = HandTo::Group { resource: number, group: 1 - group };
                     let g = wire::tape::Group { resource: id, group };
-                    hand(&mut self.handing, to, &Hand::Leader { resource: number, group: g, term: now.0, leader });
+                    let known = Hand::Leader { resource: number, group: g, term, leader, holder: &holder };
+                    hand(&mut self.handing, to, &known);
                 }
                 let applied = h.caught_up();
                 // Group 1's rows applied now, not as the last take left

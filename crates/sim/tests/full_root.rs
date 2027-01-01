@@ -28,9 +28,9 @@ const PLANTS: [(Option<&str>, Dials, u64, &str, &str); 15] = [
     (Some("dir-lease.8"), NONE, 1, "monitor: raft:", "applied a different entry"),
     (Some("dir-lease.8"), NONE, 8, "monitor: root:", "beaten at hold"),
     // Clause (7): lines read under a hold that fell are given.
-    (Some("dir-lease.8/follow"), NONE, 11, "monitor: root:", "was given as it followed"),
+    (Some("dir-lease.8/follow"), NONE, 10, "monitor: root:", "was given as it followed"),
     // Clause (5): a beaten holder at rest that looks at nothing.
-    (Some("dir-lease.8/rest"), NONE, 26, "monitor: finish:", "of orders is Held"),
+    (Some("dir-lease.8/rest"), NONE, 90, "monitor: finish:", "of orders is Held"),
     // Clause (2): no second list, so two hold one group.
     (Some("dir-lease.13"), NONE, 11, "monitor: root:", "reads None"),
     // Clause (5): a crash of the computer loses the `start`, and the root's
@@ -38,23 +38,23 @@ const PLANTS: [(Option<&str>, Dials, u64, &str, &str); 15] = [
     (Some("dir-lease.16"), NONE, 6, "monitor: finish:", "group 0 of orders is Broken"),
     // Clause (4): lines a start queued before its new `start` was written
     // count as the new hold's.
-    (Some("dir-lease.16/place"), NONE, 303, "monitor: root:", "was queued under an older hold"),
+    (Some("dir-lease.16/place"), NONE, 259, "monitor: root:", "was queued under an older hold"),
     // Clause (4): a line past its range counts.
     (Some("dir-lease.17"), NONE, 1, "monitor: root:", "a row counted"),
     // Two holders again.
-    (None, Dials { mark_first: true, ..NONE }, 10, "monitor: raft:", "applied a different entry"),
-    (None, Dials { mark_first: true, ..NONE }, 14, "monitor: root:", "beaten at hold"),
+    (None, Dials { mark_first: true, ..NONE }, 1, "monitor: raft:", "applied a different entry"),
+    (None, Dials { mark_first: true, ..NONE }, 20, "monitor: root:", "beaten at hold"),
     // Under `one`, which follows nothing: a take that waits says for whom.
     (None, Dials { untold: true, ..NONE }, 1, "monitor: finish:", "not settled"),
     // Clause (6): lines between a save's rows and its mark are read by none.
-    (None, Dials { late_mark: true, ..NONE }, 36, "monitor: root:", "the lines past the mark hold"),
+    (None, Dials { late_mark: true, ..NONE }, 40, "monitor: root:", "the lines past the mark hold"),
     // Clause (8): nobody asks a live holder for a group.
-    (None, Dials { unasked: true, ..NONE }, 1, "monitor: finish:", "server 1 holds 4 groups, and server 0 holds 0"),
+    (None, Dials { unasked: true, ..NONE }, 5, "monitor: finish:", "server 1 holds 4 groups, and server 0 holds 0"),
 ];
 
 /// A copy begun anew in a deleted folder's place, `root-gone` under `group`
 /// with a root's note of its tables not read (2.9): two logs under one id.
-const ANEW: (&str, u64, &str, &str) = ("disk-incarnation.2/note", 585, "monitor: raft:", "applied a different entry");
+const ANEW: (&str, u64, &str, &str) = ("disk-incarnation.2/note", 161, "monitor: raft:", "applied a different entry");
 
 /// A seed run whole in a fresh world: its red text, if any; what it reached
 /// goes into `reach`.

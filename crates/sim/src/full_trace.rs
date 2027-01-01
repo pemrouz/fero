@@ -257,8 +257,9 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &View<
         let never = matches!(e, Event::Pointer(_) | Event::BadBatch { .. } | Event::Gave { .. });
         let threads =
             matches!(e, Event::Hand(_) | Event::Called { .. } | Event::Part { .. } | Event::PartPointed { .. });
-        // Who holds a table waited for or lost is told under each setting (SHAPES 10.4, kind 23, form 15).
-        let threads = threads && !matches!(e, Event::Hand(Hand::Holder { .. }));
+        // Who holds a table waited for or lost, and who shares the folder, is told under each setting
+        // (SHAPES 10.4, kind 23, forms 15 and 29).
+        let threads = threads && !matches!(e, Event::Hand(Hand::Holder { .. } | Hand::Beside { .. }));
         if never || (threads && view.own.is_none()) {
             return Err(format!("event {n} is of a kind Node never writes"));
         }

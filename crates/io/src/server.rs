@@ -367,6 +367,7 @@ impl Server {
         let t = Tables::new(takes, journal.feed(), &named);
         *tables = Some(Arc::clone(&t));
         life.lease().looks_at(&t);
+        t.heed();
         let mut store = crate::store::Store::open(Arc::clone(&t), life.files(), o.objects.as_deref(), &o.project)?;
         store.join(&named)?;
         let store = crate::store::StoreThread::start(store)?;
@@ -541,7 +542,7 @@ impl Server {
             meter: o.meter.clone(),
             group,
             kept: Arc::clone(&kept),
-            store: store.ends(),
+            store: store.ends_of(&bell),
             saves: saver.way().saves(0),
         };
         let kthread = thread::Builder::new().name(kernel_thread(0)).spawn(move || kthread::run(make, kit))?;

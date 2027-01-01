@@ -2,11 +2,13 @@
 //! strict reader and the walk of what the reader passed: sessions, rising
 //! numbers, a cut's positions and a read-back's rows.
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::read::Bad;
 use crate::num::{len64, put_u16, put_u64, put_varint};
 use crate::slot::SLOTS;
+use crate::text::put_text;
 use crate::Reader;
 
 /// Appends a list of sessions: a `varint` count, then each `u64`.
@@ -51,6 +53,56 @@ impl Iterator for Sessions<'_> {
         }
         self.left -= 1;
         self.r.u64().ok()
+    }
+}
+
+/// Appends the addresses of a folder's other live servers: a `varint` count,
+/// then each a text, which rise strictly.
+pub fn put_addresses(out: &mut Vec<u8>, addresses: &[String]) {
+    put_varint(out, len64(addresses));
+    for a in addresses {
+        put_text(out, a);
+    }
+}
+
+/// A list of addresses, strictly rising.
+pub(super) fn address_list<'a>(b: &mut Reader<'a>) -> Result<&'a [u8], Bad> {
+    let (start, mut before) = (*b, "");
+    for _ in 0..b.varint()? {
+        let a = b.text()?;
+        if a <= before {
+            return Err(Bad::HandOff);
+        }
+        before = a;
+    }
+    Ok(b.since(start))
+}
+
+/// The addresses of a list read before ([`put_addresses`]), in order. It
+/// gives nothing past a byte it cannot read.
+#[must_use]
+pub fn addresses(bytes: &[u8]) -> Addresses<'_> {
+    let mut r = Reader::new(bytes);
+    let left = r.varint().unwrap_or(0);
+    Addresses { r, left }
+}
+
+/// The addresses of a list ([`addresses`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Addresses<'a> {
+    r: Reader<'a>,
+    left: u64,
+}
+
+impl<'a> Iterator for Addresses<'a> {
+    type Item = &'a str;
+
+    fn next(&mut self) -> Option<&'a str> {
+        if self.left == 0 {
+            return None;
+        }
+        self.left -= 1;
+        self.r.text().ok()
     }
 }
 

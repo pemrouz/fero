@@ -54,13 +54,15 @@ const putCheckAnswer = (w: Writer, c: CheckAnswer): boolean => {
     checkList(g.members, 'members')
     w.varint(g.members.length)
     let peerBefore = -1n
+    let addressBefore = ''
     for (const m of g.members) {
       if (!(typeof m.peer === 'bigint' && m.peer >= 0n && m.peer < 1n << 64n)) throw new Refused('Unencodable', `a peer id of ${String(m.peer)}`)
       w.u64(m.peer)
       w.raw(checkId16(m.id, 'member id'))
       putText(w, m.address)
-      if (m.peer <= peerBefore) throw new Refused('BadLayout', 'members that do not rise by peer id')
+      if (m.peer < peerBefore || (m.peer === peerBefore && m.address <= addressBefore)) throw new Refused('BadLayout', 'members that do not rise by peer id and address')
       peerBefore = m.peer
+      addressBefore = m.address
     }
     const leader = checkUint(g.leader, 0xff, 'leader hint')
     if (leader !== NO_LEADER_HINT && leader >= g.members.length) throw new Refused('BadCode', 'a leader hint past the members')

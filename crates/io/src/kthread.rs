@@ -551,6 +551,9 @@ impl Run {
                 Ok(Stored::Holder(resource, address)) => {
                     self.step(Input::Read, NodeIn::Hand(Hand::Holder { resource, address: &address }));
                 }
+                Ok(Stored::Beside(addresses)) => {
+                    self.step(Input::Read, NodeIn::Hand(Hand::Beside { addresses: &addresses }));
+                }
                 Err(h) => self.halt(h),
             }
             self.line();

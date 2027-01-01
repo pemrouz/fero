@@ -33,7 +33,8 @@ pub use event::{call_kind, form, kind_call, log, put_body, put_event, Ends, Even
 pub use fnv::Fnv;
 pub use hands::{hand, put_hand, read_hand, Hand};
 pub use lists::{
-    chains, cut, put_chains, put_cut, put_rising, put_sessions, rising, sessions, Chains, Cut, Rising, Sessions,
+    addresses, chains, cut, put_addresses, put_chains, put_cut, put_rising, put_sessions, rising, sessions, Addresses,
+    Chains, Cut, Rising, Sessions,
 };
 pub use part::{part_of, put_part};
 pub use pointed::{leave_out, put_back};

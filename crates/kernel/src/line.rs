@@ -237,9 +237,10 @@ impl Node {
     /// copy's group row, by resource id and group, its role, term, the
     /// leader it knows (its place in `hosts` plus 1, 0 for none), its commit and
     /// applied indexes, its config's voter and learner counts (slice 2's);
-    /// each group followed (`lost.rs`), which has an applied index and no
-    /// more; each member link up, by link; each machine of the table but
-    /// this server, by number (`machines.rs`). The bytes filled.
+    /// each group followed (`lost.rs`), which has an applied index and the
+    /// address of its holder, and no more; each member link up, by link; each
+    /// machine of the table but this server, by number (`machines.rs`); each
+    /// other live server of this folder. The bytes filled.
     fn health(&mut self, buf: &mut [u8]) -> u64 {
         let (mut rows, mut row, mut ends) = (Vec::new(), Vec::new(), Vec::new());
         let mut put = |kind: u8, row: &mut Vec<u8>, rows: &mut Vec<u8>| {
@@ -262,10 +263,10 @@ impl Node {
             put_varint(&mut row, v.applied);
             let c = d.config((id, group)).expect("kernel: a copy viewed has a config");
             let count = |l: &[u64]| u8::try_from(l.len()).unwrap_or(u8::MAX);
-            row.extend_from_slice(&[count(&c.voters), count(&c.learners)]);
+            row.extend_from_slice(&[count(&c.voters), count(&c.learners), 0]);
             put(health::GROUP, &mut row, &mut rows);
         }
-        for r in self.resources.values().filter(|r| r.lost.as_ref().is_some_and(Lost::goes_on)) {
+        for (&number, r) in self.resources.iter().filter(|(_, r)| r.lost.as_ref().is_some_and(Lost::goes_on)) {
             for (group, h) in (0u16..).zip(&r.groups) {
                 let Some(h) = h else { continue };
                 row.extend_from_slice(&r.id);
@@ -274,6 +275,7 @@ impl Node {
                 put_varint(&mut row, h.g.applied());
                 put_varint(&mut row, h.g.applied());
                 row.extend_from_slice(&[0, 0]);
+                put_text(&mut row, self.holder_of(number).unwrap_or_default());
                 put(health::GROUP, &mut row, &mut rows);
             }
         }
@@ -285,6 +287,10 @@ impl Node {
             put(health::LINK, &mut row, &mut rows);
         }
         self.machine_rows(&mut row, |row| put(health::MACHINE, row, &mut rows));
+        for address in &self.beside {
+            put_text(&mut row, address);
+            put(health::BESIDE, &mut row, &mut rows);
+        }
         // Whole rows that fit, in order: the first that does not ends it.
         let end = ends.into_iter().take_while(|&e| e <= buf.len()).last().unwrap_or(0);
         buf[..end].copy_from_slice(&rows[..end]);

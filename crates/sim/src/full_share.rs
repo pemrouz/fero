@@ -1,20 +1,21 @@
 //! The servers of a shared root share its groups (spec/DISK.md 2.14, 5.1):
 //! the world's stand-in for `io`'s `share.rs`, in a small form of its own. A
 //! free group is its one server's to take, and a live holder with two groups
-//! more than another is asked for one.
+//! more than another is asked for one. Each Node is told which other servers
+//! live.
 //!
 //! `io`'s servers each work the share out from what they know; here it is
 //! read from the holds as they are. The monitor `root`'s clause (8) reads the
 //! groups each live server holds at the end ([`Root::unshared`]).
 
-use crate::full::{FullWorld, In};
+use crate::full::{FullWorld, In, ADDRESSES};
 use crate::full_root::{Of, Root, Table, LEASE};
 use crate::num::{ix, len32};
 use alloc::collections::BTreeMap;
 use alloc::format;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use wire::tape::{put_hand, Hand};
+use wire::tape::{put_addresses, put_hand, Hand};
 
 /// How long a free group waits for the server the share names, in ticks.
 const TURN: u32 = 5;
@@ -33,6 +34,8 @@ pub(crate) struct Evens {
     uneven: Option<(Vec<u32>, u32)>,
     /// The group it asked a live holder for, and when.
     asked: Option<(Of, u32)>,
+    /// The other live servers, as its Nodes were told.
+    beside: Vec<String>,
 }
 
 impl Evens {
@@ -77,6 +80,18 @@ impl Root {
         let e = &mut self.mine[ix(server)].evens;
         let mine = e.out(now) == Some(of) || named.is_none_or(|(_, s)| s == server);
         mine || *e.turns.entry(of.clone()).or_insert(now + TURN) <= now
+    }
+
+    /// The addresses of the servers that live beside `server` at tick `now`,
+    /// where they are not those its Nodes were told last.
+    fn beside(&mut self, server: u32, now: u32) -> Option<&[String]> {
+        let live = self.shares(now).into_iter().map(|(_, s)| s).filter(|&s| s != server);
+        let beside: Vec<String> = live.map(|s| ADDRESSES[ix(s)].to_string()).collect();
+        let told = &mut self.mine[ix(server)].evens.beside;
+        (*told != beside).then(|| {
+            *told = beside;
+            &**told
+        })
     }
 
     /// The group `server` asks a live holder for at tick `now`: of the server
@@ -142,6 +157,18 @@ impl Root {
 }
 
 impl FullWorld {
+    /// Form 29 to each thread of `server`, when other servers live beside it
+    /// than it was told.
+    pub(crate) fn root_beside(&mut self, server: u32, now: u32) {
+        let Some(beside) = self.root.beside(server, now) else { return };
+        let (mut addresses, mut body) = (Vec::new(), Vec::new());
+        put_addresses(&mut addresses, beside);
+        put_hand(&mut body, &Hand::Beside { addresses: &addresses });
+        for t in &mut self.servers[ix(server)].threads {
+            t.queue.push_back(In::Hand(body.clone()));
+        }
+    }
+
     /// A server's part in evening the share out, at its tick: form 28 to the
     /// thread of a group it wants.
     pub(crate) fn root_evens(&mut self, server: u32, now: u32) {

@@ -105,7 +105,8 @@ pub(super) fn follows(address: &str) -> NodeIn<'_> {
 
 /// The open is answered at the first piece that has all there was, not
 /// before; the app's reader gets what each later piece commits; no copy
-/// speaks here; and health says that each group is read along, and how far.
+/// speaks here; and health says that each group is read along, how far, and
+/// who holds it.
 /// To a client it is open: its check passes, its read is served from the
 /// rows here, and its write and its fresh read are sent to the holder.
 #[test]
@@ -127,7 +128,8 @@ fn n_follow_a_followed_table_is_open_and_goes_on_as_its_holder_does() {
     assert_eq!((f.t.node.copies().count(), f.t.node.held(&x)), (0, Some(1)));
     let read = [0, 1].map(|g| {
         let at = u8::try_from(f.t.node.group(1, g).unwrap().0.applied()).unwrap();
-        [&x[..], &[u8::try_from(g).unwrap(), 0, 3, 0, 0, at, at, 0, 0]].concat()
+        let holder = [&[13][..], B.as_bytes()].concat();
+        [&x[..], &[u8::try_from(g).unwrap(), 0, 3, 0, 0, at, at, 0, 0], &holder].concat()
     });
     assert_eq!(health(&mut f.t, wire::line::health::GROUP), read);
     f.t.client(1);
@@ -139,6 +141,59 @@ fn n_follow_a_followed_table_is_open_and_goes_on_as_its_holder_does() {
     read[1] = wire::flow::FRESH;
     f.t.frame(1, &framed(&read, 1));
     assert_eq!(ends(&f.t, 1), [(7, MOVED, Some(String::from(B)))]);
+    f.t.done();
+}
+
+/// A check's answer names each live server of the folder (form 29), and the
+/// one followed as who leads, for as long as the link to it has not gone
+/// down; once another is followed, that one. Health names the others too.
+#[test]
+fn n_follow_a_check_names_the_folder_s_servers_and_who_holds_each_group() {
+    let (x, rows) = founded();
+    let mut f = Follower::new(x);
+    f.piece(&rows, Ends::Now);
+    f.t.client(1);
+    let mut asks = 1;
+    let mut named = |t: &mut T| {
+        asks += 1;
+        t.step(NodeIn::Frame { link: 1, bytes: &framed(&W { kind: AskKind::Hint, ..w(asks, 0, asks) }.bytes(), 1) });
+        let m = frame::read(&t.out.frames[0].1, frame::CAP).unwrap().messages().next().unwrap();
+        let said = wire::answer::answer(m.flags, m.body, &mut Keys::new()).unwrap();
+        let of = |g: wire::answer::GroupRead<'_>| {
+            let all: Vec<_> = g.members.map(|m| (m.peer, m.address.to_string())).collect();
+            let leads = all.get(usize::from(g.leader)).map(|m| m.1.clone());
+            (all, leads)
+        };
+        let groups: Vec<_> = said.check.unwrap().groups.map(of).collect();
+        assert_eq!(groups[0], groups[1]);
+        groups[0].clone()
+    };
+    let hosts = named(&mut f.t).0;
+    let me = hosts.iter().position(|m| m.1 == MEMBERS[1].address).expect("this server is a member");
+    let (d, e) = ("10.0.0.1:4001", "10.0.0.1:4002");
+    let beside = |t: &mut T, all: &[&str]| {
+        let mut list = Vec::new();
+        tape::put_addresses(&mut list, &all.iter().map(|&a| a.into()).collect::<Vec<_>>());
+        t.step(NodeIn::Hand(Hand::Beside { addresses: &list }));
+    };
+    let among = |others: &[&str]| {
+        let mut all = hosts.clone();
+        all.splice(me..me, others.iter().map(|&a| (hosts[me].0, a.into())));
+        all
+    };
+    beside(&mut f.t, &[d, e]);
+    f.t.step(follows(d));
+    assert_eq!(named(&mut f.t), (among(&[d, e]), Some(d.into())));
+    let text = |a: &str| [&[13][..], a.as_bytes()].concat();
+    assert_eq!(health(&mut f.t, wire::line::health::BESIDE), [text(d), text(e)]);
+    f.t.step(NodeIn::LinkUp { link: 9, hello: &hello_on(name_hash("shop", d), OPTS.disk) });
+    assert_eq!(named(&mut f.t).1, Some(d.into()));
+    f.t.step(NodeIn::LinkDown { link: 9 });
+    assert_eq!(named(&mut f.t).1, None);
+    f.t.step(follows(e));
+    assert_eq!(named(&mut f.t), (among(&[d, e]), Some(e.into())));
+    beside(&mut f.t, &[d]);
+    assert_eq!(named(&mut f.t), (among(&[d]), None), "the one followed is not among those that live any more");
     f.t.done();
 }
 

@@ -522,6 +522,7 @@ impl Inner {
             // The touch first: a slow look never makes this start look hung.
             if let Some(t) = self.tables.get().and_then(Weak::upgrade) {
                 t.look();
+                t.heed();
             }
         });
         Ok(())

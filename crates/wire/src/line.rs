@@ -91,4 +91,6 @@ pub mod health {
     pub const JOURNAL: u8 = 3;
     /// `a machine`, slice 2's draft (spec/HEAL.md 2.1).
     pub const MACHINE: u8 = 5;
+    /// `another server of this folder` (spec/DISK.md 2.14).
+    pub const BESIDE: u8 = 6;
 }

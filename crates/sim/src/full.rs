@@ -675,8 +675,8 @@ pub struct Counters {
     pub restores: u64,
     pub backs: u64,
     /// Under `group`, the hand-offs of each form of kind 23 a Node stepped,
-    /// by the form's number, 1 to 28 (spec/SHELL.md 2.15).
-    pub hands: [u64; 29],
+    /// by the form's number, 1 to 29 (spec/SHELL.md 2.15).
+    pub hands: [u64; 30],
     /// Tables of the directory host its machine's crash ended.
     pub host_ends: u64,
     /// The client links' credit and sockets (`full_credit.rs`).

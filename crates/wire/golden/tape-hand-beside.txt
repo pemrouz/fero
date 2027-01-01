@@ -1,0 +1,7 @@
+= {"form":"tape-event","event":{"kind":"hand","form":"beside","addresses":"0203613a3103613a32"}}
+17                       # SHAPES 10.4 field 1 kind: 23, a hand-off (11.10)
+0a                       # SHAPES 10.4 field 2 length: varint, 10 bytes of body
+1d                       # SHAPES 10.4 body: form u8: 29, the folder's other live servers
+02                       # SHAPES 10.4 body: their count varint, 2
+03 61 3a 31              # SHAPES 10.4 body: the first's address, text: "a:1"
+03 61 3a 32              # SHAPES 10.4 body: the next one's, which rises: "a:2"

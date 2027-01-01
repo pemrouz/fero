@@ -318,7 +318,7 @@ fn a_closed_open_s_word_does_nothing_after_the_reopen() -> Result<(), String> {
         for g in 0..2u16 {
             let group = Group { resource: super::scratch::founded(dir.path(), "orders"), group: g };
             let mut body = Vec::new();
-            put_hand(&mut body, &Hand::Leader { resource, group, term: 1 << 40, leader: 9 });
+            put_hand(&mut body, &Hand::Leader { resource, group, term: 1 << 40, leader: 9, holder: "" });
             s.hand(at[1 - usize::from(g)] as u64, body);
         }
     };
