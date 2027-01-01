@@ -677,6 +677,26 @@ fn n_flow_a_feed_ends_at_its_resource_s_close() {
     t.done();
 }
 
+/// A client's reader of a table that closes here, live or with its picture
+/// still to come, ends `retry`, as it may be open elsewhere, and the
+/// table's rings are let go.
+#[test]
+fn n_flow_a_close_ends_each_client_s_reader_and_lets_the_rings_go() {
+    let mut t = T::dialed(DIALS);
+    t.gain(0, 1);
+    t.gain(1, 1);
+    t.client(3);
+    t.commit(3, &part(0), 1);
+    let ring = |t: &T| [0, 1].map(|group| t.node.flow().ring(GroupNo { res: 1, group }).0);
+    assert!(ring(&t)[0] > 0);
+    t.frame(3, &framed(&[whole(1, 0), whole(2, 1)].concat(), 1));
+    t.take(1 << 16);
+    t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
+    assert_eq!(lost::ends(&t, 3), [(1, RETRY, None), (2, RETRY, None)]);
+    assert_eq!(ring(&t), [0, 0]);
+    t.done();
+}
+
 /// A ring that drops a batch while a reader is fed the log moves the
 /// feed's end to the ring's new first, and owes a `LogFrom` again.
 #[test]

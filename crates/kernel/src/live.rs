@@ -25,7 +25,7 @@ use alloc::vec::Vec;
 use flow::{Ask, Cause, Effect, GroupNo, GroupOpts as FlowOpts, Input as FlowIn, LinkId, Took};
 use rule::rule;
 use wire::batch::Checked;
-use wire::flow::{put_end, At, Places, BACKPRESSURE, DROPPED, MOVED};
+use wire::flow::{put_end, At, Places, BACKPRESSURE, DROPPED, MOVED, RETRY};
 use wire::frame::{self, END, MESSAGE_HEAD, SUB};
 use wire::line::item;
 use wire::num::{ix, ix64, len64, put_varint};
@@ -191,11 +191,11 @@ impl Node {
         }
     }
 
-    /// At a close: the feeds of its groups end, and the pictures held of
-    /// them are let go. `flow`'s groups stay, since `flow` has no input
-    /// that drops one, and so does a picture's subscription, unended
-    /// (server/DESIGN.md 7.2).
-    pub(crate) fn flow_close(&mut self, number: u64) {
+    /// At a close: each remote subscription of it ends `retry`, since
+    /// another server may have the table open; the feeds of its groups and
+    /// the pictures held of them are let go, and `flow` lets the groups go.
+    pub(crate) fn flow_close(&mut self, number: u64, out: &mut NodeOut) {
+        self.subs_over(number, RETRY, None, out);
         self.feeds.retain(|_, f| f.resource != number);
         self.retells.closed(number);
         let flow = &mut self.flow;
@@ -207,6 +207,9 @@ impl Node {
             }
             keep
         });
+        for group in (0..2).map(|g| group_no(number, g)) {
+            self.flow.step(FlowIn::Gone { group }, &mut self.ffx);
+        }
     }
 
     /// `Loaded`, once a life, and once more after an [`unload`], when the

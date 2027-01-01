@@ -241,6 +241,9 @@ pub enum Input<'a> {
     /// A remote link's `SUB`, numbered `sub`, of such a group: it ends with
     /// `code`.
     SubOver { link: LinkId, sub: u64, group: GroupNo, code: u8, to: Option<&'a str> },
+    /// The group is held here no more, its remote subscriptions ended
+    /// (`Over`): its ring and its local ones go, and nothing is told.
+    Gone { group: GroupNo },
 }
 
 /// Counts the counted pins read (client DESIGN 5.5).
@@ -692,6 +695,11 @@ impl Links {
                 }
             }
             Input::SubOver { link, sub, group, code, to } => self.over(link, sub, group, code, to),
+            Input::Gone { group } => {
+                for (link, sub) in self.groups.remove(&group).map(|g| g.members).unwrap_or_default() {
+                    self.drop_sub(link, sub);
+                }
+            }
         }
     }
 

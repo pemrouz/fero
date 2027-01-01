@@ -378,8 +378,9 @@ fn r01_the_forwarded_copy_is_the_client_s_but_fields_1_3_and_4() {
     t.done();
 }
 
+/// What the leader says later would find no resource.
 #[test]
-fn r02_a_close_drops_its_relays_with_no_answer() {
+fn r02_a_close_answers_its_relays_unknown_at_once() {
     let mut t = T::cluster();
     t.peer_leads(0);
     t.member(2, PEER);
@@ -387,7 +388,7 @@ fn r02_a_close_drops_its_relays_with_no_answer() {
     assert_eq!(t.tick(1), []);
     assert_eq!(t.send(1, &[w(7, 0, 1)]), [q(2, 0, 1)]);
     t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
-    assert_eq!(t.sent(), []);
+    assert_eq!(t.sent(), [a(1, 7, UNKNOWN).sent()]);
     assert_eq!(t.tick(5000), [], "a deadline of a relay of a resource closed");
     assert_eq!(t.messages(2, &answer_msg(0, DONE, Some(3), None)), []);
     t.done();

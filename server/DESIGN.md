@@ -234,7 +234,7 @@ A relay entry is a forwarded ask waiting for its answer. It is found by the memb
 
 - The answer ends the entry and goes back on the ask's link. A `moved` keeps the server it names (`route-forward.2`). An answer that finds no entry is dropped.
 - At the deadline the ask is answered `unknown` (`route-forward.3`). A forward made before the life's first `Tick` counts its time from that tick.
-- If the ask's own link is gone, or its resource closed, the entry ends silently.
+- If its resource closes here the ask is answered `unknown` in that step, since no other answer would find it. If its own link is gone, the entry ends silently.
 
 **The leader's link down.** Every ask forwarded on it is answered `unknown` in the same step (`route-forward.3`). The leader may have taken it, so no other answer is true. The client sends a write again under the same number, and the stream table finds the repeat.
 
@@ -676,7 +676,7 @@ At a step's end Node tells `flow` of the step's closes, walks the held pictures,
 
 `Node::faults()` keeps what `flow` could not take, and Node goes on. After a faulty `Applied` the group's subscriptions end `retry`, and it serves no more in this life. After a faulty log read that reader alone ends. The first can happen: a leader applies from its tail's rows, so `flow`'s read is the only check there of the bytes Raft handed back.
 
-A resource's close leaves its two `flow` groups, since `flow` has no input that drops one (7.2). A subscription to them is told nothing and stays until its link ends. A later open gets a new number, so nothing is served wrong.
+At a resource's close each subscription to it ends `retry`, since another server may have the table open, and its two `flow` groups go, their rings with them. A later open gets a new number, so nothing is served wrong.
 
 ### 2.12 `#sessions`: the leader's half
 
@@ -899,7 +899,6 @@ What this page designs is built, but for:
 - **Streams with no lease.** A run's stream and a slot leader's own stream 0 belong to no session, so no lapse ends them (2.12). Which lease binds them, if any? The draft is the lease of the server life that runs them.
 - **A run stream's id is never let go.** The life's client keeps each run's stream id (`#ids`), so a server that runs many calls grows. Closed by [METHODS](../spec/METHODS.md) pick 13.
 - **A run's end held by an own ask its step's tick ended.** A run's end waits for its own asks (`writer-judging.10`), and `finish()` reads the runs before it ticks the life's client. So an own ask that the tick ends, at its deadline, lets the end go only at the next step, which on a quiet server can be long after. Closed when that end asks for a step too.
-- **A closed resource's groups stay in `flow`.** `flow` has no input that drops a group, so its ring stays until the life ends, and its subscribers are told nothing until their links end. Closed by such an input, or by `fero.drop` (SURFACE 2.13).
 - **Two resources in one turn.** `data` hears one commit a resource, so a view over two resources shows the first change before the second. Is that right for an app? Closed with the read surface.
 - **Whether a backed source broke.** `server/backing.ts` reads `broken` and `disposed` off `data`'s node, which its types leave out. Closed by a public field in `data`.
 - **A version past epoch 63.** The backing throws on it, since `data` takes a version as one number (SHAPES question 7). Closed in `data`, before a restore can raise an epoch.

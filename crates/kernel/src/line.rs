@@ -530,14 +530,14 @@ impl Node {
         self.ids.remove(&r.id);
         self.names.remove(&r.name);
         self.opens.held.remove(&r.name);
-        self.relays.closed(number);
+        self.unsaid(|_, e| e.resource == number, out);
         self.leads.retain(|l| l.resource != number);
         self.ups.retain(|_, (n, _)| *n != number);
         self.roots.retain(|_, (n, _)| *n != number);
         self.going.retain(|g| g.0 != number);
         self.checks.closed(number);
         self.fresh_closed(number, out);
-        self.flow_close(number);
+        self.flow_close(number, out);
         self.lapse_closed(number);
         self.sessions_closed(number);
         self.space_closed(number);

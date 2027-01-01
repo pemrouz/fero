@@ -27,6 +27,7 @@ pub const ROWS: Table = &[
     ("log_cursor_gets_batches_whole_in_order", log_cursor_gets_batches_whole_in_order),
     ("batches_before_loaded_join_the_ring", batches_before_loaded_join_the_ring),
     ("end_drops_the_subscription", end_drops_the_subscription),
+    ("a_group_that_goes_leaves_nothing", a_group_that_goes_leaves_nothing),
     ("every_subscriber_gets_each_batch", every_subscriber_gets_each_batch),
     ("records_part_built_once", records_part_built_once),
     ("place_delta_goes_only_where_it_all_fits", place_delta_goes_only_where_it_all_fits),
@@ -411,6 +412,25 @@ fn end_drops_the_subscription() -> Result<(), String> {
     hold(!l.has(L1, 1), "the subscription is gone")?;
     same("frames", frames(&seal(&mut l)), vec![])?;
     same("waiting", l.waiting(L1), 0)
+}
+
+/// A group that is held here no more takes its ring and its local
+/// subscriptions with it, and tells nobody. One of its number begins anew.
+fn a_group_that_goes_leaves_nothing() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    log_sub(&mut l, 1, &[(a, 0)]);
+    apply(&mut l, &u1(1, T));
+    let fx = step(&mut l, Input::Gone { group: G });
+    hold(fx.list.is_empty(), "nobody is told")?;
+    same("the ring", l.ring(G), (0, 0))?;
+    l.group(G, GroupOpts { resource: RES, slots: 4096 }).unwrap();
+    load(&mut l, &[(a, 1)]);
+    let fx = log_sub(&mut l, 1, &[(a, 1)]);
+    same("its number is free, and nothing is owed", batches(&fx), vec![])?;
+    let fx = apply_at(&mut l, &u1(2, T), 1);
+    same("the next", batches(&fx), vec![RingAt { group: G, n: 0 }])
 }
 
 /// `subscribe.6`: each batch goes to every subscriber of its group.

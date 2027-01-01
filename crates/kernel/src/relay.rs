@@ -8,10 +8,10 @@
 //! with it when the client's check passed. A `moved` keeps its `where`
 //! (`route-forward.2`) and is passed back, never forwarded again: the
 //! client sends its next copy itself. An entry whose deadline passes, or
-//! whose leader's link goes down first, is answered `unknown`
-//! (`route-forward.3`), since the leader may have taken the copy. A
-//! server's own ask, from the line, is forwarded as a client's, and its
-//! answer goes back up as a kind 9 item.
+//! whose leader's link goes down or whose resource closes here first, is
+//! answered `unknown` (`route-forward.3`), since the leader may have taken
+//! the copy. A server's own ask, from the line, is forwarded as a
+//! client's, and its answer goes back up as a kind 9 item.
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -63,11 +63,6 @@ impl Relays {
         if self.entries.values().any(|e| !up(e.origin)) {
             self.entries.retain(|_, e| up(e.origin));
         }
-    }
-
-    /// Ends each entry of a resource closed.
-    pub(crate) fn closed(&mut self, resource: u64) {
-        self.entries.retain(|_, e| e.resource != resource);
     }
 
     /// At the first tick of a life, at `now`: each deadline made before it,
@@ -224,8 +219,9 @@ impl Node {
         }
     }
 
-    /// Ends each entry `ends` names, by its member link, with `unknown`.
-    fn unsaid(&mut self, ends: impl Fn(u32, &Relay) -> bool, out: &mut NodeOut) {
+    /// Ends each entry `ends` names, by its member link, with `unknown`: a
+    /// close does those of its resource, whose answer would find it gone.
+    pub(crate) fn unsaid(&mut self, ends: impl Fn(u32, &Relay) -> bool, out: &mut NodeOut) {
         let mut due = Vec::new();
         self.relays.entries.retain(|&(to, _), e| {
             let ends = ends(to, e);
