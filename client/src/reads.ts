@@ -29,7 +29,7 @@ import { type LogRecord } from './codec/record.ts'
 import { slotOfStep, slotOfText } from './codec/slot.ts'
 import { type Parts, versionText } from './codec/version.ts'
 import { type RowKey, type Store, freeze, store as newStore } from './data.ts'
-import { type Places, Positions, type WholeAt, ZERO, atOrPast, cursorText, past, placeIn, withGroup } from './positions.ts'
+import { Positions, type WholeAt, ZERO, atOrPast, cursorText, past, placeIn, withGroup } from './positions.ts'
 import { type Entry, type Folder, type Put, type Taken, Unfoldable, adds, checkKey, commit, deliver, fold, foldIn, partAt, perRun, pictureWrite, runWrite, storedAt, storedText, timeOf, versionNo } from './fold.ts'
 import { type Callback, type LinkArgs, type LinkSource, LiveLink, says } from './connect.ts'
 import { type Ends, type GetOpts, NAMED, PLAIN, answersHere, endsOf, everyRow, keepsRow, leafAt, namedStep, notHeld, rowsObject, valueHere, waitOf, withVersion } from './get.ts'
@@ -39,6 +39,7 @@ import { type Net } from './net.ts'
 import { type Resource } from './opens.ts'
 import { KeptRows } from './kept.ts'
 import { Picture } from './picture.ts'
+import type { LinkAt, Part, Read, Served, Whole } from './served.ts'
 import { type Sub, type Subs } from './subs.ts'
 import { View, shown } from './view.ts'
 
@@ -65,71 +66,6 @@ class Stopped extends Error {
     this.code = code
   }
 }
-
-interface Base {
-  readonly reads: Reads
-  holds: number
-  /** While it lingers, its last link ended: the drop of the timer that ends it (`share.2`). */
-  linger: (() => void) | null
-  ready: boolean
-  readonly links: Set<LiveLink>
-  /** Its count of commits: only `selection.2`'s off form reads it. */
-  commits: number
-  done: boolean
-  /** Its place per slot. */
-  readonly places: Places
-  /**
-   * Per slot, the floor it must reach before it is ready: the highest position this process had
-   * seen there when its rows came, where they came from behind it (2.8).
-   */
-  readonly need: Map<number, Parts>
-}
-
-/** A whole resource's selection. */
-interface Whole extends Base, WholeAt {
-  readonly kind: 'whole'
-  readonly subs: Map<number, Sub>
-  /** The groups whose picture is in. */
-  readonly has: Set<number>
-  /**
-   * The rows that were ahead of its place as their partitions handed over, each with its own place:
-   * the partition applied the records up to there, so none may put the row back (`positions.2`).
-   */
-  readonly left: Map<string, { readonly slot: number, readonly at: Parts }>
-}
-
-/** A partition's selection. */
-interface Part extends Base {
-  readonly kind: 'part'
-  readonly key: string
-  readonly slot: number
-  /** Its slot's group; -1 while the layout is not known (`open.4`). */
-  group: number
-  /** Its own subscription, or null while the whole covers it. */
-  sub: Sub | null
-}
-
-/** A one-time read. */
-interface Read {
-  readonly kind: 'read'
-  readonly reads: Reads
-  /** Its partition, which comes whole. */
-  readonly key: string
-  readonly slot: number
-  /** What it reads there: a row, or in groups a room, its one step; and the path below. */
-  readonly rows: readonly string[]
-  readonly path: readonly Step[]
-  /** Whether it answers `{ value, version }`, and whether its group's leader does (`get.3`). */
-  readonly opts: GetOpts
-  readonly ok: (v: unknown) => void
-  readonly err: (e: unknown) => void
-}
-
-/** A link that is open, and its lens's path. */
-export interface LinkAt { readonly path: readonly Step[], readonly link: LiveLink }
-
-/** What a subscription serves: a selection, or a one-time read. */
-export type Served = Whole | Part | Read
 
 /** What a subscription of this file serves: a log reader's are log.ts's. */
 const selOf = (s: Sub): Served => s.sel as Served

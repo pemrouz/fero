@@ -16,7 +16,7 @@ import { AGAIN_MS, type Net } from './net.ts'
 import { type Resource } from './opens.ts'
 import { type Picture } from './picture.ts'
 import { type Routes } from './route.ts'
-import { type Served } from './reads.ts'
+import type { Served } from './served.ts'
 import { type LogPart } from './log.ts'
 
 /** `out`: its `SUB` went, with no whole picture and no `DELTA` yet. `wait`: for its link's dial or check. */
