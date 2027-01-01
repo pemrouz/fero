@@ -220,10 +220,12 @@ export const call: Command = {
     if (last > depth + 1) throw new Asked(`fero call ${o.name} takes no ${JSON.stringify(words[depth + 2])}`, `Type fero call ${o.name} ${depth === 2 ? '[room] ' : ''}[row] <method> [value]`)
     // Its own deadline ends it (spec/METHODS.md pick 4): a method may take longer than a write.
     const on = (path: number, ...arg: unknown[]): Promise<unknown> => at(o, words.slice(0, path)).call(words[path] as string, arg[0]).catch((e: unknown) => { throw placed(e, o.name, words[path] as string, depth) })
-    const v = last > depth ? await on(depth, valueOf(words[last] as string)) : await on(last).catch((e: unknown) => {
+    const value = valueOf(words[last] as string)
+    // A word that is JSON is a value, and no method's name.
+    const v = last > depth || last > 0 && value !== words[last] ? await on(last - 1, value) : await on(last).catch((e: unknown) => {
       // The last word is no method and the one before it is: the last is its value.
       if (last === 0 || !hasOnly(e, words[last] as string, words[last - 1] as string)) throw e
-      return on(last - 1, valueOf(words[last] as string))
+      return on(last - 1, value)
     })
     say(v === undefined && !ask.json ? `done  ${ask.names.join(' ')}` : valueIn(v, ask.json))
     return 0

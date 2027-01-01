@@ -15,7 +15,7 @@ export const note = (line: string): void => { process.stderr.write(`${line}\n`) 
 
 /** An error's two lines: what went wrong, then what to do next. */
 export const wrong = (what: string, hint: string): void => {
-  note(`fero: ${what.replace(/^fero: /, '')}`)
+  note(`fero: ${flat(what.replace(/^fero: /, ''))}`)
   if (hint !== '') note(`      ${hint}`)
 }
 

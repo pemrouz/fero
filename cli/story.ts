@@ -1,7 +1,8 @@
 // What `fero debug` prints of the debugger's answers (cli/DESIGN.md 2.7; debug/words.ts): the text
 // alone. An entry is called `#3`, as the session has numbered it.
 import type { Step } from '../client/src/codec/change.ts'
-import type { Change, End, Op } from '../debug/tries.ts'
+import type { Ran } from '../debug/calls.ts'
+import type { Change, Did, End, Made, Op } from '../debug/tries.ts'
 import type { Entry, Happened, List, Row, Story } from '../debug/words.ts'
 import { clockOf } from './time.ts'
 import { cut, isObject, lengthOf, shown, table } from './out.ts'
@@ -80,38 +81,43 @@ const since = (recorded: number | null, first: Entry): string[] =>
 /** How wide the list is where no one says, and how much of it how an entry ended may take from what it was. */
 const WIDE = 120, ENDED = 40
 
-/** Entries, one a line; each with what its row has beyond `under`, if any has more. What one asked is cut before how it ended. */
-export const entries = ({ entries: some, recorded }: List, n: Number, under: readonly Step[], width = 0): string[] => {
+/**
+ * Entries, one a line; each with what its row has beyond `under`, if any has more or `room` is kept
+ * for it, in characters. What one asked is cut before how it ended.
+ */
+export const entries = ({ entries: some, recorded }: List, n: Number, under: readonly Step[], width = 0, room = 0): string[] => {
   const [first] = some
   if (first === undefined) return []
   // The lines are numbered in their order; then what they name that is not among them.
   for (const e of some) n(e.at)
-  const more = some.some((e) => e.row.length > under.length)
-  const begin = table(['', '', ...(more ? [''] : [])], some.map((e) => [n(e.at).padStart(3), clockOf(e.time), ...(more ? [e.row.slice(under.length).join(' ')] : [])])).slice(1)
+  const more = room > 0 || some.some((e) => e.row.length > under.length)
+  const begin = table(['', '', ...(more ? [''] : [])], some.map((e) => [n(e.at).padStart(3), clockOf(e.time), ...(more ? [e.row.slice(under.length).join(' ').padEnd(room)] : [])])).slice(1)
   const ends = some.map((e) => ended(e)), widest = (all: readonly string[]): number => all.reduce((w, l) => Math.max(w, lengthOf(l)), 0)
   const most = Math.max(ENDED / 2, (width || WIDE) - widest(begin) - Math.min(ENDED, widest(ends)) - 4)
   const lines = some.map((e, i) => [begin[i], cut([asked(e, under), maker(e, n)].filter((w) => w !== '').join(', '), most), ends[i]])
   return [...since(recorded, first), ...table(['', '', ''], lines, width).slice(1)]
 }
 
+/** What a method on the whole table asked: a line, and one for each change of a batch. */
+const making = (m: Made): readonly [string, ...string[]] => {
+  const how = m.end === null ? 'no answer came' : ending(m)
+  if (m.call !== null) return [`asks ${[...m.row, calling(m.call)].join(' ')}: ${how}`]
+  const [first = 'a write', ...more] = m.changes.map((c) => did(c, []))
+  return more.length === 0 ? [`asks ${first}: ${how}`] : [`asks ${m.changes.length} changes: ${how}`, first, ...more]
+}
+
 /** What happened at a step, and what hangs below it. */
 const happened = (s: Happened, e: Entry, n: Number, server: (address: string | null) => string): readonly [string, ...string[]] => {
-  const changes = (some: readonly Change[], under: readonly Step[]): string[] => some.map((c) => did(c, under))
   switch (s.what) {
     case 'asked': return [`${s.from === 'client' ? 'a client asks' : 'the server\'s own code asks'}${s.copy === 0 ? '' : ', again'}`]
     case 'passed on': return [`passed on by ${server(s.from)}${s.copy === 0 ? '' : ', again'}`]
     case 'try': return [
       `try ${s.n}${s.end === null ? '' : s.end === 'stands' ? ' stands' : s.end === 'clash' ? ' is run again' : ` is ${refused(s, true)}`}`,
       ...s.reads.map((r) => `read ${[...r.row, ...r.path].join(' ')}  ${r.value === undefined ? 'nothing there' : shown(r.value)}`),
-      ...changes(s.changes, e.row),
+      ...s.changes.map((c) => did(c, e.row)),
       ...(s.moved.length === 0 ? [] : [`${s.moved.map(n).join(' and ')} changed what it had read`]),
     ]
-    case 'made': {
-      const how = s.end === null ? 'no answer came' : ending(s)
-      if (s.call !== null) return [`asks ${[...s.row, calling(s.call)].join(' ')}: ${how}`]
-      const [first = 'a write', ...more] = changes(s.changes, [])
-      return more.length === 0 ? [`asks ${first}: ${how}`] : [`asks ${s.changes.length} changes: ${how}`, first, ...more]
-    }
+    case 'made': return making(s)
     case 'ended': return [s.code === null ? `it ends: ${ending(s)}` : `it is ${ending(s)}`]
     case 'logged': return [e.changes.length > 0 ? 'in the log: it stands' : 'in the log: that it was called']
     case 'copied': return ['on its disk too']
@@ -125,13 +131,22 @@ const LACKS = {
   room: 'What it read and wrote on the way is not shown: the recording had no room for all of it.',
 }
 
-/** One entry, step by step, by cause. A time is since the first, by the clock of the step's own server. */
+/**
+ * One entry, step by step, by cause. A time is since the first step that has one, and stands only
+ * beside steps of that one's server, as no two clocks are the same, and never goes back.
+ */
 export const story = ({ entry, steps, lacks }: Story, n: Number, server: (address: string | null) => string): string[] => {
-  const first = steps.find((s) => s.time !== null)?.time ?? entry.time
-  const many = new Set(steps.map((s) => s.server)).size > 1
+  const first = steps.find((s) => s.time !== null), many = new Set(steps.map((s) => s.server)).size > 1
+  let last = 0
+  const timed = (s: Happened): string => {
+    const ms = s.time === null || s.server !== first?.server ? -1 : s.time - (first.time ?? 0)
+    if (ms < last) return ''
+    last = ms
+    return `  ${ms} ms`
+  }
   const lines = steps.flatMap((s) => {
     const [what, ...below] = happened(s, entry, n, server)
-    return [[s.time === null ? '' : `  ${s.time - first} ms`, ...(many ? [server(s.server)] : []), what], ...below.map((b) => ['', ...(many ? [''] : []), `  ${b}`])]
+    return [[timed(s), ...(many ? [server(s.server)] : []), what], ...below.map((b) => ['', ...(many ? [''] : []), `  ${b}`])]
   })
   const by = maker(entry, n)
   return [
@@ -153,5 +168,28 @@ export const rowText = (r: Row, n: Number): string[] => {
     `${nameOf(r)} right after ${n(r.at)}`, is(r.value),
     ...(by.size === 0 ? [] : [[...by].map(([at, fields]) => `${fields.join(' and ')} by ${at}`).join(', ')]),
     `before it: ${is(r.before)}`,
+  ]
+}
+
+/** What a call came to: what it asked and changed, then `end`. */
+const cameTo = (d: Did, under: readonly Step[], end: string | null): string[] =>
+  [...d.made.flatMap((m) => { const [first, ...more] = making(m); return [first, ...more.map((l) => `  ${l}`)] }), ...d.changes.map((c) => did(c, under)), ...(end === null ? [] : [end])]
+
+/** An entry's call run again with the code in `file`. */
+export const ranText = (e: Entry, r: Ran, file: string, n: Number): string[] => {
+  const over = r.then.end !== null, now = r.now ?? r.then
+  const was = over ? ending(r.then) : e.end === 'gone' ? 'its server ended first' : e.end === null ? 'it has not ended yet' : ended(e, true)
+  const both = [['then', cameTo(r.then, e.row, was)], ['now', cameTo(now, e.row, now.end !== null ? ending(now) : r.threw === null ? 'it does not end' : null)]] as const
+  // One that had not ended did all it did then, and is run on.
+  const on = r.same && !over && r.now !== null && r.threw === null
+  const how = !r.same ? 'not the same' : over ? 'the same' : on && now.end !== null ? 'it comes to its end' : 'the same as far as it came'
+  return [
+    `${n(e.at)}  ${asked(e)} on ${nameOf(e)}, again with ${file}: ${how}`,
+    ...(r.same && !on ? [] : table(['', ''], both.flatMap(([when, all]) => all.map((l, i) => [i === 0 ? `  ${when}` : '', l]))).slice(1)),
+    ...(!r.same && both[0][1].join() === both[1][1].join() ? [`The two read the same here. What differs first is ${r.differs}.`] : []),
+    ...(r.threw === null ? [] : ['It threw where nothing caught it, which ends its server:', ...r.threw.split('\n').map((l) => `  ${l}`)]),
+    ...r.lacks.map((k) => `It now reads ${k.join(' ')}, which it did not then. What was there is not known here, so it was told there is nothing.`),
+    ...(r.repeats ? [] : ['Two runs of it differ: it goes by something of its own, such as the clock, a random number or a count, and not by what ctx gives.']),
+    ...(r.reached.length === 0 ? ['No row was changed, and nothing outside was reached.'] : ['No row was changed. It was stopped where it', ...r.reached.map((x) => `  ${x}`)]),
   ]
 }

@@ -34,7 +34,8 @@ export interface Kept extends Beside { readonly text: string, readonly differs: 
 /** How long a child may be busy with no pause, in ms: one that is not says each second that it is there. */
 const LONG = 30_000
 
-const CHILD = fileURLToPath(new URL('./child.ts', import.meta.url))
+/** Beside this file, and named as it is: a package has no `.ts`. */
+const CHILD = fileURLToPath(new URL(`./child${path.extname(new URL(import.meta.url).pathname)}`, import.meta.url))
 
 /** Where a call is: in the text of a file that keeps it, or under a name in a front's tape files. */
 export type From = string | { readonly files: readonly string[], readonly name: Name }

@@ -70,6 +70,9 @@ const called = (c: Words): string => `${c.inside === true ? '' : 'fero '}${c.nam
 /** How a command is typed, whole. */
 export const usage = (c: Words): string => `${called(c)}${c.words === '' ? '' : ` ${c.words}`}`
 
+/** Each flag as it is typed, and what it does. */
+export const flagsOf = (flags: Words['flags'] = {}): [typed: string, about: string][] => Object.entries(flags).map(([k, f]) => [`--${k}${f.value === undefined ? '' : ` ${f.value}`}`, f.about])
+
 /** How many names a command needs, and how many it takes. */
 const room = (words: string): { least: number, most: number } => {
   const all = words.split(' ').filter((w) => w !== '')

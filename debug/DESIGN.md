@@ -64,13 +64,17 @@ orders o12 at v12
 
 ```
 > run 4
-pay, run again: the same. It read, wrote and answered what it did then.
+#4  pay() on orders o12, again with server.ts: the same
+No row was changed, and nothing outside was reached.
 
-> run 4 --with ./app.ts
-pay, run again with ./app.ts: different
-  then   orders o12 paid true
-  now    orders o12 paid true, points 4
-Nothing was written, and nothing outside was reached.
+> run 4 --with app.ts
+#4  pay() on orders o12, again with app.ts: not the same
+  then  set paid true
+        done
+  now   set paid true
+        set points 4
+        done
+No row was changed, and nothing outside was reached.
 ```
 
 `run pay --with ./app.ts` runs every recorded `pay`, and lists only those that differ.
@@ -320,7 +324,7 @@ The bars are fixed here, before the code.
 
 1. **D1, one library.** `debug/` with the folder source: the list with no replay, a story, a row; the early tool's tests kept. *Built.*
 2. **D2, calls.** A call cut out of a recording, run again, saved; changed code; nothing outside. *Built.*
-3. **D3, the command.** Its answers, in this folder: `list`, `show`, `row`. `run`, `save`, `watch`, for a folder and a saved call. *Built.* Its words and text, in `cli/`. *`list`, `show` and `row` are built.*
+3. **D3, the command.** Its answers, in this folder: `list`, `show`, `row`. `run`, `save`, `watch`, for a folder and a saved call. *Built.* Its words and text, in `cli/`. *All but `save` are built.*
 4. **D4, a long life.** RECORDER 2.13 step 4: a replay from a restart point. A call needs none.
 5. **D5, far away.** With the network stage.
 

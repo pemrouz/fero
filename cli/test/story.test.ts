@@ -1,9 +1,10 @@
 // What `fero debug` prints (cli/DESIGN.md 2.7), over answers written by hand: no run, no recording.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import type { Change, Op } from '../../debug/tries.ts'
+import type { Ran } from '../../debug/calls.ts'
+import type { Change, Did, Op } from '../../debug/tries.ts'
 import type { Entry, Happened } from '../../debug/words.ts'
-import { entries, rowText, story } from '../story.ts'
+import { entries, ranText, rowText, story } from '../story.ts'
 
 const T = new Date().setHours(14, 31, 40, 0)
 const change = (c: Partial<Change>): Change => ({ row: ['o-1'], type: 'update', path: [], value: undefined, op: null, version: '1', ...c })
@@ -95,7 +96,7 @@ test('a call step by step: what it read, what ran it again, and what it answered
     { what: 'try', n: 1, server: '1', time: null, reads: [read(3)], changes: [], end: 'clash', code: null, reason: null, moved: [TOO_MANY.at] },
     { what: 'try', n: 2, server: '1', time: null, reads: [read(2)], changes: SOLD.changes, end: 'stands', code: null, reason: null, moved: [] },
     { what: 'ended', server: '1', time: time + 3, ...none, returned: { left: 1 } },
-    { what: 'logged', term: 1, server: '1', time: time + 4 },
+    { what: 'logged', term: 1, server: '1', time: time + 1 },
   ]
   const told = [
     '#1  sell(1) on orders o-1 at 14:31:41, done',
@@ -107,18 +108,18 @@ test('a call step by step: what it read, what ran it again, and what it answered
     '          read o-1 qty  2',
     '          set qty 1',
     '  3 ms  it ends: done, returned { "left": 1 }',
-    '  4 ms  in the log: it stands',
+    '        in the log: it stands',
   ]
   assert.deepEqual(story({ entry: SOLD, steps, lacks: null }, numbers(SOLD.at, TOO_MANY.at), server), told)
   const short = story({ entry: SOLD, steps: steps.filter((s) => s.what !== 'try'), lacks: 'start' }, numbers(), server)
   assert.equal(short.at(-1), 'What it read and wrote on the way is not shown: the recording from when it began has gone.')
 })
 
-test('steps of more than one server name it, each by its own clock, and a refusal says why in full', () => {
+test('steps of more than one server name it, a time is by one clock alone, and a refusal says why in full', () => {
   const e = entry(2, { call: sell(5), end: 'refused', code: 'rule-timeout', reason: 'it waits' }), why = { code: 'rule-timeout', reason: 'it waits' }
   const steps: Happened[] = [
     { what: 'asked', from: 'client', copy: 1, server: '2', time: e.time },
-    { what: 'passed on', from: '2', copy: 0, server: '1', time: e.time + 1 },
+    { what: 'passed on', from: '2', copy: 0, server: '1', time: e.time - 1 },
     { what: 'try', n: 1, server: '1', time: null, reads: [{ row: ['o-9'], path: [], value: undefined, version: null }], changes: [], end: 'refused', ...why, moved: [] },
     { what: 'logged', term: 1, server: '1', time: e.time + 2 },
     { what: 'copied', server: '2', time: null },
@@ -127,10 +128,10 @@ test('steps of more than one server name it, each by its own clock, and a refusa
   assert.deepEqual(story({ entry: e, steps, lacks: null }, numbers(), server), [
     '#1  sell(5) on orders o-1 at 14:31:42, refused: rule-timeout (it waits)',
     '  0 ms  server 2  a client asks, again',
-    '  1 ms  server 1  passed on by server 2',
+    '        server 1  passed on by server 2',
     '        server 1  try 1 is refused: rule-timeout (it waits)',
     '                    read o-9  nothing there',
-    '  2 ms  server 1  in the log: that it was called',
+    '        server 1  in the log: that it was called',
     '        server 2  on its disk too',
     '  2 ms  server 2  told it is refused: rule-timeout (it waits)',
   ])
@@ -172,4 +173,45 @@ test('a row right after an entry, with the entry each field is from', () => {
   const n = numbers('orders/0/0.0', SOLD.at)
   assert.deepEqual(rowText(row, n), ['orders o-1 right after #2', '{ "item": "tea", "qty": 1 }', 'item by #1, qty by #2', 'before it: no row'])
   assert.deepEqual(rowText({ ...row, value: undefined, before: 3, fields: {} }, n), ['orders o-1 right after #2', 'no row', 'before it: 3'])
+})
+
+test('a call run again says what it did then and does now, and nothing twice', () => {
+  const did = (d: Partial<Did>): Did => ({ changes: [], made: [], code: null, reason: null, returned: undefined, end: d.code === undefined ? 'done' : 'refused', ...d })
+  const ran = (r: Partial<Ran>): Ran => ({ same: true, differs: null, then: did({}), now: null, repeats: true, lacks: [], reached: [], threw: null, printed: '', ...r })
+  const again = (e: Entry, r: Partial<Ran>): string[] => ranText(e, ran(r), 'server.ts', numbers()), SAFE = 'No row was changed, and nothing outside was reached.'
+  const no = did({ code: 'threw', reason: 'only 1 left' }), sold = did({ changes: [change({ path: ['qty'], value: -4 })], returned: { left: -4 } })
+  assert.deepEqual(again(TOO_MANY, { then: no }), ['#1  sell(5) on orders o-1, again with server.ts: the same', SAFE])
+  assert.deepEqual(again(TOO_MANY, { same: false, differs: 'question 1: its end', then: no, now: sold }), [
+    '#1  sell(5) on orders o-1, again with server.ts: not the same',
+    '  then  refused: only 1 left',
+    '  now   set qty -4',
+    '        done, returned { "left": -4 }',
+    SAFE,
+  ])
+  assert.deepEqual(again(TOO_MANY, { same: false, differs: 'question 1: its write 1', then: no, now: no }).slice(1), [
+    '  then  refused: only 1 left', '  now   refused: only 1 left', 'The two read the same here. What differs first is question 1: its write 1.', SAFE,
+  ])
+
+  // What its code did beside its call.
+  assert.deepEqual(again(SOLD, { lacks: [['o-9', 'qty']], repeats: false, reached: ['connects to api.example.com:443'] }).slice(1), [
+    'It now reads o-9 qty, which it did not then. What was there is not known here, so it was told there is nothing.',
+    'Two runs of it differ: it goes by something of its own, such as the clock, a random number or a count, and not by what ctx gives.',
+    'No row was changed. It was stopped where it', '  connects to api.example.com:443',
+  ])
+
+  // A call that ended its server came to no end then, and comes to one once it is mended.
+  const fatal = entry(3, { row: [], call: { method: 'pack', arg: undefined }, end: 'gone' }), asks = { ...did({}), row: ['o-1'], call: sell(1), end: 'done' as const }
+  const threw = 'Error: boom\n    at server.ts:3:9', none = did({ end: null }), head = '#1  pack() on orders, again with server.ts:'
+  assert.deepEqual(again(fatal, { then: none, now: did({ made: [asks], end: null }), threw }), [
+    `${head} the same as far as it came`, 'It threw where nothing caught it, which ends its server:', '  Error: boom', '      at server.ts:3:9', SAFE,
+  ])
+  const sells = ['  now   asks o-1 sell(1): done', '        done, returned 1', SAFE]
+  assert.deepEqual(again(fatal, { then: none, now: did({ made: [asks], returned: 1 }) }), [`${head} it comes to its end`, '  then  its server ended first', ...sells])
+  // So did one that is still under way; and code that waits for what never comes has no end now.
+  const waits = { ...fatal, end: null }
+  assert.deepEqual(again(waits, { then: none, now: did({ made: [asks], returned: 1 }) }).slice(1), ['  then  it has not ended yet', ...sells])
+  assert.deepEqual(again(waits, { then: none, now: none }), [`${head} the same as far as it came`, '  then  it has not ended yet', '  now   it does not end', SAFE])
+  assert.deepEqual(again(SOLD, { same: false, then: did({ returned: 1 }), now: none }).slice(1, 3), ['  then  done, returned 1', '  now   it does not end'])
+  // New code that throws so comes to no end now.
+  assert.deepEqual(again(SOLD, { same: false, then: did({ returned: 1 }), now: did({ made: [asks], end: null }), threw }).slice(1, 4), ['  then  done, returned 1', '  now   asks o-1 sell(1): done', 'It threw where nothing caught it, which ends its server:'])
 })

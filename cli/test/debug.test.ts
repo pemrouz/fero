@@ -3,6 +3,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { List, Story } from '../../debug/words.ts'
 import { spawn } from 'node:child_process'
+import type { Ran } from '../../debug/calls.ts'
+import { until } from '../../server/test/real.ts'
 import { ENTRY, FERO, project } from './project.ts'
 
 const SERVER = `import { fero } from ${ENTRY}
@@ -14,6 +16,7 @@ await fero('orders', { server: true, methods: {
     await ctx.at.qty.set(qty - n)
     return { left: qty - n }
   } },
+  each: async (rows, ctx) => { for (const row of rows) await ctx.data[row].sell(1) },
 } })
 await fero('stock', { server: true })
 `
@@ -70,6 +73,50 @@ test('a row\'s changes are read from the run\'s folder, while it is up and after
   await says(['orders', 'o-1', '--do', 'show'], 'show needs more words', 'Type show <number>')
 })
 
+test('a call is run again with the code as it is now, and a watch tells each entry once it has ended', { timeout: 60_000 }, async (t) => {
+  const { fero, run, write, start } = await project(t)
+  for (const file of ['server.ts', 'app.ts']) write(file, SERVER)
+  const up = run('app.ts')
+  await fero('call', 'orders', 'o-1', 'fill', '2')
+  await fero('call', 'orders', 'o-1', 'sell', '5')
+  const again = async (...words: string[]): Promise<(string | number | null)[]> => {
+    const { code, out, err } = await fero('debug', 'orders', 'o-1', '--do', ...words)
+    return [code, out, err]
+  }
+  const SAFE = 'No row was changed, and nothing outside was reached.'
+  assert.deepEqual(await again('run 2'), [0, `#2  sell(5) on orders o-1, again with app.ts: the same\n${SAFE}`, ''], 'the file of the run that is up')
+  write('mended.ts', SERVER.replace('qty < n', 'qty < n && n < 5'))
+  const MENDED = `#2  sell(5) on orders o-1, again with mended.ts: not the same
+  then  refused: only 2 left
+  now   set qty -3
+        done, returned { "left": -3 }
+${SAFE}`
+  assert.deepEqual(await again('run 2 --with ./mended.ts'), [0, MENDED, ''])
+  const ran = JSON.parse((await fero('debug', 'orders', 'o-1', '--json', '--do', 'run 2 --with mended.ts')).out) as Ran
+  assert.deepEqual([ran.same, ran.then.reason, ran.now?.returned], [false, 'only 2 left', { left: -3 }])
+  assert.equal((await fero('get', 'orders', 'o-1', '--json')).out, '{"item":"tea","qty":2}')
+
+  // One line for each thing asked: a value that is JSON is not tried as a method's name first.
+  const watch = start([FERO, 'debug', 'orders', '--do', 'watch done'])
+  await until('it watches', () => watch.err.includes('watching orders; Ctrl-C stops it'))
+  await fero('call', 'orders', 'each', '["o-1"]')
+  await fero('call', 'orders', 'o-1', 'sell', '7')
+  await fero('call', 'orders', 'o-1', 'fill', '9')
+  await until('the last', () => watch.out.some((l) => l.includes('fill(9)')))
+  watch.child.kill('SIGINT')
+  assert.deepEqual([await watch.code, timeless(watch.out.join('\n'))], [0, [' #3  each(["o-1"])  done', ' #4  o-1  sell(1), by #3  done', ' #5  o-1  fill(9)  done']])
+
+  up.child.kill('SIGINT')
+  await up.code
+  assert.match((await again('run 2'))[1] as string, /again with server\.ts: the same\n/, 'the main file of package.json, once the run has ended')
+  write('stock.ts', SERVER.replaceAll("'orders'", "'shop'"))
+  write('broken.ts', 'throw new Error(\'no \\x1b[31mred\\nhere\')\n')
+  const NEEDS = '\n      Name the file your server starts from, as in run 3 --with server.ts.'
+  assert.deepEqual(await again('run 2 --with stock.ts'), [1, '', `fero: stock.ts opens no server of orders; it opened shop, stock${NEEDS}`])
+  assert.deepEqual(await again('run 2 --with broken.ts'), [1, '', 'fero: broken.ts threw before it opened orders: no  [31mred here\n      Mend it, or name another file with --with.'])
+  assert.deepEqual(await again('run 2 --with none.ts'), [2, '', `fero: there is no file none.ts${NEEDS}`])
+})
+
 /** A process that takes its pipes for a terminal. */
 const TERMINAL = 'data:text/javascript,process.stdin.isTTY=process.stdout.isTTY=true'
 
@@ -83,19 +130,19 @@ test('at a keyboard it takes words until Ctrl-D, and goes on after a wrong one',
   for (const s of [child.stdout, child.stderr]) s.setEncoding('utf8').on('data', (d: string) => { out += d })
   const ended = new Promise((resolve) => { child.once('close', resolve) })
   t.after(() => { child.kill('SIGKILL') })
-  const until = async (words: string, from = 0): Promise<void> => {
+  const says = async (words: string, from = 0): Promise<void> => {
     for (const late = Date.now() + 10_000; !out.slice(from).includes(words);) {
       if (Date.now() > late) assert.fail(`no ${words} after ${JSON.stringify(out.slice(from))}`)
       await new Promise((resolve) => { setTimeout(resolve, 20) })
     }
   }
   /** Types a line, and waits for what it says. */
-  const type = async (line: string, says: string): Promise<void> => {
+  const type = async (line: string, words: string): Promise<void> => {
     const from = out.length
     child.stdin.write(`${line}\r`)
-    await until(says, from)
+    await says(words, from)
   }
-  await until('> ')
+  await says('> ')
   await type('shwo 1', 'Did you mean show?')
   await type('show 7', 'there is no 7')
   await type('row 1', 'before it: no row')
@@ -106,6 +153,16 @@ test('at a keyboard it takes words until Ctrl-D, and goes on after a wrong one',
   await type('list', '#2')
   await type('show 2', 'it is refused: only 2 left')
   await type('help', 'Ctrl-D ends it.')
+  await type('watch', 'watching orders o-1; enter stops it')
+  const watched = out.length
+  await fero('call', 'orders', 'o-1', 'sell', '6', '--as', 'try')
+  await says('#3', watched)
+  await type('', '> ')
+  await type('show 3', '#3  sell(6)')
+  await type('watch', 'enter stops it')
+  await type('row 1', 'before it: no row')
+  await type('run 1 --with="none of it.ts"', 'there is no file none of it.ts')
+  await type('watch', 'enter stops it')
   child.stdin.end('\x04')
   assert.equal(await ended, 0, out)
   assert.ok(out.endsWith('\n'), 'and the shell has a line of its own')
@@ -113,5 +170,5 @@ test('at a keyboard it takes words until Ctrl-D, and goes on after a wrong one',
   // The one run there was is read, whatever its name.
   up.child.kill('SIGINT')
   await up.code
-  assert.deepEqual(timeless((await fero('debug', 'orders', 'o-1')).out), [' #1  fill(2)  done', ' #2  sell(5)  refused: only 2 left'])
+  assert.deepEqual(timeless((await fero('debug', 'orders', 'o-1')).out), [' #1  fill(2)  done', ' #2  sell(5)  refused: only 2 left', ' #3  sell(6)  refused: only 2 left'])
 })
