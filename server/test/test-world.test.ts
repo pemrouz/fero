@@ -390,6 +390,31 @@ seeds('T16: a client holds on while its resource is closed: its write and its li
   assert.equal(seen.at(-1), 2)
 })
 
+seeds('T22: a table removed ends for who has it open, and its name is made again with no rows of it, in this server and the next', async () => {
+  const world = begin({ rows: { prices: PRICES } })
+  const [server, client] = await both('prices')
+  await fero('stock', { server: true }).then((s: any) => s.set(['a'], 1))
+  const told: string[] = []
+  client.data.tea.connect(() => {}).closed.catch((e: FeroError) => told.push(`${e.code}: ${e.message}`))
+  await client.data.tea.cents.set(320)
+  await world.advance(0)
+  await fero.drop('prices')
+  await world.advance(0)
+  assert.deepEqual(told, ['closed: fero: closed (refused): its table was removed'])
+  for (const f of [server, client]) assert.equal((await refusal((async () => f.set(['tea', 'cents'], 1))())).code, 'closed')
+  // A name that is not there is removed as a row that is not there is.
+  await fero.drop('prices')
+  const [again, reader] = await both('prices')
+  assert.deepEqual([again.data.get(), await reader.data.tea.get()], [{}, undefined])
+  await reader.data.milk.set({ cents: 90 })
+  // Every server of the app's closes, and the next one begins from what the world kept.
+  await again.close()
+  await (await fero('stock', { server: true }) as any).close()
+  const [next] = await both('prices')
+  assert.deepEqual(next.data.get(), { milk: { cents: 90 } })
+  assert.equal(at(), 0)
+})
+
 test('T12: an app that leans on order across partitions fails under the shuffle, and never without (world.3)', async () => {
   const doc = keyIn(0, 'doc'), latest = keyIn(1, 'latest')
   const add = async (server: any): Promise<void> => { await server.set([doc], 'its text'); await server.set([latest], doc) }

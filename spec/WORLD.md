@@ -126,6 +126,7 @@ In `server/test/test-world.test.ts` unless said. Each is red with the piece it n
 - **T19** `rows` that is no object of objects throws `config` and names what it is. A row that holds a function refuses the open of its name alone, and another name opens.
 - **T20** A resource with its rows in groups: a link on a room, on the whole and on one row, a row's `ttl`, a room's method and a room emptied, each as live, over the seeds.
 - **T21** Rooms a world begins with: a client that says `rows: 'grouped'`, with no server, finds each row; so does a server, its methods on top. A room that is no object refuses the open of its name.
+- **T22** `fero.drop(name)` of a name the world began with rows for: a link on it ends `closed`, a later write is refused so, and a second drop resolves. Opened again the name has none of its old rows, and the next server finds only what was written since.
 
 **The speed lines**, read alone on a quiet box and judged on the owner's laptop:
 - TEST-01's: a fresh world, an open, a method's call, ten writes and the close, at most 5 ms at the 99th percentile of 200, the first 20 left out.
