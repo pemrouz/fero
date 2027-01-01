@@ -459,6 +459,8 @@ export class ServerApp {
       ...(this.#solo ? { server: true, listen: false } : { server: true }),
       ...(name === OWN && this.methods !== null ? { methods: this.#table() } : {}),
       ...(this.#checks ? { check: worldCheck } : {}),
+      // The Rust stand-in's rows have keys of two steps.
+      ...(this.#sessions ? {} : { rows: 'grouped' as const }),
     }
     fero(name, opts).then((h) => {
       if ((h as ServerOpened).name !== name) this.fault ??= `monitor: open: server ${this.at}: ${name} resolved with a handle of ${(h as ServerOpened).name}`
