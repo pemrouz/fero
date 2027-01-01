@@ -307,6 +307,7 @@ const run = async (seed: number): Promise<void> => {
     const from = was.step(one([0, -steps, on.length]))
     same((await read(s, log, lens, from.cursor, undefined, grouped)).value, from.value, `${what}: from its cursor`)
     same(was.value, value(asked), `${what}: still`)
+    assert.deepEqual(s.faults, [], what)
   }
 }
 

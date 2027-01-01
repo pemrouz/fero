@@ -125,7 +125,9 @@ class Span {
     // so what this commit changed, is not known. A room's begins with the log, where nothing was.
     const first = !this.#opened && before && !this.#room
     this.#opened = true
-    const diff = this.#path.length === 0 ? fold(this.#folder, runWrite(this.#folder.store, taken)) : this.#below(taken, first)
+    // Its own records ahead of the whole one are on a row that is not known, and leave nothing.
+    const known = first ? taken.slice(Math.max(taken.findIndex((t) => t.change.path.length === 0), 0)) : taken
+    const diff = this.#path.length === 0 ? fold(this.#folder, runWrite(this.#folder.store, known)) : this.#below(known, first)
     if (diff === null) return
     if (first) this.least = 1
     const { res } = this, slot = this.#slot
