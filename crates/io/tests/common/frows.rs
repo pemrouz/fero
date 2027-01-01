@@ -41,6 +41,10 @@ pub const FOLLOWER_ROWS: &[(&str, TableRow)] = &[
     ("a_line_not_whole_is_not_there_yet", a_line_not_whole_is_not_there_yet),
     ("lines_read_under_a_hold_that_fell_are_not_given", lines_read_under_a_hold_that_fell_are_not_given),
     ("a_hold_with_no_start_yet_is_not_followed", a_hold_with_no_start_yet_is_not_followed),
+    (
+        "a_follower_goes_to_the_next_holder_with_no_line_to_read",
+        a_follower_goes_to_the_next_holder_with_no_line_to_read,
+    ),
     ("lines_whose_look_fails_are_not_given", lines_whose_look_fails_are_not_given),
     ("another_table_in_the_folder_ends_the_restore", another_table_in_the_folder_ends_the_restore),
     ("a_take_ends_the_restore_with_the_lines_not_yet_given", a_take_ends_the_restore_with_the_lines_not_yet_given),
@@ -443,6 +447,33 @@ fn a_hold_with_no_start_yet_is_not_followed() -> Result<(), String> {
     f.gives(&all, Ends::Now)?;
     held.go();
     Ok(())
+}
+
+/// A holder dies and another start takes the table, which writes nothing yet:
+/// as soon as this one's take finds that, the follower goes on under the new
+/// holder, with no line to read and no poll due, so asks go there.
+fn a_follower_goes_to_the_next_holder_with_no_line_to_read() -> Result<(), String> {
+    let mut m = Machine::new();
+    let mut a = Holder::start(&mut m, 0, JD)?;
+    let mut all = a.rows.entries(G0, 4, 100);
+    all.extend(a.rows.entries(G1, 2, 100));
+    a.writes(&all)?;
+    let mut f = Follower::start(&mut m, JD)?;
+    f.asks()?;
+    f.gives(&all, Ends::Now)?;
+    // The next start takes the table, not the follower.
+    let held = f.d.pause(&[Op::HardLink], "hold-*");
+    a.dies(&m);
+    let b = Holder::start(&mut m, 2, JD)?;
+    held.go();
+    let end = Instant::now() + Duration::from_secs(5);
+    while f.got.iter().any(|got| got.follows.len() < 2) {
+        check!(Instant::now() < end, "it follows {:?}", f.got.each_ref().map(|got| &got.follows));
+        f.turn(false)?;
+        thread::sleep(Duration::from_millis(1));
+    }
+    drop(b);
+    f.gives(&all, Ends::Now)
 }
 
 /// A look that the disk fails is no look: what was read before it is not

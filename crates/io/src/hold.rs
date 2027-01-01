@@ -211,6 +211,8 @@ pub struct Taken {
 /// What a take waits for.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Waits {
+    /// The number of the live holder's hold; 0 where none was met.
+    pub hold: u64,
     /// The live holder's address; empty when it waits for room on the disk.
     pub address: String,
     /// The table's id, when this start can follow the holder (DISK 2.13):
@@ -439,7 +441,7 @@ impl Takes {
             }
             if whole && g > 0 && made.is_empty() {
                 // Who holds group 0 takes this one.
-                let w = self.holder(table, 0).map(|h| Waits { address: h.address, follows: None });
+                let w = self.holder(table, 0).map(|h| Waits { address: h.address, ..Waits::default() });
                 (says.waiting)(g, Some(w.unwrap_or_default()));
                 followed = false;
                 continue;
@@ -575,7 +577,7 @@ impl Takes {
                         let follows = s.and_then(|_| self.kept(table).ok()?);
                         let followed = follows.is_some();
                         pace.held(g);
-                        (says.waiting)(g, Some(Waits { address, follows }));
+                        (says.waiting)(g, Some(Waits { hold: n, address, follows }));
                         return Ok(Tried::Waits(followed));
                     }
                     Judged::Live(_) | Judged::Gone => {}

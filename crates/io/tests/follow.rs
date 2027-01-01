@@ -71,6 +71,11 @@ fn a_hold_with_no_start_yet_is_not_followed() {
 }
 
 #[test]
+fn a_follower_goes_to_the_next_holder_with_no_line_to_read() {
+    row("a_follower_goes_to_the_next_holder_with_no_line_to_read");
+}
+
+#[test]
 fn lines_whose_look_fails_are_not_given() {
     row("lines_whose_look_fails_are_not_given");
 }

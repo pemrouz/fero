@@ -112,6 +112,9 @@ struct Follow {
 /// The hold a group is followed under.
 #[derive(Debug)]
 struct At {
+    /// Its number.
+    hold: u64,
+    /// Its holder's word.
     word: u64,
     /// The first of its holder's lines the tail gives it.
     from: u64,
@@ -135,8 +138,8 @@ pub struct Turn {
 
 /// A group followed, as its take left it.
 enum Now {
-    /// Another start's, or nobody's.
-    Theirs,
+    /// Another start's, under the hold of this number, or nobody's.
+    Theirs(u64),
     /// This start's, its log still to be read; or not looked at yet.
     Comes,
     Ours(Arc<Held>),
@@ -244,7 +247,7 @@ impl Follower {
         }
         let files: io::Result<Vec<_>> = lines.iter().map(|r| by_file(takes, r)).collect();
         f.files = files?.into_iter().flatten().collect();
-        f.at = Some(At { word, from, eye: s.eye, told: false });
+        f.at = Some(At { hold: s.start.hold, word, from, eye: s.eye, told: false });
         Ok(true)
     }
 
@@ -275,7 +278,7 @@ impl Follower {
             }
             let state = t.with(&f.name, f.group(), |t| match t {
                 Table::Taking(None) => Now::Comes,
-                Table::Taking(_) => Now::Theirs,
+                Table::Taking(Some(w)) => Now::Theirs(w.hold),
                 Table::Held(h) => Now::Ours(Arc::clone(h)),
                 Table::Lost => Now::Gone(false),
                 Table::Broken(_) => Now::Gone(true),
@@ -289,11 +292,18 @@ impl Follower {
                     }
                     Ok(true)
                 }
-                Now::Theirs if f.at.is_some() => Ok(true),
-                Now::Theirs => match takes.standing(&f.name, f.group()) {
-                    Ok(Some(s)) => self.stand(&mut f, takes, s, &mut reads),
-                    none => none.map(|_| true),
-                },
+                Now::Theirs(met) => {
+                    // Its take met a later hold, so this one fell: the next
+                    // holder is known before it writes a line.
+                    if f.at.as_ref().is_some_and(|at| at.hold < met) {
+                        f.fell();
+                    }
+                    let next = || takes.standing(&f.name, f.group());
+                    match if f.at.is_none() { next() } else { Ok(None) } {
+                        Ok(Some(s)) => self.stand(&mut f, takes, s, &mut reads),
+                        none => none.map(|_| true),
+                    }
+                }
                 Now::Ours(h) => match f.held(takes, &h, &mut reads, cap) {
                     Ok(Some(steps)) => {
                         self.out.steps.push((group, steps));
