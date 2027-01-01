@@ -120,7 +120,7 @@ Each inside word has one JSON answer, and the text is drawn from it. The studio 
 |---|---|---|---|
 | the log | what was decided, and the row at any point | every write | as long as the resource's history |
 | the recording | who asked, when, through which servers, what each call read and was told | 0.4 to 3 times the log's, 3 to 6 times less once compressed | a window: hours |
-| a saved call | what this one call did, and what it does with other code | about 1 KB | as long as you like |
+| a saved call | what this one call did, and what it does with other code | mostly under 1 KB | as long as you like |
 
 The first two a server writes for its own safety and replay; a saved call is cut out of them. **The debugger costs a server nothing**: it only reads what is there.
 
@@ -224,11 +224,42 @@ What one turn told a call reaches it together, since a handler that waits for tw
 
 ### 2.5 A saved call
 
-A text file, JSON a person can read: the method, its row and argument; in order, what it did and was told; and the rows it read. It holds no key of the server, no address, no other call, and no row the call did not read. Once a server records which code it runs, the file names that too.
+A text file, JSON that a person can read and change: the call, and then what its handler did, in order, each thing with what came of it. It holds no key of the server, no address, no other call, and no row the call did not read.
 
-It is kept **plain**: the handler's own acts, without what its client added to send them (the copies of an ask, their numbers, where each one went), so a file still runs when a later fero sends the same in another way. A field that is as usual is left out: of the test world's calls, half are under 0.5 KB and nine in ten under 2 KB. To know that it runs the same, `save` runs it, in the same kind of process as 2.4's; where the plain form does not, it keeps the call whole. **With code that has changed**, which is how a mended bug becomes a test, a call on a row is kept as well: it was told each thing it read. One on the whole table is not, since which of its server's reads were its own shows only as the code it ran with reads them again. A file says its form, and a fero that does not know it says so.
+```json
+{
+  "fero": "a saved call",
+  "form": 1,
+  "table": "orders",
+  "row": ["o-1"],
+  "method": "sell",
+  "arg": 5,
+  "time": "2027-01-01T18:20:04.312Z",
+  "steps": [
+    { "read": ["o-1"], "value": { "item": "tea", "left": 2 }, "version": "14" },
+    { "threw": "only 2 left" }
+  ]
+}
+```
 
-`save` prints every value the file holds, by name: a field's own, `arg` or `value` for one that is no field, and `row` for a step of a row's key. `--hide <name>` puts a stand-in in place of each value under that name, wherever the call has it, and runs the call again; if it then does something else, it says so, since the value matters to the bug. A stand-in is of the same kind, and a text's is as long, with its letters, digits and signs where they were, so what the handler checks still holds: a card `4242-4242` becomes `0000-0000`. Two values hidden stay two. A text or a number of four characters or more is hidden inside other texts too; what the handler worked out from a hidden value in some other way is in the printed list. A true or false has no stand-in.
+A **step** ([file.ts](file.ts)) is what the handler did in one go, before it waited for an answer: one act, or a list of them.
+
+| An act | What came of it, beside it |
+|---|---|
+| `read`: a row, and the `path` in it | its `value`, or `none`; the row's `version`, or `own` where the call wrote it first. Past the last thing there, what it `reaches` and the steps `left`. Of a partition or the table, its `rows` |
+| `set`, `insert`, `remove`: a row, with the `path`, the `value`, and the `op`, `if` or `ttl` it was asked with | the `version` it left, where the write is no part of a method on a row, which has one for all; what an op came to, its `result`; or the code it was `refused` with, and the `current` version, the rest of its batch `dropped` with it |
+| `batch`: its writes | as of a write, each its own |
+| `call`: a row, the `method` and its `arg` | what it `returned`, or `threw` |
+| `check`: a row the table's check is asked about | the row as it was `found`, and as the call `leaves` it |
+| `returned`, `done`, `threw` or `refused`: its end | |
+
+`clash` says another write came between, so the handler began again; `unanswered`, that its server told it no more. A method on the whole table may do other things while it waits, so there a step is what it did once it was told something. Where that was not the answer to the step before, an ask has its number, `ask`, and the step that had the answer names it, `answer`; `ms` is when, from the call's start; and `waited` is a read that waited for its value to come. `given` has the times and ids the handler took from `ctx`. A `row` is there for a method on a row, a `path` for one below it, and `rows` for a resource of two levels. What JSON has no word for is an object of one key: `{ "$undefined": true }`, `$int`, `$number`, `$bytes`.
+
+The file has the handler's own acts alone, and none of what fero did to carry them: a question asked again for want of room, the copies of an ask, their numbers, where each one went. So it still runs when a later fero sends the same in another way, and it is small: of the test world's calls half are under 0.25 KB, and nine in ten under 0.7 KB. Its `form` is a number, and a fero that does not know it says so. Once a server records which code it runs, the file names that too.
+
+`save` runs the call from the file's own text before it gives it, in the same kind of process as 2.4's, so a file that is there runs the same. **With code that has changed**, which is how a mended bug becomes a test, a call on a row is kept as well: it was told each thing it read. One on the whole table is not, since which of its server's reads were its own shows only as the code it ran with reads them again.
+
+`save` prints every value the file holds, by name: a field's own; the act's word, such as `arg`, `value` or `returned`, for one that is no field; and `row` for a step of a row's key. `--hide <name>` puts a stand-in in place of each value under that name, wherever the call has it, and runs the call again; if it then does something else, it says so, since the value matters to the bug. A stand-in is of the same kind, and a text's is as long, with its letters, digits and signs where they were, so what the handler checks still holds: a card `4242-4242` becomes `0000-0000`. Two values hidden stay two. A text or a number of four characters or more is hidden inside other texts too; what the handler worked out from a hidden value in some other way is in the printed list. A true or false has no stand-in.
 
 A whole recording is never what a person sends: it holds every user's values and the server's secret keys (SHELL 2.9). To give one to a fero developer, stop the server and copy its folder, knowing that.
 
@@ -281,6 +312,7 @@ The bars are fixed here, before the code.
 5. **Never outside** ([test/again.test.ts](test/again.test.ts)). A handler that fetches, opens a socket, sends a packet, starts a program or writes a file is stopped when run again, and a listener planted beside it hears nothing.
 6. **What a saved call holds** ([test/real.test.ts](test/real.test.ts), [test/saved.test.ts](test/saved.test.ts)). No byte of the server's seed or keys, and no value of another call planted beside it. A hidden value is nowhere in the file.
 7. **The last call** ([test/ended.test.ts](test/ended.test.ts)). A call that throws where nothing catches it is on the recording its server left. Cut out of that folder and run again, it throws the same, and with the mended code it does not.
+8. **The file's form** ([test/file.test.ts](test/file.test.ts)). Each act of 2.5's table, and each thing a handler may be told, is in the file as the table says; out of it, the call tells the same story as out of the recording, and runs again the same. 2.5's example is such a file.
 
 ## 6. Order of work
 
