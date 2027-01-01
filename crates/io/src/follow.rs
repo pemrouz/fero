@@ -23,7 +23,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::fd::{AsFd, AsRawFd};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use std::{io, mem};
 
@@ -44,11 +44,12 @@ use crate::hold::{id_of, Standing, Takes};
 use crate::look::{Eye, Told};
 use crate::parts::{by_file, File};
 use crate::port::Taker;
-use crate::ranges::{after, chained, ranges_of, Lack, Place, Reads};
+use crate::ranges::{after, ranges_of, Lack, Place, Reach, Reads};
 use crate::read::{head_of, whole, Head, Refusal};
 use crate::reader::{pieces, Step};
 use crate::root::word_name;
 use crate::saves::{Cursor, SavedRows};
+use crate::seen::Seen;
 use crate::segment::HEAD;
 use crate::tables::{Held, Table, Tables};
 use crate::Refused;
@@ -95,10 +96,8 @@ struct Follow {
     restore: Restore,
     /// The number of the next row given.
     next: u64,
-    /// The last line given, or the one its saved rows stand at.
-    place: Option<Place>,
-    /// The last entry given, and the one its saved rows stand at.
-    index: (u64, u64),
+    /// What the lines given say: its take goes on from there.
+    seen: Arc<Mutex<Seen>>,
     /// Its holder's word and address, once the kernel is told of it.
     holder: Option<(u64, String)>,
     at: Option<At>,
@@ -193,6 +192,7 @@ impl Follower {
         let mut steps = self.follows.remove(&group).map_or_else(Vec::new, |f| f.ends().1);
         let mut f = Follow::new(name, r);
         if let Ok(Some(s)) = stands {
+            t.follows(name, group.group, &f.seen);
             steps.extend(f.follows(&s));
             self.follows.insert(group, f);
         } else {
@@ -220,11 +220,12 @@ impl Follower {
         }
         let mut steps = Vec::from_iter(f.follows(&s));
         let mut lines = ranges_of(&s.start, None);
-        let mut rest = f.place.map_or_else(|| Some(lines.clone()), |p| after(&lines, p));
-        if let (None, true, Some(file)) = (f.place, f.restore.anew, s.start.saved) {
+        let place = f.seen().place;
+        let mut rest = place.map_or_else(|| Some(lines.clone()), |_| f.seen().rest(&lines));
+        if let (None, true, Some(file)) = (place, f.restore.anew, s.start.saved) {
             let (group, folder) = (f.restore.named(), takes.folder(&f.name, f.group()));
             let saved = SavedRows::find(&*takes.disk, &folder, file, group, takes.member)?;
-            (f.place, f.index) = (Some(saved.place()), (file.index, file.index));
+            *f.seen() = Seen::of(group, Some(&saved));
             rest = after(&lines, saved.place()).or(rest);
             steps.push(Step::Next(Cursor::new(Arc::new(saved), 0)));
         }
@@ -319,6 +320,12 @@ impl Follower {
         }
         let unread = self.read(t, all, watch).into_iter().chain(self.give(t, all, cap));
         over.extend(unread.map(|(group, name)| (group, t.unfollow(&name, group.group))));
+        for f in self.follows.values().filter(|f| f.read.0.is_empty()) {
+            let tail = f.at.as_ref().and_then(|at| Some((at.word, self.tails.get(&at.word)?)));
+            if let Some((word, Tail { next, file: Some((_, first, at)), .. })) = tail {
+                f.seen().reach = Some(Reach { word, next: *next, first: *first, at: *at });
+            }
+        }
         for (group, address) in over {
             self.over(group, address);
         }
@@ -378,7 +385,7 @@ impl Follower {
             let end = self.tails.get(&at.word).is_some_and(|tail| tail.ended);
             // A group with no line yet is told nothing: its first is on its
             // way, or a later holder's saved rows go before it.
-            let says = !f.read.0.is_empty() || end && !at.told && f.place.is_some();
+            let says = !f.read.0.is_empty() || end && !at.told && seen(&f.seen).place.is_some();
             if !says && !all {
                 continue;
             }
@@ -411,14 +418,17 @@ impl Follower {
     }
 }
 
+fn seen(s: &Mutex<Seen>) -> MutexGuard<'_, Seen> {
+    s.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl Follow {
     fn new(name: &str, r: &Restore) -> Follow {
         Follow {
             name: String::from(name),
             restore: r.clone(),
             next: 1,
-            place: None,
-            index: (0, 0),
+            seen: Arc::new(Mutex::new(Seen::of(r.named(), None))),
             holder: None,
             at: None,
             read: (Vec::new(), None),
@@ -429,6 +439,10 @@ impl Follow {
 
     fn group(&self) -> u16 {
         self.restore.named().group
+    }
+
+    fn seen(&self) -> MutexGuard<'_, Seen> {
+        seen(&self.seen)
     }
 
     /// The hold read under fell: what was read and not given is read again
@@ -452,6 +466,7 @@ impl Follow {
     fn lines(&mut self, takes: &Takes, r: &Range, reads: &mut Reads) -> Result<u64, Lack> {
         takes.sound(r.word)?;
         let root = (&*takes.disk, &*takes.log(), takes.member);
+        reads.reach.extend(self.seen().reach);
         let (rows, last) = reads.read(root, r, self.restore.resource, self.group())?;
         self.reads(r.word, rows);
         Ok(last)
@@ -473,8 +488,7 @@ impl Follow {
     /// `end`; `None` when they do not chain.
     fn pieces(&mut self, cap: u64, end: Ends) -> Option<Vec<Step>> {
         let (rows, last) = mem::take(&mut self.read);
-        self.index.0 = chained((self.restore.resource, self.group()), self.index, &rows).ok()?;
-        self.place = last.or(self.place);
+        self.seen().reads(&rows, last).ok()?;
         let first = self.next;
         self.next += len64(&rows);
         let named = self.restore.named();
@@ -495,7 +509,10 @@ impl Follow {
             log.rows = None;
             log.saved.is_none().then_some(lines.clone())
         };
-        let rest = self.place.map_or(none, |p| after(&lines, p));
+        let rest = match self.seen() {
+            seen if seen.place.is_none() => none,
+            seen => seen.rest(&lines),
+        };
         let Some(rest) = rest.filter(|_| id == Some(self.restore.resource)) else { return Ok(None) };
         self.read = Default::default();
         for r in &rest {
@@ -510,8 +527,9 @@ impl Follow {
 struct Tail {
     /// The chain number of its next line.
     next: u64,
-    /// The file that line is in and the byte it starts at, once there is one.
-    file: Option<(Handle, u64)>,
+    /// The file that line is in, its first line and the byte the next starts
+    /// at, once there is one.
+    file: Option<(Handle, u64, u64)>,
     /// Whether the last read came to the log's end.
     ended: bool,
 }
@@ -546,12 +564,12 @@ impl Tail {
         if self.file.is_none() {
             let first = names()?.iter().filter_map(|n| chain_of(n, word)).filter(|n| *n <= self.next).max();
             let Some(first) = first else { return Ok(false) };
-            self.file = opened(takes, &path(first))?;
+            self.file = opened(takes, first, &path(first))?;
             self.next = first;
             let _ = watch(&takes.log().join(word_name(word)), Until::Closed);
         }
         while got < TURN {
-            let Some((h, at)) = &mut self.file else { return Ok(false) };
+            let Some((h, _, at)) = &mut self.file else { return Ok(false) };
             bytes.resize(room, 0);
             let n = takes.disk.read_at(h, *at, &mut bytes)?;
             let mut r = Reader::new(&bytes[..n]);
@@ -576,7 +594,7 @@ impl Tail {
             }
             let later = path(self.next);
             if h.path() != later {
-                if let Some(next) = opened(takes, &later)? {
+                if let Some(next) = opened(takes, self.next, &later)? {
                     self.file = Some(next);
                     continue;
                 }
@@ -597,14 +615,14 @@ impl Tail {
     }
 }
 
-/// The log file at `path`, at its first line; `None` for one that is not
-/// there, or not yet whole.
-fn opened(takes: &Takes, path: &Path) -> Result<Option<(Handle, u64)>, Lack> {
+/// The log file at `path`, at its first line, `first`; `None` for one that is
+/// not there, or not yet whole.
+fn opened(takes: &Takes, first: u64, path: &Path) -> Result<Option<(Handle, u64, u64)>, Lack> {
     let Some(h) = found(takes.disk.open_read(path))? else { return Ok(None) };
     let mut head = vec![0; ix64(u64::from(wire::file::HEADER))];
     let n = takes.disk.read_at(&h, 0, &mut head)?;
     match head_of(&head[..n], wire::journal::FILE_KIND, wire::journal::VERSION) {
-        Head::Good(of) if of.member == takes.member => Ok(Some((h, HEAD))),
+        Head::Good(of) if of.member == takes.member => Ok(Some((h, first, HEAD))),
         Head::Torn => Ok(None),
         _ => Err(Refusal::Version(path.display().to_string()).named().into()),
     }

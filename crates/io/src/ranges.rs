@@ -18,6 +18,16 @@ use crate::Refused;
 /// A line of the root's log: its server start's word, and its chain number.
 pub(crate) type Place = (u64, u64);
 
+/// How far a start's log was read: each line of start `word` below `next`,
+/// which begins at byte `at` of the file whose first line is `first`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Reach {
+    pub(crate) word: u64,
+    pub(crate) next: u64,
+    pub(crate) first: u64,
+    pub(crate) at: u64,
+}
+
 /// Why a read gave no rows.
 #[derive(Debug)]
 pub(crate) enum Lack {
@@ -85,10 +95,12 @@ type BadRow = (u64, Option<wire::tape::Group>, usize, Vec<([u8; 16], u16)>);
 
 /// Each range read once for both groups, and the files read. A group takes
 /// its own rows out, so no row is copied. The two may read one range from
-/// other lines on (`wants`): it is read from the first.
+/// other lines on (`wants`): it is read from the first. One that goes on where
+/// a log was read to (`reach`) is read from that byte.
 #[derive(Default)]
 pub(crate) struct Reads {
     wants: Vec<Range>,
+    pub(crate) reach: Vec<Reach>,
     done: Vec<(Range, Got)>,
     pub(crate) files: Vec<Handle>,
 }
@@ -116,7 +128,8 @@ impl Reads {
                 let lo = self.wants.iter().filter(|w| ends(w)).map(|w| w.lo).fold(r.lo, u64::min);
                 let r = &Range { lo, ..*r };
                 // A file the disk cannot read breaks this table alone (2.3).
-                let read = read_range(d, log, member, r, id, &mut self.files).map_err(|e| match e {
+                let from = self.reach.iter().find(|at| (at.word, at.next) == (r.word, r.lo)).copied();
+                let read = read_range(d, log, member, (r, from), id, &mut self.files).map_err(|e| match e {
                     Lack::Stop(Error::Disk(e)) => {
                         let why = format!("the log of the server start {} does not read: {e}", word_name(r.word));
                         Lack::Stop(Refused::journal_unreadable(why).into())
@@ -135,7 +148,8 @@ impl Reads {
 }
 
 /// The rows of resource `id`, both groups', among start `r.word`'s lines
-/// from chain `r.lo` to `r.hi`, read as SHELL 2.5 says:
+/// from chain `r.lo`, at `from` where that is known, to `r.hi`, read as SHELL
+/// 2.5 says:
 /// each segment's end from the next one's name; an open range's trailing
 /// segments with no row passed over, and the last one read to where its
 /// chain stops, its torn end cut. Each file read kept in `files`. A range
@@ -145,7 +159,7 @@ fn read_range(
     d: &dyn Disk,
     log: &Path,
     member: [u8; 16],
-    r: &Range,
+    (r, from): (&Range, Option<Reach>),
     id: [u8; 16],
     files: &mut Vec<Handle>,
 ) -> Result<Got, Lack> {
@@ -165,15 +179,20 @@ fn read_range(
     let read = |(n, name): (u64, &String), files: &mut Vec<Handle>, short| -> Result<Found, Lack> {
         let path = log.join(name);
         let Some(h) = found(d.open_read(&path))? else { return Err(Lack::missing(&path)) };
-        let room = usize::try_from(crate::journal::Dials::SHELL.segment).unwrap_or(0);
-        let bytes = |short| read_pieces(d, &h, room, short).map(|(bytes, blank)| Found { n, bytes, blank });
+        let from = from.filter(|at| at.first == n);
+        let (n, at) = from.map_or((n, 0), |from| (from.next, from.at));
+        let room = usize::try_from(crate::journal::Dials::SHELL.segment.saturating_sub(at)).unwrap_or(0);
+        let bytes = |short| {
+            read_pieces(d, &h, at, room, short).map(|(bytes, blank)| Found { n, rest: from.is_some(), bytes, blank })
+        };
         let mut f = bytes(short)?;
         if short && !f.has_row() {
             f = bytes(false)?;
         }
+        let mut head = vec![0; usize::try_from(wire::file::HEADER).unwrap_or(36)];
+        let n = d.read_at(&h, 0, &mut head)?;
         files.push(h);
-        let head = f.bytes.get(..usize::try_from(wire::file::HEADER).unwrap_or(36)).unwrap_or(&f.bytes);
-        match head_of(head, wire::journal::FILE_KIND, wire::journal::VERSION) {
+        match head_of(&head[..n], wire::journal::FILE_KIND, wire::journal::VERSION) {
             Head::Other => return Err(Refusal::Version(path.display().to_string()).named().into()),
             Head::Good(h) if h.member != member => {
                 let why = format!("{}: a file of another dir", path.display());

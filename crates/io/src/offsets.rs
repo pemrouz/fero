@@ -9,6 +9,7 @@ use wire::journal::last_offset;
 use wire::tape::Group;
 
 use crate::hold::Log;
+use crate::seen::Seen;
 
 /// How many log files a take may read for a group past its saved rows, this
 /// start's own counted, before its rows are saved at once (spec/DISK.md 2.7).
@@ -18,7 +19,7 @@ const FILES: usize = 8;
 /// through the entry at the group's commit (or the highest entry kept at
 /// or below it), and through each entry above it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct Kept {
+pub(crate) struct Kept {
     /// The highest entry at or below the commit that is known, and the last
     /// offset through it.
     base: (u64, u64),
@@ -35,6 +36,33 @@ struct Kept {
 }
 
 impl Kept {
+    /// Those of saved rows that stand at entry `index`, whose last offset is
+    /// `offset`.
+    pub(crate) fn of(index: u64, offset: u64) -> Kept {
+        Kept { base: (index, offset), batch: offset != 0, ..Kept::default() }
+    }
+
+    /// Whether the group's first entry is held.
+    pub(crate) const fn first(&self) -> bool {
+        self.batch
+    }
+
+    /// Takes in one row, as written or read.
+    pub(crate) fn see(&mut self, row: &RowBody) {
+        match row {
+            RowBody::Entry { index, batch, .. } => self.entry(*index, batch),
+            RowBody::Member { index, .. } => self.entry(*index, &[]),
+            RowBody::Cut { from } => self.above.retain(|(i, _)| i < from),
+            RowBody::Hard { commit, .. } => {
+                while self.above.front().is_some_and(|(i, _)| i <= commit) {
+                    if let Some(e) = self.above.pop_front() {
+                        self.base = e;
+                    }
+                }
+            }
+        }
+    }
+
     /// The last offset through entry `index`.
     fn through(&self, index: u64) -> u64 {
         self.above.iter().rev().find(|(i, _)| *i <= index).map_or(self.base.1, |(_, o)| *o)
@@ -66,21 +94,13 @@ impl Offsets {
         self.0.extend(o.0);
     }
 
-    /// Those of `logs`, each a group's whole or its saved rows and the rest.
+    /// Those of the groups of `logs`, just taken.
     pub(crate) fn of<'a>(logs: impl IntoIterator<Item = &'a Log>) -> Offsets {
-        let mut o = Offsets::default();
-        for log in logs {
-            if let Some(s) = &log.saved {
-                let base = (s.file.index, s.offset);
-                o.0.insert((s.group.resource, s.group.group), Kept { base, batch: s.offset != 0, ..Kept::default() });
-            }
-            log.rows.iter().flatten().for_each(|r| _ = o.see(r));
-            let soon = log.past(false).len() > FILES;
-            let group = log.rows.iter().flatten().map(|r| r.group).next().filter(|_| soon);
-            group.and_then(|g| o.0.get_mut(&(g.resource, g.group))).into_iter().for_each(|k| k.soon = true);
-        }
-        o.0.values_mut().for_each(|k| k.line = false);
-        o
+        let each = |log: &Log| {
+            let Seen { group, kept, .. } = log.seen.clone()?;
+            Some(((group.resource, group.group), Kept { soon: log.past(false).len() > FILES, ..kept }))
+        };
+        Offsets(logs.into_iter().filter_map(each).collect())
     }
 
     /// The resource ids of the groups whose rows were taken, rising, each
@@ -117,18 +137,7 @@ impl Offsets {
     pub fn see(&mut self, row: &Row) -> Option<bool> {
         let k = self.0.entry((row.group.resource, row.group.group)).or_default();
         let first = !std::mem::replace(&mut k.line, true);
-        match &row.body {
-            RowBody::Entry { index, batch, .. } => k.entry(*index, batch),
-            RowBody::Member { index, .. } => k.entry(*index, &[]),
-            RowBody::Cut { from } => k.above.retain(|(i, _)| i < from),
-            RowBody::Hard { commit, .. } => {
-                while k.above.front().is_some_and(|(i, _)| i <= commit) {
-                    if let Some(e) = k.above.pop_front() {
-                        k.base = e;
-                    }
-                }
-            }
-        }
+        k.see(&row.body);
         first.then(|| std::mem::take(&mut k.soon))
     }
 

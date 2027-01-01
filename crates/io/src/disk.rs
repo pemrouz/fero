@@ -254,18 +254,24 @@ fn not_utf8(path: &Path) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, format!("a name that is not UTF-8 in {}", path.display()))
 }
 
-/// Reads file `h`, of about `room` bytes, from its start in pieces of at
+/// Reads file `h`, of about `room` bytes, from byte `from` in pieces of at
 /// most 256 KiB, which stay in the processor's cache between the read and
 /// the copy; with `short`, to its first piece of zeros alone. Gives its
 /// bytes and how many at their end are pieces of zeros. A log file is made
 /// ahead of its rows with zeros: those are made here as room never written,
 /// which costs no page and no copy.
-pub(crate) fn read_pieces(d: &dyn Disk, h: &Handle, room: usize, short: bool) -> io::Result<(Vec<u8>, usize)> {
+pub(crate) fn read_pieces(
+    d: &dyn Disk,
+    h: &Handle,
+    from: u64,
+    room: usize,
+    short: bool,
+) -> io::Result<(Vec<u8>, usize)> {
     const PAGE: [u8; 4096] = [0; 4096];
     let (mut out, mut piece) = (vec![0; if short { 0 } else { room }], vec![0; room.clamp(4096, 256 << 10)]);
     let (mut at, mut end) = (0, 0);
     loop {
-        let n = d.read_at(h, at as u64, &mut piece)?;
+        let n = d.read_at(h, from + at as u64, &mut piece)?;
         let blank = piece[..n].chunks(PAGE.len()).all(|p| *p == PAGE[..p.len()]);
         if n == 0 || (short && blank) {
             out.resize(at, 0);
@@ -305,7 +311,7 @@ impl Disk for RealDisk {
     }
 
     fn read_all(&self, h: &Handle) -> io::Result<Vec<u8>> {
-        Ok(read_pieces(self, h, usize::try_from(h.file.metadata()?.len()).unwrap_or(0), false)?.0)
+        Ok(read_pieces(self, h, 0, usize::try_from(h.file.metadata()?.len()).unwrap_or(0), false)?.0)
     }
 
     fn write_all_at(&self, h: &Handle, at: u64, bytes: &[u8]) -> io::Result<()> {

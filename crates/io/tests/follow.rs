@@ -41,6 +41,11 @@ fn a_take_ends_the_restore_with_the_lines_not_yet_given() {
 }
 
 #[test]
+fn a_take_goes_on_from_its_followers_line() {
+    row("a_take_goes_on_from_its_followers_line");
+}
+
+#[test]
 fn lines_that_do_not_read_are_left_to_the_take() {
     row("lines_that_do_not_read_are_left_to_the_take");
 }

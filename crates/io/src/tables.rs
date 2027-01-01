@@ -30,7 +30,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 
 use crate::clock;
@@ -42,6 +42,7 @@ use crate::naps::Pace;
 use crate::offsets::Offsets;
 use crate::port::Taker;
 use crate::saves::SavedRows;
+use crate::seen::Seen;
 use crate::segment::{full, AGAIN};
 use crate::share::{asks, share, Evens, Of};
 use crate::Refused;
@@ -107,6 +108,8 @@ struct State {
     /// The groups whose holder's lines did not read here: their takes wait,
     /// and nothing follows them.
     unread: BTreeSet<Of>,
+    /// What the follower knows of each group it follows, for its take.
+    seen: BTreeMap<Of, Weak<Mutex<Seen>>>,
     /// The starts the share was last worked out for (DISK 2.14).
     starts: Vec<(u64, String)>,
     /// Where it sends each group that had no holder then and has none yet.
@@ -323,6 +326,19 @@ impl Tables {
             Some(Table::Taking(Some(w))) => w.address.clone(),
             _ => String::new(),
         }
+    }
+
+    /// Group `g` of `name` is followed, and `seen` is what its follower knows
+    /// of it, for as long as it follows.
+    pub(crate) fn follows(&self, name: &str, g: u16, seen: &Arc<Mutex<Seen>>) {
+        self.state().seen.insert((String::from(name), g), Arc::downgrade(seen));
+    }
+
+    /// What the follower of group `g` of `name` knows of it now.
+    fn seen(&self, name: &str, g: u16) -> Option<Seen> {
+        let seen = self.state().seen.get(&(String::from(name), g))?.upgrade()?;
+        let seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
+        Some(seen.clone())
     }
 
     /// The lines of the live start that holds group `g` of `name` do not
@@ -551,7 +567,8 @@ impl Tables {
         let place = || self.feed.place();
         let waiting = |g: u16, now: Option<Waits>| self.waits(name, g, now);
         let mine = |g: u16| self.mine(name, g);
-        let says = Says { own_from: &place, waiting: &waiting, mine: &mine };
+        let seen = |g: u16| self.seen(name, g);
+        let says = Says { own_from: &place, waiting: &waiting, mine: &mine, seen: &seen };
         let mut pace = Pace::default();
         loop {
             let groups = self.taking(name);

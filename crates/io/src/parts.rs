@@ -13,6 +13,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::io;
 use std::ops::RangeInclusive;
+use std::path::{Path, PathBuf};
 
 use kernel::{Back, Row, RowBody};
 use wire::journal::Row as WireRow;
@@ -109,6 +110,11 @@ impl File {
     /// The file whose first line is `lines`' first.
     pub(crate) fn of(lines: Range) -> File {
         File { first: lines.lo, lines, known: Known::NONE }
+    }
+
+    /// Its path, in the folder `log`.
+    pub(crate) fn path(&self, log: &Path) -> PathBuf {
+        log.join(format!("{}-{}", word_name(self.lines.word), self.first))
     }
 }
 
@@ -346,7 +352,7 @@ impl Ask<'_> {
         see: &mut dyn FnMut(&WireRow<'_>, u64) -> Option<bool>,
     ) -> Result<Place, Error> {
         self.opened.set(self.opened.get() + 1);
-        let path = self.takes.log().join(format!("{}-{}", word_name(f.lines.word), f.first));
+        let path = f.path(&self.takes.log());
         let bad = |chain: u64| {
             let why = format!("the row at chain {chain} of {} cannot be read", path.display());
             Refusal::Tainted { groups: vec![(self.back.group.resource, self.back.group.group)], why }.named()

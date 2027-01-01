@@ -101,7 +101,7 @@ fn take(takes: &Takes, life: &Life) -> Result<Taken, Error> {
     let mut pace = Pace::default();
     loop {
         let place = || common::first_file(&life.files(), 1);
-        let says = Says { own_from: &place, waiting: &|_, _| {}, mine: &|_| true };
+        let says = Says { own_from: &place, waiting: &|_, _| {}, mine: &|_| true, seen: &|_| None };
         if let Some(t) = takes.take(TABLE, &[0, 1], &mut pace, says)? {
             return Ok(t);
         }

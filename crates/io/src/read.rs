@@ -117,18 +117,20 @@ fn group_of_head(bytes: &[u8]) -> Option<Group> {
 }
 
 /// One segment as a read found it: its first chain number, its bytes, and
-/// how many at their end are known to be zeros, where no row begins.
+/// how many at their end are known to be zeros, where no row begins; or the
+/// rest of one from row `n` on (`rest`), whose head was read apart.
 pub(crate) struct Found {
     pub(crate) n: u64,
+    pub(crate) rest: bool,
     pub(crate) bytes: Vec<u8>,
     pub(crate) blank: usize,
 }
 
 impl Found {
-    /// Its rows, when its head reads with its own chain number.
+    /// Its rows, when its head, if it is here, reads with its own chain number.
     fn rows(&self) -> Option<Reader<'_>> {
         let mut r = Reader::new(&self.bytes);
-        r.journal_segment().is_ok_and(|s| s.first == self.n).then_some(r)
+        (self.rest || r.journal_segment().is_ok_and(|s| s.first == self.n)).then_some(r)
     }
 
     /// Whether its head reads with its own chain number, and so does its

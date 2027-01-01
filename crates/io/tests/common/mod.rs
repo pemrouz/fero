@@ -77,7 +77,7 @@ pub fn take_table(
 ) -> Result<Taken, Error> {
     let (mut all, mut pace) = (Taken { holds: Vec::new(), logs: Vec::new() }, Pace::default());
     let waiting = |_, w| waiting(w);
-    let says = Says { own_from, waiting: &waiting, mine: &|_| true };
+    let says = Says { own_from, waiting: &waiting, mine: &|_| true, seen: &|_| None };
     loop {
         let left: Vec<u16> = (0..2).filter(|g| all.holds.iter().all(|h| h.group != *g)).collect();
         let Some(more) = t.take(table, &left, &mut pace, says)? else { continue };

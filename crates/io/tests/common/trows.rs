@@ -355,7 +355,7 @@ fn a_free_group_waits_until_the_id_is_kept_and_is_then_taken_alone() -> Result<(
     let mut tries = || {
         lock(&told).clear();
         let waiting = |g, w: Option<Waits>| lock(&told).push((g, w.map(|w| w.address)));
-        let says = Says { own_from: &|| Some(1), waiting: &waiting, mine: &|_| true };
+        let says = Says { own_from: &|| Some(1), waiting: &waiting, mine: &|_| true, seen: &|_| None };
         b.take(TABLE, &[0, 1], &mut pace, says).map_err(|e| format!("a take: {e}"))
     };
     let at = Some("127.0.0.1:4001".to_string());

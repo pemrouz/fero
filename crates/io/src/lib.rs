@@ -79,6 +79,8 @@ pub mod saver;
 #[cfg(target_os = "linux")]
 pub mod saves;
 #[cfg(target_os = "linux")]
+pub mod seen;
+#[cfg(target_os = "linux")]
 pub mod segment;
 #[cfg(target_os = "linux")]
 pub mod server;

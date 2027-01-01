@@ -7,6 +7,7 @@
 //! whole servers follow each other in `common/hrows/follow.rs`.
 
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -18,8 +19,10 @@ use ::io::reader::{JournalReader, Step};
 use ::io::tables::Tables;
 use ::io::Refused;
 use kernel::{Back, Restore, Row};
+use wire::rows::Body;
 use wire::start::{Saved, Table};
 use wire::tape::{Ends, Group};
+use wire::Reader;
 
 use super::fault::FaultDisk;
 use super::jr::{self, Machine, Opened, Rows, GA, GB, JD};
@@ -41,6 +44,7 @@ pub const FOLLOWER_ROWS: &[(&str, TableRow)] = &[
     ("lines_whose_look_fails_are_not_given", lines_whose_look_fails_are_not_given),
     ("another_table_in_the_folder_ends_the_restore", another_table_in_the_folder_ends_the_restore),
     ("a_take_ends_the_restore_with_the_lines_not_yet_given", a_take_ends_the_restore_with_the_lines_not_yet_given),
+    ("a_take_goes_on_from_its_followers_line", a_take_goes_on_from_its_followers_line),
     ("lines_that_do_not_read_are_left_to_the_take", lines_that_do_not_read_are_left_to_the_take),
     ("a_start_deleted_while_it_is_read_is_not_a_loss", a_start_deleted_while_it_is_read_is_not_a_loss),
     ("a_restore_asked_again_ends_the_one_before", a_restore_asked_again_ends_the_one_before),
@@ -533,6 +537,59 @@ fn a_take_ends_the_restore_with_the_lines_not_yet_given() -> Result<(), String> 
         f.gives(&all, Ends::Last)?;
         check!(f.got[0].ended == 1, "{} restores ended before the last", f.got[0].ended);
     }
+    Ok(())
+}
+
+/// A take reads none of the lines its start's follower read before it, which
+/// are damaged here since, so a take that reads them is refused. Its `start`
+/// says the term, the vote and the commit of those lines, a cut after it the
+/// last offset they leave, and each of their files is flushed before that
+/// `start` is written.
+fn a_take_goes_on_from_its_followers_line() -> Result<(), String> {
+    let mut m = Machine::new();
+    let mut h = Holder::start(&mut m, 0, JD)?;
+    let mut all = h.rows.entries(G0, 40, 3_000);
+    all.push(h.rows.hard(G0, 38));
+    all.extend(h.rows.entries(G1, 2, 100));
+    all.push(h.rows.hard(G1, 1));
+    h.writes(&all)?;
+    let mut f = Follower::start(&mut m, JD)?;
+    f.asks()?;
+    f.gives(&all, Ends::Now)?;
+    let more = h.rows.entries(G1, 2, 100);
+    h.writes(&more)?;
+    let first = m.seg(h.life, all[0].chain);
+    for row in [2, 7] {
+        flip(&first, offset_of(&first, all[row].chain).ok_or("a line is not in the first file")? + 200);
+    }
+    let before = f.d.log().len();
+    h.dies(&m);
+    f.gives(&[all, more].concat(), Ends::Last)?;
+    for (g, commit) in [(0, 38), (1, 1)] {
+        let held = f.tables.held(NAME, g).ok_or("the group is not held")?;
+        let start = held.hold().start.clone();
+        check!((start.term, start.vote, start.commit) == (2, 10, commit), "group {g} starts as {start:?}");
+    }
+    let calls = f.d.log().split_off(before);
+    let start = calls.iter().position(|c| c.op == Op::Rename && c.path.to_string_lossy().contains("/start-"));
+    let flushed = |file: &Path| calls[..start.unwrap_or(0)].iter().any(|c| c.op == Op::SyncData && c.path == file);
+    let own = format!("{:016x}-", m.words[h.life - 1]);
+    let log = |p: &PathBuf| {
+        let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        name.strip_prefix(&own).is_some_and(|first| first.parse::<u64>().is_ok())
+    };
+    let files = fs::read_dir(m.log()).map_err(|e| e.to_string())?.flatten().map(|e| e.path());
+    let files: Vec<_> = files.filter(log).collect();
+    let missed: Vec<_> = files.iter().filter(|p| !flushed(p)).collect();
+    check!(files.len() > 2 && missed.is_empty(), "of {} files these are not flushed: {missed:?}", files.len());
+    h.rows.next = f.o.next;
+    let cut = h.rows.cut(G1, 3);
+    write_all(&f.j, &[cut.clone()], 1)?;
+    let file = m.seg(h.life + 1, cut.chain);
+    let at = offset_of(&file, cut.chain).ok_or("the cut is not in the log")?;
+    let bytes = fs::read(&file).map_err(|e| e.to_string())?;
+    let row = Reader::new(&bytes[at..]).log_row().map_err(|e| format!("{e:?}"))?;
+    check!(matches!(row.any_body(), Some(Body::Cut { offset: 6, index: 2 })), "the cut keeps {:?}", row.any_body());
     Ok(())
 }
 
