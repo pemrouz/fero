@@ -17,6 +17,7 @@
 
 mod config;
 mod dials;
+mod fill;
 pub(crate) mod grant;
 pub(crate) mod hush;
 pub(crate) mod log;
@@ -35,11 +36,14 @@ use raft::raftpb as pb;
 use raft::{Error, RawNode, StateType};
 use rule::rule;
 use wire::num::{ix, ix64, len64};
+use wire::raft::Head;
 use wire::tape::Group;
 
 pub(crate) use self::config::answers;
 pub use self::config::Config;
 pub use self::dials::Dials;
+pub use self::fill::Fill;
+use self::fill::Sending;
 use self::hush::{Hush, In};
 use self::log::Log;
 use self::peers::Gate;
@@ -130,10 +134,9 @@ pub struct Restore {
     /// The group whose rows a thread restores under `Threads::Group`;
     /// none under `Threads::One`, whose restore reads every row.
     pub group: Option<u16>,
-    /// Whether the groups hold nothing, so saved rows may be loaded before
-    /// the log's (spec/HEAL.md 2.10); a table lost and taken again goes on
-    /// from the log alone.
-    pub anew: bool,
+    /// The last entry each group has applied, 0 for one that holds nothing: of
+    /// saved rows up to it the head alone is loaded (spec/HEAL.md 2.10).
+    pub applied: [u64; 2],
 }
 
 impl Restore {
@@ -285,6 +288,12 @@ struct Copy {
     /// Each voter's read in flight, by Raft id, named by its last index:
     /// at most one a voter, ended by an answer that ends there.
     asked: BTreeMap<u64, u64>,
+    /// Its group's two newest saves, the newest last, each by the index and
+    /// the term of the entry it stands at; zeros for none. In a life begun at
+    /// a save, that one is both.
+    saves: ((u64, u64), (u64, u64)),
+    /// While it leads: each voter with saved rows on their way, by Raft id.
+    sending: BTreeMap<u64, Sending>,
     /// Its quiet state (spec/HEAL.md 2.9); the turn it takes its Raft tick
     /// in, none while quiet; the due last put in the drive's heap; and the
     /// read indexes Raft has not answered (quiet's busy): Node's asks with
@@ -406,6 +415,9 @@ pub(crate) struct Drive {
     pub(crate) hush: alloc::boxed::Box<Hush>,
     /// The read-backs asked since Node last took them.
     pub(crate) backs: Vec<Back>,
+    /// The saved rows to send since Node last took them: each to a server, by
+    /// its number, under a head.
+    pub(crate) fills: Vec<(u32, Head)>,
     /// Each resource whose copies handed out a row in this life, with how
     /// many: its reopen restores them from the journal, and under
     /// `Threads::Group`, where a resource has one copy here, the count is
@@ -413,6 +425,9 @@ pub(crate) struct Drive {
     wrote: BTreeMap<[u8; 16], u64>,
     /// The restores under way, in the order asked.
     restoring: VecDeque<Restoring>,
+    /// What a copy steps once it is made again, to answer its leader
+    /// ([`Drive::owes`]).
+    after: BTreeMap<Key, pb::Message>,
     /// The restores asked since Node last took them.
     pub(crate) restores: Vec<Restore>,
     /// With the tally: the room the lists above held when Node's settle
@@ -457,6 +472,7 @@ impl Copy {
             self.log.bytes(),
             self.ticks,
             self.asked.values().fold(0, |h, last| fnv(h, &last.to_le_bytes())),
+            self.saves.0 .0,
         ];
         let mut h = own.iter().fold(fnv(0, &[]), |h, n| fnv(h, &n.to_le_bytes()));
         self.node.with_progress(|id, _, pr| {
@@ -467,18 +483,21 @@ impl Copy {
         h
     }
 
-    /// While a pin stands: each pinned voter Raft counts recently active
-    /// was heard at this count of Raft ticks (2.6, "A pin's release,
-    /// fixed").
+    /// While a pin stands, or saved rows are on their way: each such voter
+    /// Raft counts recently active was heard at this count of Raft ticks
+    /// (2.6, "A pin's release, fixed").
     fn heard(&mut self) {
-        if self.pins.is_empty() {
+        if self.pins.is_empty() && self.sending.is_empty() {
             return;
         }
-        let (pins, ticks) = (&mut self.pins, self.ticks);
+        let (pins, sending, ticks) = (&mut self.pins, &mut self.sending, self.ticks);
         self.node.with_progress(|id, _, pr| {
             if pr.recent_active {
                 if let Some(pin) = pins.get_mut(&id) {
                     pin.heard = ticks;
+                }
+                if let Some(s) = sending.get_mut(&id) {
+                    s.heard(ticks);
                 }
             }
         });
@@ -533,8 +552,10 @@ impl Drive {
             pings: ping::Pings::default(),
             hush,
             backs: Vec::new(),
+            fills: Vec::new(),
             wrote: BTreeMap::new(),
             restoring: VecDeque::new(),
+            after: BTreeMap::new(),
             restores: Vec::new(),
             #[cfg(feature = "tally")]
             before: 0,
@@ -661,11 +682,7 @@ impl Drive {
             self.founding.push((resource, 0));
         }
         if self.dials.held || self.wrote.contains_key(&resource) {
-            let last = if group.is_some() { self.wrote.get(&resource).copied().unwrap_or(0) } else { self.next - 1 };
-            let r = Restoring { resource, last, held, group, gate, floor: applied, ..Restoring::default() };
-            self.restoring.push_back(r);
-            self.restores.push(Restore { resource, last, group, anew: applied == [0; 2] });
-            return;
+            return self.restore(resource, group, gate, applied);
         }
         for group in (0..2u16).filter(|&g| held[ix(u32::from(g))]) {
             let key = (resource, group);
@@ -681,6 +698,15 @@ impl Drive {
                 self.bootstrap(key);
             }
         }
+    }
+
+    /// Asks a restore of `resource` ([`Drive::open`]).
+    pub(crate) fn restore(&mut self, resource: [u8; 16], group: Option<u16>, gate: bool, applied: [u64; 2]) {
+        let held = group.map_or([true, true], |g| [g == 0, g == 1]);
+        let last = if group.is_some() { self.wrote.get(&resource).copied().unwrap_or(0) } else { self.next - 1 };
+        let r = Restoring { resource, last, held, group, gate, floor: applied, ..Restoring::default() };
+        self.restoring.push_back(r);
+        self.restores.push(Restore { resource, last, group, applied });
     }
 
     /// A copy of `key` starts on `log`, applied to `applied` with the
@@ -723,6 +749,8 @@ impl Drive {
             pins: BTreeMap::new(),
             ticks: 0,
             asked: BTreeMap::new(),
+            saves: ((0, 0), (0, 0)),
+            sending: BTreeMap::new(),
             quiet: self.hush.quiet(self.id()),
             turn: None,
             due: NEVER,
@@ -740,6 +768,7 @@ impl Drive {
 
     /// A resource's copies go, with the answers they owe.
     pub(crate) fn close(&mut self, resource: [u8; 16]) {
+        self.owes(resource);
         let led = self.copies.iter().filter(|(k, c)| k.0 == resource && c.lt.is_some()).count();
         self.led -= u32::try_from(led).expect("kernel: a count of copies fits a u32");
         self.copies.retain(|k, _| k.0 != resource);
@@ -827,6 +856,8 @@ impl Drive {
     /// A leader asks a read-back for each voter the port counts recently
     /// active whose next index less one is below the floor and which has
     /// no read in flight: from that index, never from 0, up to the floor.
+    /// One that lacks an entry its group saved twice since is given the saved
+    /// rows instead (spec/DISK.md 2.15; `fill.rs`).
     /// The voter is pinned at the floor it was first asked at, until its
     /// match passes it, or until, at a floor where it is not recently
     /// active, Node has not seen it so for more than an election timeout
@@ -859,6 +890,7 @@ impl Drive {
             } else {
                 c.matches.clear();
                 c.pins.clear();
+                c.sending.clear();
             }
             let mut pinned = u64::MAX;
             for &(id, m, next, active) in &progress {
@@ -875,6 +907,7 @@ impl Drive {
                 if c.pins.contains_key(&id) {
                     pinned = pinned.min(next.saturating_sub(1));
                 }
+                c.sees(id, next, active);
             }
             let slowest = c.matches.values().copied().min().unwrap_or(u64::MAX);
             let mut floor = applied.min(slowest).min(pinned).max(c.log.first() - 1);
@@ -897,10 +930,19 @@ impl Drive {
                 let Some(voter) = peers::number(&self.numbers, &self.peers, id) else {
                     continue;
                 };
-                let first = next.saturating_sub(1).max(1);
+                let group = Group { resource: key.0, group: key.1 };
+                if rule!("raft-snapshot.6", next <= c.saves.0 .0, off = false) {
+                    if c.sends(id, next) {
+                        let term = c.lt.expect("kernel: a copy whose voters it follows leads");
+                        self.fills.push((voter, Head { group, incarnation: 0, from: me, to: id, term }));
+                    }
+                    continue;
+                }
+                // The term of the one before tells Raft that the two logs
+                // agree there; the log may no longer hold the one saved at.
+                let first = if next - 1 == c.saves.0 .0 { next } else { (next - 1).max(1) };
                 c.asked.insert(id, floor);
                 c.pins.entry(id).or_insert(Pin { at: floor, heard: c.ticks });
-                let group = Group { resource: key.0, group: key.1 };
                 self.backs.push(Back { group, voter, first, last: floor });
             }
         }
@@ -920,8 +962,8 @@ impl Drive {
     /// the read in flight whose last index it ends at, taken or not. When
     /// it reaches the floor and adds entries below it, they go in below
     /// the floor, which falls to `first`: of that entry only its term is
-    /// kept, but an answer from index 1 is kept whole, over the log's
-    /// start (index 0, term 0). An answer for a copy that is gone, or one
+    /// kept, but an answer from the one after a save, or after the log's
+    /// start (index 0, term 0), is kept whole. An answer for a copy that is gone, or one
     /// that does not reach the floor or adds nothing below it, changes
     /// nothing; the next tick asks again for what a voter still lacks.
     pub(crate) fn back(&mut self, key: Key, rows: &[Row]) {
@@ -931,7 +973,7 @@ impl Drive {
         c.asked.retain(|_, l| *l != last);
         c.stir(key, &mut self.stirred);
         let floor = c.log.first() - 1;
-        let base = if first == 1 { (0, 0) } else { (first, term) };
+        let base = if first - 1 == c.saves.0 .0 { c.saves.0 } else { (first, term) };
         if base.0 >= floor || last < floor {
             return;
         }

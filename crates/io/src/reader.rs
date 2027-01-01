@@ -10,8 +10,8 @@
 //! A restore names its resource, which names its table. A group with saved
 //! rows (DISK 2.7) has them loaded first, a run at a time, each read as
 //! the kernel thread asks for it ([`Step`]), then the lines after their
-//! mark; one whose rows the kernel still has (`Restore.anew` false) is
-//! given every line. The lines are those the take read, given once, to the
+//! mark; of rows that the kernel still has (`Restore.applied`) the head
+//! alone. The lines are those the take read, given once, to the
 //! first restore of each group; a later restore (a table closed and opened
 //! again) reads the files again. The pieces (tape kind 6) number the rows
 //! from 1 in the order read (DISK 2.3 step 5): both groups under `one`,
@@ -111,11 +111,11 @@ pub type Loaded = (Run, Option<Cursor>);
 /// the rows of its lines after them.
 type Stood = (Option<Cursor>, Vec<Row>);
 
-/// A group this start holds, as a restore asks it: whether the copy holds
-/// nothing yet, and its table's name.
+/// A group this start holds, as a restore asks it: the last entry the copy
+/// has applied, and its table's name.
 struct Mine {
     of: Group,
-    anew: bool,
+    applied: u64,
     name: String,
     held: Arc<Held>,
 }
@@ -240,17 +240,15 @@ impl JournalReader {
         let kept = |m: &&Mine| {
             let hold = m.held.hold().n;
             let log = &mut m.held.log();
-            let saved = log.saved.clone().filter(|_| m.anew);
-            // A take reads no line that its saved rows stand for.
-            let rows = log.rows.take().filter(|_| m.anew || log.saved.is_none());
-            let read = match rows {
+            let saved = log.saved.clone();
+            let read = match log.rows.take() {
                 Some(rows) => Ok(rows),
                 None => {
                     parts::grow(takes, &mut log.files, mark)?;
-                    Err(log.past(!m.anew))
+                    Err(log.past())
                 }
             };
-            Ok((saved.map(|s| Cursor::new(s, hold)), read))
+            Ok((saved.map(|s| Cursor::new(s, hold, m.applied)), read))
         };
         let got: Vec<io::Result<_>> = asks.iter().map(kept).collect();
         let again = got.iter().flatten().filter_map(|(_, read)| read.as_ref().err());
@@ -287,7 +285,7 @@ impl JournalReader {
     pub fn restores(&self, asks: &[(&Restore, u64)]) -> Vec<Result<Option<Vec<Step>>, Refused>> {
         let mine = |r: &Restore, group: u16| {
             let of = Group { resource: r.resource, group };
-            self.held(of).map(|(name, held)| Mine { of, anew: r.anew, name, held })
+            self.held(of).map(|(name, held)| Mine { of, applied: r.applied[usize::from(group)], name, held })
         };
         let all = |(r, _): &(&Restore, u64)| -> Result<Vec<Mine>, Not> {
             r.group.map_or(vec![0, 1], |g| vec![g]).into_iter().map(|g| mine(r, g)).collect()
@@ -697,9 +695,9 @@ fn group_of(ask: &ReadAsk) -> Option<([u8; 16], u16)> {
     }
 }
 
-/// Whether the kernel holds nothing of what `ask` restores.
-const fn anew(ask: &ReadAsk) -> bool {
-    matches!(ask, ReadAsk::Restore(Restore { anew: true, .. }, _))
+/// Whether `ask` is an open's: the kernel holds nothing of what it restores.
+const fn opens(ask: &ReadAsk) -> bool {
+    matches!(ask, ReadAsk::Restore(Restore { applied: [0, 0], .. }, _))
 }
 
 /// Which asks go now and which wait for their pair (spec/SHELL.md 2.3).
@@ -718,7 +716,7 @@ impl Pairs {
         self.apart.retain(|_, until| *until > now);
         let asked: BTreeSet<([u8; 16], u16)> = asks.iter().filter_map(|w| group_of(&w.ask)).collect();
         let lone = |w: &Waiting| {
-            let (resource, g) = group_of(&w.ask).filter(|own| anew(&w.ask) && !self.apart.contains_key(own))?;
+            let (resource, g) = group_of(&w.ask).filter(|own| opens(&w.ask) && !self.apart.contains_key(own))?;
             let other = (resource, 1 - g.min(1));
             (!asked.contains(&other)).then_some(other)
         };
@@ -881,7 +879,7 @@ mod tests {
     /// A restore of group `g` of resource `r`, and a read-back, each asked
     /// at `at`.
     fn restore(r: u8, g: u16, at: u64) -> Waiting {
-        let restore = Restore { resource: [r; 16], group: Some(g), last: 1, anew: true };
+        let restore = Restore { resource: [r; 16], group: Some(g), last: 1, applied: [0; 2] };
         Waiting { ask: ReadAsk::Restore(restore, 1), from: 0, until: at + PAIR_NS }
     }
 
@@ -921,7 +919,7 @@ mod tests {
         let (mut p, mut w) = (Pairs::default(), Vec::new());
         let mut lost = restore(1, 1, S);
         if let ReadAsk::Restore(r, _) = &mut lost.ask {
-            r.anew = false;
+            r.applied = [3; 2];
         }
         assert_eq!(go(&mut p, &mut w, vec![lost], S), [(1, 1)]);
         assert_eq!(go(&mut p, &mut w, vec![restore(1, 0, S)], S), []);

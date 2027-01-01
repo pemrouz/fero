@@ -155,7 +155,7 @@ fn a_group_lost_in_the_middle_of_its_load_keeps_what_its_open_gave_it() {
         t.form(&LOST);
         t.step(end());
         t.step(NodeIn::Store { resource: ORDERS_NO, form: KEEP, id: id(ORDERS) });
-        assert!(t.out.restores[0].anew, "{what}");
+        assert_eq!(t.out.restores[0].applied, [0; 2], "{what}");
         load(&mut t, runs.len());
         t.step(end());
         assert_eq!(t.node.group(ORDERS_NO, 0).unwrap().0.keeps_rows(), rows, "{what}");

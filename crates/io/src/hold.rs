@@ -176,13 +176,11 @@ pub struct Log {
 }
 
 impl Log {
-    /// The lines read after the saved rows, or, for a group whose rows are
-    /// here (`whole`), all: those of each file, the first one's from past
-    /// the mark.
-    pub(crate) fn past(&self, whole: bool) -> Vec<Range> {
+    /// The lines read after the saved rows: those of each file, the first
+    /// one's from past the mark.
+    pub(crate) fn past(&self) -> Vec<Range> {
         let lines: Vec<Range> = self.files.iter().map(|f| f.lines).collect();
-        let saved = self.saved.as_deref().filter(|_| !whole);
-        saved.and_then(|s| after(&lines, s.place())).unwrap_or(lines)
+        self.saved.as_deref().and_then(|s| after(&lines, s.place())).unwrap_or(lines)
     }
 }
 

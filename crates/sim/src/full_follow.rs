@@ -276,7 +276,7 @@ impl FullWorld {
             return false;
         };
         let mut rest = lines.split_off(at);
-        if let Some(file) = saved.filter(|_| f.lines.is_empty() && f.restore.anew && !f.loaded) {
+        if let Some(file) = saved.filter(|_| f.lines.is_empty() && f.restore.applied == [0; 2] && !f.loaded) {
             f.loaded = true;
             let past = read(&past(&ranges, &file)).len();
             lines = core::mem::take(&mut rest);

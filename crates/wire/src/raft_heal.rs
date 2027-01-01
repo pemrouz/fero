@@ -5,8 +5,8 @@
 //! whose `Raft` the kernel matches in full: a verb added there would
 //! break that match. The step that wires slice 2's Raft into the kernel
 //! moves them in. The frame's walk ([`crate::frame::flags_named`]) takes
-//! `QUIET`, which Node sends (spec/HEAL.md 2.9), and still refuses the
-//! others, so this module reads one message's verb, flags and body, as
+//! `QUIET` (spec/HEAL.md 2.9), `TRANSFER` and `SNAPSHOT` (spec/DISK.md 2.14,
+//! 2.15), and still refuses the others, so this module reads one message's verb, flags and body, as
 //! [`crate::raft::read`] does.
 //!
 //! **The head.** Each starts with SHAPES 7.4's five common fields, as
@@ -14,7 +14,7 @@
 //!
 //! **One legal form.** Flags are zero but on `SNAPSHOT`: bit 0 the first
 //! chunk, with the head before it; bit 1 the last; bit 2, alone, the
-//! receiver's refusal of a third snapshot, with no head and no chunk
+//! receiver's word that the rows did not come, with no head and no chunk
 //! ([`Refused::BadFlags`] for any other bit, or for bit 2 with another). A
 //! chunk is at most 64 KiB ([`Refused::TooBig`]). A snapshot's voters, and
 //! its learners, rise strictly, and no peer is in both
@@ -47,9 +47,12 @@ use crate::{Reader, Refused};
 pub const FIRST: u8 = 1;
 /// `SNAPSHOT`'s flag bit 1: the last chunk.
 pub const LAST: u8 = 1 << 1;
-/// `SNAPSHOT`'s flag bit 2, alone: a third snapshot at a time refused
-/// (`healing-self.18`).
-pub const THIRD: u8 = 1 << 2;
+/// `SNAPSHOT`'s flag bit 2, alone: the rows did not come (spec/DISK.md
+/// 2.15).
+pub const LOST: u8 = 1 << 2;
+/// `SNAPSHOT`'s flag bit 3, alone: how much of them is on the receiver's
+/// disk.
+pub const KEPT: u8 = 1 << 3;
 /// The most bytes one `SNAPSHOT` chunk carries: 64 KiB.
 pub const CHUNK_MOST: u64 = 1 << 16;
 
@@ -189,8 +192,10 @@ pub enum Snapshot<'a> {
         /// Its bytes, at most 64 KiB.
         bytes: &'a [u8],
     },
-    /// Flag bit 2: a third snapshot at a time refused.
-    Third,
+    /// Flag bit 2: the receiver's word that the rows did not come.
+    Lost,
+    /// Flag bit 3: its word that the bytes before this place are on its disk.
+    Kept(u64),
 }
 
 /// A `QUIET` message's own part, by kind.
@@ -265,7 +270,8 @@ pub const fn is_heal(verb: u8) -> bool {
 /// The verb's code and flags for `v`.
 const fn code_of(v: &Verb<'_>) -> (u8, u8) {
     match v {
-        Verb::Snapshot(Snapshot::Third) => (SNAPSHOT, THIRD),
+        Verb::Snapshot(Snapshot::Lost) => (SNAPSHOT, LOST),
+        Verb::Snapshot(Snapshot::Kept(_)) => (SNAPSHOT, KEPT),
         Verb::Snapshot(Snapshot::Chunk { first, last, .. }) => {
             (SNAPSHOT, if first.is_some() { FIRST } else { 0 } | if *last { LAST } else { 0 })
         }
@@ -288,7 +294,8 @@ pub fn put(out: &mut Vec<u8>, m: &Message<'_>) -> Result<(), Refused> {
     let at = begin_message(out, code, flags);
     put_head(out, &m.head);
     match m.verb {
-        Verb::Snapshot(Snapshot::Third) | Verb::Transfer => {}
+        Verb::Snapshot(Snapshot::Lost) | Verb::Transfer => {}
+        Verb::Snapshot(Snapshot::Kept(place)) => put_u64(out, place),
         Verb::Snapshot(Snapshot::Chunk { first, place, bytes, .. }) => {
             if let Some(h) = first {
                 put_u64(out, h.index);
@@ -384,7 +391,7 @@ const fn bounded(v: u64, most: u64) -> Result<u64, Refused> {
 /// The flag bits `verb` names.
 const fn named(verb: u8) -> u8 {
     match verb {
-        SNAPSHOT => FIRST | LAST | THIRD,
+        SNAPSHOT => FIRST | LAST | LOST | KEPT,
         _ => 0,
     }
 }
@@ -396,7 +403,7 @@ const fn named(verb: u8) -> u8 {
 /// # Errors
 /// [`Refused::BadVerb`] for a verb that is not one of the six;
 /// [`Refused::BadFlags`] for a flag bit the verb does not name, or
-/// `SNAPSHOT`'s bit 2 with another; [`Refused::RaftTooBig`] for a term or an
+/// `SNAPSHOT`'s bit 2 or 3 with another; [`Refused::RaftTooBig`] for a term or an
 /// index past `most`; [`Refused::BadList`] for a snapshot's members out of
 /// order or a peer among both; [`Refused::TooBig`] for a chunk past 64 KiB;
 /// [`Refused::BadCode`] for a `QUIET`'s or a `LEAVE`'s kind it does not
@@ -407,13 +414,14 @@ pub fn read(verb: u8, flags: u8, body: &[u8], most: u64) -> Result<Message<'_>, 
     if !is_heal(verb) {
         return Err(Refused::BadVerb);
     }
-    if flags & !named(verb) != 0 || flags & THIRD != 0 && flags != THIRD {
+    if flags & !named(verb) != 0 || flags & (LOST | KEPT) != 0 && !matches!(flags, LOST | KEPT) {
         return Err(Refused::BadFlags);
     }
     let mut r = Reader::new(body);
     let head = r.raft_head(most)?;
     let verb = match verb {
-        SNAPSHOT if flags == THIRD => Verb::Snapshot(Snapshot::Third),
+        SNAPSHOT if flags == LOST => Verb::Snapshot(Snapshot::Lost),
+        SNAPSHOT if flags == KEPT => Verb::Snapshot(Snapshot::Kept(r.u64()?)),
         SNAPSHOT => Verb::Snapshot(chunk(&mut r, flags, most)?),
         QUIET => Verb::Quiet(match r.u8()? {
             quiet::AT => Quiet::At(bounded(r.u64()?, most)?),

@@ -792,7 +792,7 @@ fn each_refusal_is_named() {
     // body past the end.
     cases.push((msg(0x09, 0, &[]), Refused::BadVerb));
     cases.push((msg(0x40, 0, &[]), Refused::BadVerb));
-    for verb in [0x02, 0x04, 0x14, 0x17, 0x18] {
+    for verb in [0x02, 0x04, 0x17, 0x18] {
         cases.push((msg(verb, 0, &[]), Refused::VerbNotYet));
     }
     for (verb, flags) in [

@@ -1218,7 +1218,7 @@ fn a_snapshot_message_is_read_as_its_frame() -> Result<(), String> {
     let chunk = |first| Verb::Snapshot(Snapshot::Chunk { first, last: false, place: 0, bytes: &[] });
     same("a first chunk", Frame::of(&m(chunk(Some(first)))), Frame::First)?;
     same("a later chunk", Frame::of(&m(chunk(None))), Frame::Chunk)?;
-    same("a third refused", Frame::of(&m(Verb::Snapshot(Snapshot::Third))), Frame::Chunk)?;
+    same("the word that its rows did not come", Frame::of(&m(Verb::Snapshot(Snapshot::Lost))), Frame::Chunk)?;
     same("a transfer", Frame::of(&m(Verb::Transfer)), Frame::Other)?;
     same("a repair", Frame::of(&m(Verb::Repair { index: 1, term: 1 })), Frame::Other)
 }

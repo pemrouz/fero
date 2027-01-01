@@ -77,9 +77,10 @@ const CASES: &[&str] = &[
     "heal-raft-repair",
     "heal-raft-repaired",
     "heal-raft-snapshot-first",
+    "heal-raft-snapshot-kept",
     "heal-raft-snapshot-last",
     "heal-raft-snapshot-middle",
-    "heal-raft-snapshot-third",
+    "heal-raft-snapshot-lost",
     "heal-raft-snapshot-whole",
     "heal-raft-transfer",
     "heal-raft-transfer-incarnation-300",
@@ -98,11 +99,13 @@ const CASES: &[&str] = &[
     "bad-heal-raft-repaired-trailing",
     "bad-heal-raft-snapshot-chunk-past-64k",
     "bad-heal-raft-snapshot-chunk-short",
-    "bad-heal-raft-snapshot-flag-3",
+    "bad-heal-raft-snapshot-flag-4",
     "bad-heal-raft-snapshot-index-2-62",
     "bad-heal-raft-snapshot-peer-in-both",
-    "bad-heal-raft-snapshot-third-and-first",
-    "bad-heal-raft-snapshot-third-chunk",
+    "bad-heal-raft-snapshot-kept-and-last",
+    "bad-heal-raft-snapshot-kept-short",
+    "bad-heal-raft-snapshot-lost-and-first",
+    "bad-heal-raft-snapshot-lost-chunk",
     "bad-heal-raft-snapshot-voters-order",
     "bad-heal-raft-snapshot-voters-twice",
     "bad-heal-raft-transfer-flag-0",
@@ -420,7 +423,8 @@ fn heal_raft(verb: u8, flags: u8, body: &[u8]) -> Result<(String, Vec<u8>), Refu
     let m = raft_heal::read(verb, flags, body, raft::MOST)?;
     let h = m.head;
     let (name, own) = match m.verb {
-        Verb::Snapshot(Snapshot::Third) => ("snapshot", ",\"snapshot\":[\"third\"]".to_string()),
+        Verb::Snapshot(Snapshot::Lost) => ("snapshot", ",\"snapshot\":[\"lost\"]".to_string()),
+        Verb::Snapshot(Snapshot::Kept(place)) => ("snapshot", format!(",\"snapshot\":[\"kept\",{}]", num(place))),
         Verb::Snapshot(Snapshot::Chunk { first, last, place, bytes }) => {
             let first = first.map_or("null".into(), |f| {
                 format!(
@@ -1064,7 +1068,7 @@ fn every_heal_file_reads_as_its_meaning_and_writes_back_or_is_refused_by_name() 
             Err(e) => panic!("{e}"),
         }
     }
-    assert!(good == 85 && bad == 201, "{good} good and {bad} bad files");
+    assert!(good == 86 && bad == 203, "{good} good and {bad} bad files");
 }
 
 #[test]

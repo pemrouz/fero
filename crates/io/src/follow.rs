@@ -213,8 +213,7 @@ impl Follower {
         true
     }
 
-    /// Reads on under `s`: at first the saved rows it names, unless the kernel
-    /// has the group's rows; then the closed ranges past the place; and the
+    /// Reads on under `s`: at first the saved rows it names; then the closed ranges past the place; and the
     /// holder's own lines, which its tail reads. False when `s` does not name
     /// the place.
     fn stand(&mut self, f: &mut Follow, takes: &Takes, s: Standing, reads: &mut Reads) -> Result<bool, Lack> {
@@ -226,12 +225,12 @@ impl Follower {
         let mut lines = ranges_of(&s.start, None);
         let place = f.seen().place;
         let mut rest = place.map_or_else(|| Some(lines.clone()), |_| f.seen().rest(&lines));
-        if let (None, true, Some(file)) = (place, f.restore.anew, s.start.saved) {
+        if let (None, Some(file)) = (place, s.start.saved) {
             let (group, folder) = (f.restore.named(), takes.folder(&f.name, f.group()));
             let saved = SavedRows::find(&*takes.disk, &folder, file, group, takes.member)?;
             *f.seen() = Seen::of(group, Some(&saved));
             rest = after(&lines, saved.place()).or(rest);
-            steps.push(Step::Next(Cursor::new(Arc::new(saved), 0)));
+            steps.push(Step::Next(Cursor::new(Arc::new(saved), 0, f.restore.applied[usize::from(f.group())])));
         }
         self.out.steps.push((f.restore.named(), steps));
         let Some(mut rest) = rest else { return Ok(false) };

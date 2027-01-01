@@ -1638,7 +1638,10 @@ fn s6_a_restore_counts_its_own_group_s_rows() {
     let (before, beside) = (t.view(key_of(ORDERS, 0)), t.view(key_of(ITEMS, 1)));
     t.form(&Hand::Close { resource: ORDERS_NO });
     t.open(ORDERS_NO + 10, 0, ORDERS);
-    assert_eq!(t.out.restores, [kernel::Restore { resource: id(ORDERS), last: count, group: Some(0), anew: true }]);
+    assert_eq!(
+        t.out.restores,
+        [kernel::Restore { resource: id(ORDERS), last: count, group: Some(0), applied: [0; 2] }]
+    );
     for (first, last, end, rows) in &s.pieces(ORDERS, 0, *mine.last().unwrap(), 3) {
         t.step(NodeIn::Boot {
             group: tape::Group { resource: id(ORDERS), group: 0 },
@@ -1760,7 +1763,7 @@ fn row_13_marks_and_restores_by_own_numbers() {
         let asked = t.out.restores.clone();
         assert_eq!(
             asked,
-            [kernel::Restore { resource: id(ORDERS), last, group: Some(g), anew: true }],
+            [kernel::Restore { resource: id(ORDERS), last, group: Some(g), applied: [0; 2] }],
             "by own last and group"
         );
         let to = s.chain(thread, last);
@@ -1835,7 +1838,7 @@ fn row_13_a_group_thread_s_first_open_after_a_boot_restores() {
         let asked = t.out.restores.clone();
         assert_eq!(
             asked,
-            [kernel::Restore { resource: id(ORDERS), last: 0, group: Some(g), anew: true }],
+            [kernel::Restore { resource: id(ORDERS), last: 0, group: Some(g), applied: [0; 2] }],
             "by own last 0 and group"
         );
         assert!(t.node.copies().all(|(k, _)| k != key_of(ORDERS, g)), "no copy before the last piece");

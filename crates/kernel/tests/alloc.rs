@@ -1083,15 +1083,18 @@ mod room {
 /// buffer Raft keeps; each steady line here is a call past it, a miss for
 /// the owner, never a looser bar.
 const CONSENSUS: &[(&str, &str, u32, bool, &str)] = &[
-    ("mod.rs", "BTreeMap", 11, false, "the copies, and a leader's matches, pins and reads in flight, by key: grown at an open, a new voter or a read-back; how many rows each resource's copies handed out this life (2 of the 11): grown at a resource's first row"),
+    ("mod.rs", "BTreeMap", 15, false, "the copies, what one made again answers its leader, and a leader's matches, pins, reads in flight and saved rows on their way, by key: grown at an open, a close, a new voter, a read-back or a send; how many rows each resource's copies handed out this life (2 of the 13): grown at a resource's first row"),
     ("mod.rs", "VecDeque::new", 2, false, "the held answers' queue and the restores' queue, made once; they grow to the most held at once"),
-    ("mod.rs", "Vec::new", 19, false, "the drive's lists, made once (12), the copies' voters, empty until they are known (1), the home copies that found, which grow at an open of one (1), the test's transfers owed, which grow only with its dial (1), and its turns, which grow at an open (1), each kept with its room; a tick's list of the voters' progress (1), once a tick; the votes an election asks for and a founder's first appends, held until the rows they rest on are flushed (1); a copy's config entries, made at its start, grown at a config entry (1)"),
+    ("mod.rs", "Vec::new", 20, false, "the drive's lists, made once (13), the copies' voters, empty until they are known (1), the home copies that found, which grow at an open of one (1), the test's transfers owed, which grow only with its dial (1), and its turns, which grow at an open (1), each kept with its room; a tick's list of the voters' progress (1), once a tick; the votes an election asks for and a founder's first appends, held until the rows they rest on are flushed (1); a copy's config entries, made at its start, grown at a config entry (1)"),
     ("mod.rs", "collect(", 4, false, "a tail at a gain or a drop (2), a read-back's entries (1), the servers' Raft ids at the drive's making (1)"),
     ("mod.rs", ".clone()", 3, false, "a copy's log handle (1); an applied entry's handle, a count and no heap block (1); with the tally only, once the world asks, each batch sealed, kept for its `after-lapse` monitor (1; no server's build has it)"),
     ("mod.rs", "to_vec", 1, true, "each entry row's batch, copied out of the entry's handle, since a row goes to the journal's thread and a handle cannot (steady, on every copy)"),
     ("mod.rs", "vec!", 1, false, "the turns of the Raft tick, made once"),
     ("mod.rs", "with_capacity", 1, false, "a read index's context, one a fresh point asked here or by a follower"),
     ("mod.rs", "mem::take", 6, false, "the kept lists taken out of the drive while it calls itself and put back with their room (5), and a turn's keys while its copies tick (1): no heap block"),
+    ("fill.rs", "Default::default", 2, false, "a made-up snapshot message's absent fields: no heap block"),
+    ("fill.rs", "vec!", 1, false, "its config's one voter, once for each saved rows that came whole"),
+    ("fill.rs", "collect(", 1, false, "the copies' keys, at a member link's end"),
     ("replay.rs", "collect(", 2, false, "the voters and learners of a save's config"),
     ("replay.rs", "Vec::new", 1, false, "a save's config has no outgoing voters: an empty list makes no heap block"),
     ("log.rs", "Rc<", 1, false, "the log shared by the copy's RawNode and Node, made at an open"),
@@ -1153,6 +1156,7 @@ fn consensus_s_heap_calls_are_each_listed_with_a_reason() {
         [
             "config.rs",
             "dials.rs",
+            "fill.rs",
             "grant.rs",
             "hush.rs",
             "log.rs",

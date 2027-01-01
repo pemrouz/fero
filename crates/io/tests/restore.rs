@@ -141,7 +141,7 @@ fn opened(reader: &JournalReader, groups: &[Group]) -> Vec<Vec<Row>> {
     groups
         .iter()
         .map(|g| {
-            let r = Restore { resource: g.resource, last: 0, group: None, anew: true };
+            let r = Restore { resource: g.resource, last: 0, group: None, applied: [0; 2] };
             let pieces = restore(reader, &r, 0).unwrap_or_else(|e| panic!("{g:?}'s open: {e}"));
             pieces.into_iter().flat_map(|p| p.rows).collect()
         })
@@ -387,7 +387,7 @@ fn a_reopen_s_restore_is_answered_from_the_table() {
 
     run.step(NodeIn::Line(LineCall::Close { resource: 1 }));
     run.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
-    let r = Restore { resource: id(), last, group: None, anew: true };
+    let r = Restore { resource: id(), last, group: None, applied: [0; 2] };
     assert_eq!(run.restores, core::slice::from_ref(&r));
     assert_eq!(run.node.kept(2, 0), None, "no copy before the restore's last piece");
 
@@ -424,7 +424,7 @@ fn a_reopen_s_restore_is_answered_from_the_table() {
 fn a_restore_of_a_table_with_no_row_is_one_empty_piece() {
     let mut m = Machine::new();
     let (_o, j, reader, _) = this(&mut m, TINY);
-    let pieces = restore(&reader, &Restore { resource: id(), last: 0, group: None, anew: true }, 0).unwrap();
+    let pieces = restore(&reader, &Restore { resource: id(), last: 0, group: None, applied: [0; 2] }, 0).unwrap();
     assert_eq!(pieces, [Piece { first: 1, last: 0, end: Ends::Last, rows: Vec::new() }]);
     j.stop();
 }
@@ -493,7 +493,7 @@ fn a_restore_gives_its_table_s_rows_to_its_mark() {
     let new = firsts(o.folder(), o.word());
     assert!(old.len() >= 2 && new.len() >= 3, "segments: {old:?} before, {new:?} now");
     for to in [o.next - 1, new[1], mark] {
-        let r = Restore { resource: GA.resource, last: to, group: None, anew: true };
+        let r = Restore { resource: GA.resource, last: to, group: None, applied: [0; 2] };
         let pieces = restore(&reader, &r, to).unwrap_or_else(|e| panic!("a restore to {to}: {e}"));
         let rows = pieces_whole(&pieces);
         let mut want = of(&before, GA);
@@ -512,7 +512,7 @@ fn a_restore_gives_its_table_s_rows_to_its_mark() {
 #[test]
 fn a_read_checks_each_batch() {
     let whole = |r: &JournalReader, last, mark| {
-        let read = restore(r, &Restore { resource: GA.resource, last, group: None, anew: true }, mark).unwrap();
+        let read = restore(r, &Restore { resource: GA.resource, last, group: None, applied: [0; 2] }, mark).unwrap();
         (!read.is_empty()).then_some(())
     };
     let part = |r: &JournalReader, _, mark| {
@@ -529,7 +529,7 @@ fn checks_each_batch(read: &dyn Fn(&JournalReader, u64, u64) -> Option<()>) {
     let (o, j, reader, tables) = this(&mut m, TINY);
     opened(&reader, &[GA, GB, GC]);
     let (rows, mark) = three_resources(&j, &mut Rows::from(o.next), 2);
-    let r = Restore { resource: GA.resource, last: 0, group: None, anew: true };
+    let r = Restore { resource: GA.resource, last: 0, group: None, applied: [0; 2] };
     assert!(restore(&reader, &r, mark).is_ok(), "the restore before the flip");
     let seg = o.folder().join(format!("{:016x}-{}", o.word(), rows[0].chain));
     let mut bytes = std::fs::read(&seg).unwrap();
@@ -674,7 +674,7 @@ fn a_number_names_the_same_row_once_the_table_is_taken_again() {
     let fed = waited(|| reader.log(&LogAsk { feed, group: GA }, mark)).unwrap().unwrap();
     assert_eq!(fed, read, "a read of the log gives and names what a read-back does");
     let pieces =
-        restore(&reader, &Restore { resource: GA.resource, last: mark, group: None, anew: true }, mark).unwrap();
+        restore(&reader, &Restore { resource: GA.resource, last: mark, group: None, applied: [0; 2] }, mark).unwrap();
     let restored: Vec<_> = pieces_whole(&pieces).into_iter().map(|row| (row.group, row.body)).collect();
     let rows: Vec<_> = taken.iter().map(|r| wire::Reader::new(r.2).log_row().unwrap()).collect();
     assert_eq!(restored.len(), rows.len());
@@ -870,8 +870,8 @@ fn a_resource_s_two_restores_read_the_table_once() {
     assert!(segments >= 4, "{segments} segments");
 
     let asks = [
-        (Restore { resource: D0.resource, last: own[0].next - 1, group: Some(0), anew: true }, stream),
-        (Restore { resource: D1.resource, last: own[2].next - 1, group: Some(1), anew: true }, stream),
+        (Restore { resource: D0.resource, last: own[0].next - 1, group: Some(0), applied: [0; 2] }, stream),
+        (Restore { resource: D1.resource, last: own[2].next - 1, group: Some(1), applied: [0; 2] }, stream),
     ];
     let reads = tables.reads();
     let answers = restored(&reader, &asks).unwrap();
@@ -914,7 +914,7 @@ fn a_group_s_first_restore_gives_the_take_s_rows_whatever_its_mark() {
         let (o, j, reader, _) = this(&mut m, TINY);
         let want = numbered(of(&before, D0));
         assert!(want.len() >= 6, "{} rows of the group before", want.len());
-        let r = Restore { resource: D0.resource, last: 0, group: Some(0), anew: true };
+        let r = Restore { resource: D0.resource, last: 0, group: Some(0), applied: [0; 2] };
         let mark = at(o.next);
         let pieces = restore(&reader, &r, mark).unwrap_or_else(|e| panic!("mark {mark}: {e}"));
         assert_eq!(pieces_whole(&pieces), want, "mark {mark}: the group's rows before");
@@ -1167,7 +1167,7 @@ fn two_threads() -> (Machine, [GRun; 2], Shared) {
         t.step(&mut s, NodeIn::Hand(Hand::Close { resource: 1 }));
         let open = Hand::Open { resource: 2, group: g, id: id(), founds: false, name: NAME, options: &[8, 0] };
         t.step(&mut s, NodeIn::Hand(open));
-        let r = Restore { resource: id(), last, group: Some(g), anew: true };
+        let r = Restore { resource: id(), last, group: Some(g), applied: [0; 2] };
         assert_eq!(t.restores, core::slice::from_ref(&r), "by its own last row and its group");
         let chain = t.marked(&mut s, last);
         asks.push((r, chain));

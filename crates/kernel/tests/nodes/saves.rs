@@ -109,7 +109,7 @@ pub(super) fn ringed(x: [u8; 16], members: &[Member<'_>], ring_cap: u64) -> T {
 pub(super) fn life(x: [u8; 16], journal: &[Row], whole: &BTreeMap<Key, File>) -> T {
     let mut t = after(x);
     t.open(NAME);
-    assert!(t.out.restores[0].anew, "its groups hold nothing");
+    assert_eq!(t.out.restores[0].applied, [0; 2], "its groups hold nothing");
     saves::take(x, journal, whole, |i| {
         t.step(i);
     });
@@ -184,21 +184,53 @@ fn n_saves_a_life_begun_at_a_save_is_the_life_begun_at_the_whole_log() {
     assert!(saved > rows.len(), "{saved} saves at {} lines", rows.len());
 }
 
-/// A leader whose life began at a save never read the entries before it,
-/// config changes among them. It sends them to a server that has none as they
-/// were logged, each change in its place: the journal's rows hold them.
+/// A leader whose life began at a save never read the entries before it. A
+/// server with none is given the save, and one that has come as far as the
+/// save each entry after it as it was logged, each config change in its
+/// place: the journal's rows hold them.
 #[test]
-fn n_saves_entries_before_a_save_reach_a_new_server_with_their_config_changes() {
+fn n_saves_entries_after_a_save_reach_a_server_with_their_config_changes() {
     let (x, rows) = founded();
-    let mut old = life(x, &rows, &BTreeMap::new());
-    let mark = rows.last().map_or(0, |r| r.chain);
-    let whole = BTreeMap::from([((x, 0), File { mark, ..save(&mut old, x, 0).expect("nothing waits") })]);
-    let mut t = life(x, &rows, &whole);
-    let (v, me, key) = (t.view((x, 0)), 10, (x, 0));
-    t.by_peer(0, &timeout_now(key, 30, me, v.term));
-    t.durable();
-    t.by_peer(2, &peers::voted(key, 20, me, v.term + 1));
-    assert!(t.view(key).leads, "{:?}", t.view(key));
+    let key = (x, 0);
+    let changes =
+        |rows: &[Row]| rows.iter().filter(|r| r.group.group == 0 && matches!(r.body, RowBody::Member { .. })).count();
+    // The first save that stands after a change, with more to come.
+    let (file, mark) = (1..rows.len())
+        .filter(|&k| changes(&rows[..k]) > 0)
+        .find_map(|k| {
+            let mark = rows[k - 1].chain;
+            save(&mut life(x, &rows[..k], &BTreeMap::new()), x, 0).map(|f| (f, mark))
+        })
+        .expect("a save");
+    let saved = wire::snapshot::read(&file.bytes).unwrap().head.index;
+    let whole = BTreeMap::from([(key, File { mark, ..file })]);
+    let (v, me) = (life(x, &rows, &whole).view(key), 10);
+    // A life begun at the save that leads, told that server 0's log ends at
+    // `hint`.
+    let told = |hint: (u64, u64)| {
+        let mut t = life(x, &rows, &whole);
+        t.by_peer(0, &timeout_now(key, 30, me, v.term));
+        t.durable();
+        t.by_peer(2, &peers::voted(key, 20, me, v.term + 1));
+        assert!(t.view(key).leads, "{:?}", t.view(key));
+        let mut m = Vec::new();
+        let a = wire::raft::Appended {
+            head: peers::head(key, 30, me, v.term + 1),
+            index: v.commit,
+            hint_index: hint.0,
+            hint_term: hint.1,
+            kind: Kind::Entries,
+            refused: true,
+            context: None,
+            unhealthy: false,
+        };
+        wire::raft::put_appended(&mut m, &a).unwrap();
+        t.by_peer(0, &m);
+        t.durable();
+        t.tick(1_000);
+        t.tick(1_001);
+        t
+    };
     let held: BTreeMap<u64, Row> = rows.iter().filter(|r| r.group.group == 0).fold(BTreeMap::new(), |mut held, r| {
         if let RowBody::Cut { from } = r.body {
             held.split_off(&from);
@@ -206,30 +238,14 @@ fn n_saves_entries_before_a_save_reach_a_new_server_with_their_config_changes() 
         held.extend(r.entry().map(|e| (e.0, r.clone())));
         held
     });
-    // Server 0 holds nothing: each entry it lacks is asked of the disk.
-    let refused = |index| {
-        let mut m = Vec::new();
-        let (head, kind) = (peers::head(key, 30, me, v.term + 1), Kind::Entries);
-        let a = wire::raft::Appended {
-            head,
-            index,
-            hint_index: 0,
-            hint_term: 0,
-            kind,
-            refused: true,
-            context: None,
-            unhealthy: false,
-        };
-        wire::raft::put_appended(&mut m, &a).unwrap();
-        m
-    };
-    t.by_peer(0, &refused(v.commit));
-    t.durable();
-    t.tick(1_000);
-    t.tick(1_001);
+    let last = held[&saved].entry().unwrap().1;
+    let none = told((0, 0));
+    assert_eq!((none.out.backs.len(), none.out.fills.len()), (0, 1), "one that has nothing is given the save");
+    let mut t = told((saved, last));
+    assert_eq!(t.out.fills, [], "one that has come as far is given no save");
     let b = t.out.backs[0].clone();
-    assert_eq!((b.first, b.last, b.voter), (1, v.commit, 0), "what its log does not hold");
-    let list: Vec<Row> = held.values().cloned().collect();
+    assert_eq!((b.first, b.last, b.voter), (saved + 1, v.commit, 0), "what its log does not hold");
+    let list: Vec<Row> = held.range(b.first..).map(|(_, r)| r.clone()).collect();
     t.step(NodeIn::Back { group: b.group, rows: &list });
     t.by_peer(0, &peers::appended(key, (30, me, v.term + 1), 0, Kind::Heartbeat, None));
     let mut got = Vec::new();
@@ -244,11 +260,11 @@ fn n_saves_entries_before_a_save_reach_a_new_server_with_their_config_changes() 
         }
     }
     let changes = held.values().filter_map(|r| match r.body {
-        RowBody::Member { index, change, .. } => Some((index, change)),
+        RowBody::Member { index, change, .. } if index > saved => Some((index, change)),
         _ => None,
     });
     let want: Vec<_> = changes.collect();
-    assert_eq!((got, want.len()), (want, 5), "the founding, two learners, the joint config and its leave");
+    assert_eq!((got, want.len()), (want, 4), "two learners, the joint config and its leave");
 }
 
 /// The main thread reads a group as of its last take, and a group that has
@@ -353,8 +369,8 @@ fn n_saves_a_save_waits_for_no_entry_that_was_cut() {
 }
 
 /// A table lost while its saves load, at any run of them, and taken again:
-/// a group half loaded begins once more, at its save where none of the two
-/// held anything, else at its whole log, and is what one loaded at once is.
+/// a group half loaded begins once more, one whole takes up its save's head
+/// alone, and each is what one loaded at once is.
 #[test]
 fn n_saves_a_table_lost_while_its_saves_load_is_taken_again_whole() {
     let (x, rows) = founded();
@@ -377,9 +393,9 @@ fn n_saves_a_table_lost_while_its_saves_load_is_taken_again_whole() {
         });
         assert_eq!(runs, 7, "three runs a save, then the lines after them");
         t.step(NodeIn::Store { resource: 1, form: KEEP, id: x });
-        let anew = t.out.restores[0].anew;
-        held.push(anew);
-        saves::take(x, &rows, if anew { &whole } else { &none }, |i| {
+        let applied = t.out.restores[0].applied;
+        held.push(applied.map(|a| a > 0));
+        saves::again(x, applied, &rows, &whole, |i| {
             t.step(i);
         });
         for g in 0..2 {
@@ -388,7 +404,8 @@ fn n_saves_a_table_lost_while_its_saves_load_is_taken_again_whole() {
         }
         t.done();
     }
-    assert_eq!(held, [true, true, true, false, false, false, false], "whether both groups hold nothing");
+    let (none, one, both) = ([false; 2], [true, false], [true; 2]);
+    assert_eq!(held, [none, none, none, one, one, one, both], "which groups hold their rows");
 }
 
 /// A run of a save read for a restore whose table closed meanwhile is
@@ -424,12 +441,12 @@ fn n_saves_a_table_asked_again_while_its_saves_load_takes_only_its_own() {
         let case = format!("after {stop} runs, {}", if lost { "lost" } else { "closed" });
         let mut t = after(x);
         t.open(NAME);
-        let (mut runs, mut anew) = (0, true);
+        let (mut runs, mut applied) = (0, [0; 2]);
         saves::take(x, &rows, &whole, |i| {
             if runs == stop && lost {
                 t.step(NodeIn::Hand(Hand::Holder { resource: 1, address: "10.0.0.2:4000" }));
                 t.step(NodeIn::Store { resource: 1, form: KEEP, id: x });
-                anew = t.out.restores[0].anew;
+                applied = t.out.restores[0].applied;
             } else if runs == stop {
                 t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
                 t.open(NAME);
@@ -438,7 +455,7 @@ fn n_saves_a_table_asked_again_while_its_saves_load_takes_only_its_own() {
             runs += 1;
         });
         assert_eq!((runs, t.node.copies().count()), (7, 0), "{case}: no copy yet");
-        saves::take(x, &rows, if anew { &whole } else { &none }, |i| {
+        saves::again(x, applied, &rows, &whole, |i| {
             t.step(i);
         });
         for g in 0..2 {

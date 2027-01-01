@@ -187,7 +187,7 @@ impl Follower {
     /// Both groups' restores, asked until they are answered: their first
     /// steps.
     fn restores(&self) -> Result<Vec<Vec<Step>>, String> {
-        let r = |g| Restore { resource: G0.resource, last: 0, group: Some(g), anew: true };
+        let r = |g| Restore { resource: G0.resource, last: 0, group: Some(g), applied: [0; 2] };
         let (r0, r1, mark) = (r(0), r(1), self.j.durable());
         restores(&self.reader, &[(&r0, mark), (&r1, mark)]).map_err(|e| e.to_string())
     }
@@ -673,7 +673,7 @@ fn lines_that_do_not_read_are_left_to_the_take() -> Result<(), String> {
     check!(f.reader.tells() == both, "the table is not said to be lost");
     let why = f.tables.why(NAME).unwrap_or_default();
     check!(why.starts_with("held\n"), "its open is not said to wait: {why:?}");
-    let r = Restore { resource: G0.resource, last: 0, group: Some(0), anew: true };
+    let r = Restore { resource: G0.resource, last: 0, group: Some(0), applied: [0; 2] };
     let steps = f.reader.restore(&r, 0).map_err(|e| e.to_string())?;
     check!(steps.as_ref().is_some_and(Vec::is_empty), "a table that is not followed gives {steps:?}");
     check!(f.reader.tells() == [(NAME.into(), 0, ADDRESS.into())], "its waiting is not said");

@@ -852,7 +852,7 @@ pub enum Frame {
     ReadIndex,
     /// A `SNAPSHOT`'s first chunk, which carries its head.
     First,
-    /// A `SNAPSHOT`'s later chunk, or its refusal of a third.
+    /// A `SNAPSHOT`'s later chunk, or the word that its rows did not come.
     Chunk,
     /// Any other message.
     Other,

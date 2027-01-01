@@ -652,7 +652,7 @@ fn the_reader_keeps_up_with_the_segments() -> Result<(), String> {
     }
     let reader = JournalReader::new(Arc::clone(&tables), SMALL.piece);
     // The first restore takes the take's own rows, none.
-    let ask = Restore { resource: GA.resource, group: None, last: 0, anew: true };
+    let ask = Restore { resource: GA.resource, group: None, last: 0, applied: [0; 2] };
     let none = reader.restore(&ask, 0).map_err(|e| format!("the first restore: {e}"))?;
     check!(none.is_some_and(|p| boots(p).iter().all(|p| p.rows.is_empty())), "the first restore gave rows");
     let mut r = Rows::from(1);
@@ -695,7 +695,7 @@ fn the_reader_keeps_up_with_the_segments() -> Result<(), String> {
         }
         let held = &all[..usize::try_from(mark).unwrap_or(0)];
         if step % 5 == 0 {
-            let ask = Restore { resource: GA.resource, group: None, last: mark, anew: true };
+            let ask = Restore { resource: GA.resource, group: None, last: mark, applied: [0; 2] };
             let got = reader.restore(&ask, mark).map_err(|e| format!("step {step}: the restore to {mark}: {e}"))?;
             let got: Vec<Row> = boots(got.unwrap_or_default()).into_iter().flat_map(|p| p.rows).collect();
             // Table a's rows, numbered from 1 in the order read (DISK 2.3).

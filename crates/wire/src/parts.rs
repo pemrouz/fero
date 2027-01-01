@@ -11,7 +11,7 @@
 //!
 //! **What a server takes.** From any peer: `PING`, `ASK` (7.5), `SUB` and
 //! `END` (7.6). From a client alone: `CREDIT` (7.6). From a member alone: `ANSWER`, to an ask it relayed, the
-//! five Raft verbs and `QUIET` (7.4; spec/HEAL.md 2.9). From a directory
+//! five Raft verbs, `QUIET`, `TRANSFER` and `SNAPSHOT` (7.4). From a directory
 //! (role 3, a link this server dialled to its `rendezvous`): `PING` and
 //! `LISTING` alone (7.3; spec/HEAL.md 2.13). Never: a second `HELLO`, `SNAP` or `DELTA`,
 //! which only a server sends, nor `ANNOUNCE`, `WITHDRAW` or `LOOKUP`,
@@ -36,7 +36,7 @@
 use alloc::vec::Vec;
 
 use crate::ask::{ask, AskKind};
-use crate::frame::{self, ANSWER, ASK, CREDIT, END, HEAD, LISTING, MESSAGE_HEAD, PING, QUIET, SUB, TRANSFER};
+use crate::frame::{self, ANSWER, ASK, CREDIT, END, HEAD, LISTING, MESSAGE_HEAD, PING, QUIET, SNAPSHOT, SUB, TRANSFER};
 use crate::link::Role;
 use crate::num::{ix, len64, Reader};
 use crate::raft;
@@ -228,7 +228,7 @@ fn messages(
             ANSWER if member => {
                 crate::answer::answer(m.flags, m.body, keys)?;
             }
-            v @ (QUIET | TRANSFER) if member => {
+            v @ (QUIET | TRANSFER | SNAPSHOT) if member => {
                 raft_heal::read(v, m.flags, m.body, limits.bound)?;
             }
             v if member && raft::is_raft(v) => {

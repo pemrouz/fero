@@ -157,6 +157,13 @@ impl Resource {
     pub(crate) fn holds(&self, group: u16) -> bool {
         self.groups.get(ix(u32::from(group))).is_some_and(Option::is_some)
     }
+
+    /// For a restore: the one group this Node holds, none for both, and the
+    /// last entry each applied.
+    pub(crate) fn stands(&self) -> (Option<u16>, [u64; 2]) {
+        let group = if self.holds(0) && self.holds(1) { None } else { Some(u16::from(self.holds(1))) };
+        (group, self.groups.each_ref().map(|h| h.as_ref().map_or(0, |h| h.g.applied())))
+    }
 }
 
 /// A resource's group `group`, made: 4,096 slots, its half of them held,

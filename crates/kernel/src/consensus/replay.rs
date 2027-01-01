@@ -40,7 +40,7 @@ pub(super) struct Restoring {
     /// ([`Drive::bootstrap`]).
     pub(super) made: [bool; 2],
     /// The last entry each group applied before its table was lost (`lost.rs`),
-    /// 0 for one opened anew: none up to it is applied again.
+    /// 0 for one that held nothing: none up to it is applied again.
     pub(super) floor: [u64; 2],
 }
 
@@ -66,7 +66,7 @@ pub(super) struct Replay {
     batch: bool,
     /// The index of the save it began at, 0 for none: no entry up to it is
     /// taken again.
-    saved: u64,
+    saved: (u64, u64),
     /// The index the rows skip, 0 for none. A save's rows start at the mark
     /// taken as it began, among entries a later cut drops where the save
     /// stands before them: they are passed over until that cut.
@@ -122,8 +122,8 @@ impl Drive {
     }
 
     /// `key`'s group begins at the save whose head is `h` (spec/HEAL.md
-    /// 2.10, "A take loads a save").
-    pub(crate) fn begins_at(&mut self, key: Key, h: &ReadHead<'_>) {
+    /// 2.10, "A take loads a save"): whether it lacks the rows of it.
+    pub(crate) fn begins_at(&mut self, key: Key, h: &ReadHead<'_>) -> bool {
         let r = self.restoring.iter_mut().find(|r| r.is(key)).expect(IN);
         let g = &mut r.groups[ix(u32::from(key.1))];
         *g = Replay {
@@ -132,7 +132,7 @@ impl Drive {
             commit: h.index,
             applied: h.index,
             applied_term: h.term,
-            saved: h.index,
+            saved: (h.index, h.term),
             // A record is a batch's.
             batch: h.offset != 0,
             config: Config {
@@ -143,6 +143,7 @@ impl Drive {
             },
             ..Replay::default()
         };
+        h.index > r.floor[ix(u32::from(key.1))]
     }
 
     /// One piece of the rows of `of`'s restore (tape kind 6): every row from
@@ -197,7 +198,7 @@ impl Drive {
                 }
                 RowBody::Cut { from } => {
                     assert!(
-                        *from > g.commit || *from <= g.saved,
+                        *from > g.commit || *from <= g.saved.0,
                         "kernel: a cut row at {from}, at or below the commit, is the journal's fault"
                     );
                     g.tail.retain(|e| e.get_index() < *from);
@@ -207,10 +208,10 @@ impl Drive {
                     }
                 }
                 _ if g.skipped != 0 => {}
-                RowBody::Entry { index, .. } | RowBody::Member { index, .. } if *index <= g.saved => {}
+                RowBody::Entry { index, .. } | RowBody::Member { index, .. } if *index <= g.saved.0 => {}
                 RowBody::Entry { index, .. } | RowBody::Member { index, .. } => {
                     let at = g.tail.back().map_or(g.applied, pb::Entry::get_index);
-                    if g.saved != 0 && g.applied == g.saved && g.tail.is_empty() && *index > at + 1 {
+                    if g.saved.0 != 0 && g.applied == g.saved.0 && g.tail.is_empty() && *index > at + 1 {
                         g.skipped = at + 1;
                         continue;
                     }
@@ -254,6 +255,7 @@ impl Drive {
             if let Some(c) = self.copies.get_mut(&key) {
                 c.batched = g.batch;
                 c.confs = g.confs;
+                c.saves = (g.saved, g.saved);
                 c.alone(me, self.durable);
             }
             self.said.push((key, Said::Leader { term: g.term, leader: None }));
@@ -262,6 +264,13 @@ impl Drive {
                 self.bootstrap(key);
             }
             self.drain(key);
+            // Not where `io` could not keep the rows: the copy replaced is
+            // back, and its leader is told so.
+            let of = |m: &pb::Message| Some(m.get_snapshot()?.get_metadata()?.get_index());
+            let stands = |m: &pb::Message| of(m).is_some_and(|index| index <= g.commit);
+            if let Some(m) = self.after.remove(&key).filter(stands) {
+                self.step(key, m);
+            }
         }
     }
 }

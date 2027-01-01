@@ -66,7 +66,17 @@ impl SavedRows {
         group: Group,
         member: [u8; 16],
     ) -> Result<SavedRows, Lack> {
-        let path = folder.join(FOLDER).join(name(&file));
+        SavedRows::read(d, folder.join(FOLDER).join(name(&file)), file, group, member)
+    }
+
+    /// As [`SavedRows::find`], its file at `path`.
+    pub(crate) fn read(
+        d: &dyn Disk,
+        path: PathBuf,
+        file: Saved,
+        group: Group,
+        member: [u8; 16],
+    ) -> Result<SavedRows, Lack> {
         let read = found(d.open_read(&path)).and_then(|h| h.map(|h| Ok((begins(d, &h)?, d.size(&h)?))).transpose());
         let Some((bytes, size)) = read.map_err(|e| unread(&path, &e))? else { return Err(Lack::missing(&path)) };
         if head_of(&bytes, snapshot::FILE_KIND, snapshot::FILE_VERSION) == Head::Other {
@@ -121,7 +131,7 @@ fn unread(path: &Path, why: &dyn Display) -> Error {
 }
 
 /// The file's first bytes, its head whole in them if it has one.
-fn begins(d: &dyn Disk, h: &Handle) -> io::Result<Vec<u8>> {
+pub(crate) fn begins(d: &dyn Disk, h: &Handle) -> io::Result<Vec<u8>> {
     let mut room = FIRST;
     loop {
         let bytes = part(d, h, 0, room)?;
@@ -134,7 +144,7 @@ fn begins(d: &dyn Disk, h: &Handle) -> io::Result<Vec<u8>> {
 }
 
 /// The file's bytes from `at`, `room` of them or up to its end.
-fn part(d: &dyn Disk, h: &Handle, mut at: u64, room: usize) -> io::Result<Vec<u8>> {
+pub(crate) fn part(d: &dyn Disk, h: &Handle, mut at: u64, room: usize) -> io::Result<Vec<u8>> {
     let mut bytes = vec![0; room];
     let mut got = 0;
     while let Some(rest) = bytes.get_mut(got..).filter(|rest| !rest.is_empty()) {
@@ -168,6 +178,8 @@ pub struct Cursor {
     /// The number of this start's hold of the group, for whose copy they are
     /// loaded.
     pub hold: u64,
+    /// Whether the copy lacks the rows, and not their head alone.
+    whole: bool,
     at: u64,
     next: Next,
 }
@@ -181,10 +193,12 @@ enum Next {
 }
 
 impl Cursor {
-    /// At the first run of `rows`' file, for a copy held by hold `hold`.
+    /// At the first run of `rows`' file, for a copy held by hold `hold`
+    /// that has applied the entries to `applied`.
     #[must_use]
-    pub fn new(rows: Arc<SavedRows>, hold: u64) -> Cursor {
-        Cursor { rows, hold, at: 0, next: Next::Head }
+    pub fn new(rows: Arc<SavedRows>, hold: u64, applied: u64) -> Cursor {
+        let whole = rows.file.index > applied;
+        Cursor { rows, hold, whole, at: 0, next: Next::Head }
     }
 
     /// The next run, and where the one after it is; none after the last. A
@@ -204,7 +218,7 @@ impl Cursor {
                     (Box::new(RowBlocks::new(&head)), len)
                 };
                 bytes.truncate(ix64(len));
-                (HEAD, bytes, Some(Next::Rows(h, blocks)))
+                (HEAD, bytes, self.whole.then_some(Next::Rows(h, blocks)))
             }
             Next::Rows(h, blocks) => {
                 let mut room = ix64(most.saturating_add(BLOCK));

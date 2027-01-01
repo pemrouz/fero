@@ -311,6 +311,15 @@ pub enum Event<'a> {
         /// How many bytes it has, at least 1.
         len: u64,
     },
+    /// Kind 29, form 3: a save is the group's newest, flushed, and named by
+    /// its `start`.
+    Saved {
+        /// The group.
+        group: Group,
+        /// The index it stands at, and that entry's term.
+        index: u64,
+        term: u64,
+    },
     /// Kind 30: what a line call that gave anything gave the main thread,
     /// on the front thread. It is no input.
     Gave {
@@ -369,7 +378,7 @@ impl Event<'_> {
             Event::Part { .. } | Event::PartPointed { .. } => kind::PART,
             Event::Free { .. } => kind::FREE,
             Event::Held => kind::HELD,
-            Event::Save { .. } | Event::Load { .. } => kind::SAVE,
+            Event::Save { .. } | Event::Load { .. } | Event::Saved { .. } => kind::SAVE,
             Event::Gave { .. } => kind::GAVE,
         }
     }
@@ -418,6 +427,7 @@ impl Event<'_> {
             Event::Held => 0,
             Event::Save { .. } => 1 + GROUP + 1,
             Event::Load { len, .. } => 1 + GROUP + 24 + 1 + 8 + v(*len),
+            Event::Saved { .. } => 1 + GROUP + 16,
             Event::Gave { call, gave, bytes } => 1 + v(*gave) + gave::body_len(*call, *bytes),
         }
     }
@@ -560,6 +570,12 @@ pub fn put_event(out: &mut Vec<u8>, e: &Event<'_>) {
             out.push(*part);
             put_u64(out, *at);
             put_varint(out, *len);
+        }
+        Event::Saved { group, index, term } => {
+            out.push(3);
+            put_group(out, group);
+            put_u64(out, *index);
+            put_u64(out, *term);
         }
         Event::Gave { call, gave, bytes } => {
             out.push(*call);

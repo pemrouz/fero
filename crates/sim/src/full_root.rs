@@ -1342,7 +1342,7 @@ impl FullWorld {
             // lines past them alone (spec/DISK.md 2.7).
             let of: Vec<Vec<u64>> = rows
                 .into_iter()
-                .map(|(g, rows)| match self.root_loads(server, (r.resource, g), upto).filter(|_| r.anew) {
+                .map(|(g, rows)| match self.root_loads(server, (r.resource, g), upto).filter(|_| r.applied == [0; 2]) {
                     Some((mut its, rows)) => {
                         loads.append(&mut its);
                         rows

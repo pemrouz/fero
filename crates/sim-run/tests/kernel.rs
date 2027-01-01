@@ -169,7 +169,7 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // copy of its own plants test instead (`tests/members.rs`,
     // `tests/snap.rs`, `tests/home.rs`, `tests/heal.rs`,
     // `tests/quiet.rs`, `tests/found.rs`, `tests/full.rs`).
-    let healing: [&str; 100] = [
+    let healing: [&str; 102] = [
         "clean-stop.1",
         "clean-stop.2",
         "clean-stop.3",
@@ -260,6 +260,8 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         "raft-snapshot.1",
         "raft-snapshot.4",
         "raft-snapshot.5",
+        "raft-snapshot.6",
+        "raft-snapshot.7",
         "raft-snapshot.9",
         "recover.1",
         "recover.2",

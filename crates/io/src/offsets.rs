@@ -98,7 +98,7 @@ impl Offsets {
     pub(crate) fn of<'a>(logs: impl IntoIterator<Item = &'a Log>) -> Offsets {
         let each = |log: &Log| {
             let Seen { group, kept, .. } = log.seen.clone()?;
-            Some(((group.resource, group.group), Kept { soon: log.past(false).len() > FILES, ..kept }))
+            Some(((group.resource, group.group), Kept { soon: log.past().len() > FILES, ..kept }))
         };
         Offsets(logs.into_iter().filter_map(each).collect())
     }

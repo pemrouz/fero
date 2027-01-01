@@ -26,11 +26,18 @@
 //! asks wait for it here. A group this server let another start take is asked
 //! for again as one lost is, but its rows here are its holder's to the last.
 //! What reads either's rows goes on, and so do the table's root calls.
+//!
+//! **Filled** (2.15). A copy far behind another computer's is replaced by the
+//! rows its leader saved: it closes as a lost one does, `io` holds the folder
+//! throughout, and the restore begins at those rows.
 
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::mem;
 
+use wire::tape::Group;
+
+use crate::consensus::Fill;
 use crate::found::{name_hash, Dir};
 use crate::lead::UNKNOWN;
 use crate::node::{Fact, Node, NodeOut, IN};
@@ -101,7 +108,8 @@ impl Node {
         }
         self.subs_moved(number, address, out);
         if !asked {
-            self.parted(number, WRITE, out);
+            self.asks_again(number, WRITE, out);
+            self.parted(number, out);
         }
         self.roots_unknown(number, out);
     }
@@ -111,16 +119,22 @@ impl Node {
     pub(crate) fn given(&mut self, number: u64, out: &mut NodeOut) {
         let r = self.resources.get_mut(&number).expect(IN);
         r.lost = Some(Lost { holder: String::new(), stage: Stage::Asked, wall: self.wall, goes_on: true });
-        self.parted(number, GIVE, out);
+        self.asks_again(number, GIVE, out);
+        self.parted(number, out);
     }
 
-    /// The copies here of the table numbered `number` close, and the store
-    /// thread is asked for it again, by `form`.
-    fn parted(&mut self, number: u64, form: u8, out: &mut NodeOut) {
+    /// The store thread is asked for the table numbered `number` again, by
+    /// `form`.
+    fn asks_again(&self, number: u64, form: u8, out: &mut NodeOut) {
+        let r = &self.resources[&number];
+        out.stores.push(StoreAsk { resource: number, form, name: r.name.clone(), id: r.id });
+    }
+
+    /// The copies here of the table numbered `number` close.
+    fn parted(&mut self, number: u64, out: &mut NodeOut) {
         let r = &self.resources[&number];
         let id = r.id;
         let led = r.groups.each_ref().map(|h| h.as_ref().map(|h| h.term.is_some()));
-        out.stores.push(StoreAsk { resource: number, form, name: r.name.clone(), id });
         self.drive.as_mut().expect(IN).close(id);
         self.unkept(number);
         let r = self.resources.get_mut(&number).expect(IN);
@@ -226,13 +240,25 @@ impl Node {
             self.opens.holds(&r.name, Dir::Id(id));
         }
         let founds = matches!(r.founds, Founds::First(_));
-        // Both groups' under `one`, else the one this thread holds.
-        let group = if r.holds(0) && r.holds(1) { None } else { Some(u16::from(r.holds(1))) };
-        let applied = r.groups.each_ref().map(|h| h.as_ref().map_or(0, |h| h.g.applied()));
+        let (group, applied) = r.stands();
         self.drive.as_mut().expect(IN).open(id, group, (!founds, founds), applied);
         // The home entry that says this server makes a group applies once in
         // a life, and the group's first line may be lost with the table.
         self.grow_makes(number);
+        self.touch(number);
+    }
+
+    /// Saved rows of group `of` that came whole from its leader replace the
+    /// copy here (spec/DISK.md 2.15). The table waits for its restore as one
+    /// taken again does, and its rows stand as its holder's do.
+    pub(crate) fn filled(&mut self, of: Group, index: u64, hard: (u64, u64), out: &mut NodeOut) {
+        let (id, number) = (of.resource, self.ids[&of.resource]);
+        self.parted(number, out);
+        let r = self.resources.get_mut(&number).expect(IN);
+        r.lost = Some(Lost { holder: String::new(), stage: Stage::Held, wall: self.wall, goes_on: true });
+        let (held, applied) = r.stands();
+        self.drive.as_mut().expect(IN).restore(id, held, true, applied);
+        out.fills.push(Fill::Take { group: of, index, hard });
         self.touch(number);
     }
 }

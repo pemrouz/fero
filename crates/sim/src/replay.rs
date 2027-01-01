@@ -731,6 +731,7 @@ fn replay_with(
                 NodeIn::Boot { group: of, first, last, end, rows: &boot }
             }
             Event::Save { group, begins } => NodeIn::Save { group, begins },
+            Event::Saved { group, index, term } => NodeIn::Saved { group, index, term },
             Event::Load { group, file, part, at, len } => {
                 let t = made.taken.ok_or_else(|| format!("input {n} loads saved rows in a world with none"))?;
                 let (_, skip, bytes) = saved_of(t, group, file, n)?;

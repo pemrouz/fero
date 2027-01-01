@@ -24,6 +24,7 @@ use rule::rule;
 use wire::batch::Checked;
 use wire::frame;
 use wire::raft::{self as verbs, AppendHead, Appended, Data, Head, Kind, Raft as Verb, TimeoutNow, Vote, Voted};
+use wire::raft_heal::{self, Snapshot};
 use wire::tape::Group;
 use wire::{Keys, Refused};
 
@@ -126,11 +127,16 @@ pub(crate) fn bound() -> u64 {
     rule!("links.7", verbs::MOST, off = u64::MAX)
 }
 
-/// Whether `verb` is one of Raft's (SHAPES 7.4), or `QUIET` or `TRANSFER`,
-/// which go to their group's copy as they do (spec/HEAL.md 2.9;
-/// spec/DISK.md 2.14).
+/// Whether `verb` is one of Raft's (SHAPES 7.4), or one that goes to its
+/// group's copy as they do ([`is_heal`]).
 pub(crate) const fn is_verb(verb: u8) -> bool {
-    verbs::is_raft(verb) || matches!(verb, frame::QUIET | frame::TRANSFER)
+    verbs::is_raft(verb) || is_heal(verb)
+}
+
+/// Whether `verb` is `QUIET` (spec/HEAL.md 2.9), `TRANSFER` (spec/DISK.md
+/// 2.14) or `SNAPSHOT` (2.15).
+const fn is_heal(verb: u8) -> bool {
+    matches!(verb, frame::QUIET | frame::TRANSFER | frame::SNAPSHOT)
 }
 
 /// Whether a message of `verb` with `flags` is one that two starts of one
@@ -171,7 +177,8 @@ pub(crate) fn mark(data: &pb::Data) -> Option<Checked> {
 /// 2.6): its length, its checksum, its head and every record. The frame's
 /// checksum leaves batches out, so a bad one is caught here, at the link's
 /// read, before Raft takes it, never a row, an answer or a count toward a
-/// commit. Each read's mark goes on `marks`, in the order the batches
+/// commit. Of a `SNAPSHOT` only one with no rows of its own reads: `io` takes
+/// the chunks, and the word of how much is kept. Each read's mark goes on `marks`, in the order the batches
 /// came, for [`read`]. Off, no batch is read here and none is marked: the
 /// apply reads each strictly.
 pub(crate) fn check(
@@ -182,9 +189,14 @@ pub(crate) fn check(
     keys: &mut Keys,
     marks: &mut Vec<Option<Checked>>,
 ) -> bool {
-    if matches!(verb, frame::QUIET | frame::TRANSFER) {
-        let m = wire::raft_heal::read(verb, flags, body, bound());
-        return m.is_ok_and(|m| m.head.from == from && m.head.to == to);
+    if is_heal(verb) {
+        let Ok(m) = raft_heal::read(verb, flags, body, bound()) else { return false };
+        let of_io = match m.verb {
+            raft_heal::Verb::Snapshot(Snapshot::Chunk { bytes, .. }) => !bytes.is_empty(),
+            raft_heal::Verb::Snapshot(Snapshot::Kept(_)) => true,
+            _ => false,
+        };
+        return m.head.from == from && m.head.to == to && !of_io;
     }
     let Ok(v) = verbs::read(verb, flags, body, bound()) else { return false };
     if v.head().from != from || v.head().to != to {

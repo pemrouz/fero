@@ -768,7 +768,7 @@ fn after(journal: &[Row], whole: &BTreeMap<Key, File>, commits: &[(&str, u64)]) 
     let (mut tape, mut out) = (Tape::new(&Header { epoch: 2, member: [1; 16] }, 1), NodeOut::default());
     for name in [SESSIONS, ORDERS] {
         node.step(NodeIn::Line(LineCall::Open { name, options: options_of(name) }), &mut tape, &mut out);
-        assert!(out.restores[0].anew, "a new life's groups hold nothing");
+        assert_eq!(out.restores[0].applied, [0; 2], "a new life's groups hold nothing");
         let id = name_hash("shop", name);
         let mut rows: Vec<Row> = journal.to_vec();
         for (&(_, commit), group) in commits.iter().filter(|c| c.0 == name).zip(0..) {

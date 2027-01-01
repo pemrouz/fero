@@ -131,7 +131,7 @@ pub use check::Stamp;
 pub use chunks::{Chunks, Share};
 #[cfg(feature = "tally")]
 pub use consensus::Done;
-pub use consensus::{grant::grant_line, Back, Config, CopyView, Dials, Restore, Row, RowBody};
+pub use consensus::{grant::grant_line, Back, Config, CopyView, Dials, Fill, Restore, Row, RowBody};
 #[cfg(feature = "tally")]
 pub use effect::Judged;
 pub use effect::{Again, Answer, CallEnd, CallUp, Effects, Notice, Reply, Retold, Span, Verdict};

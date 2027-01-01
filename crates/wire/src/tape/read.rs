@@ -105,8 +105,8 @@ pub enum Bad {
     Boot,
     /// A store call done (kind 5) of a form other than 1 to 3.
     Store,
-    /// A save's step or a save loaded (kind 29) of a form other than 1 or
-    /// 2, or a run of a part other than 1 to 3, of no byte, or that ends
+    /// A save's step, or a save loaded or named (kind 29), of a form other
+    /// than 1 to 3, or a run of a part other than 1 to 3, of no byte, or that ends
     /// past a `u64`.
     Save,
     /// What a call gave (kind 30) of a call other than 2, 6, 8 or 10, of
@@ -569,11 +569,14 @@ impl<'a> Iterator for Events<'a> {
     }
 }
 
-/// Kind 29: a step of a save, or a run of one loaded.
+/// Kind 29: a step of a save, a run of one loaded, or one named.
 fn save<'a>(b: &mut Reader<'a>) -> Result<Event<'a>, Bad> {
     let (form, group) = (b.u8()?, b.group()?);
     if form == 1 {
         return Ok(Event::Save { group, begins: b.flag()? });
+    }
+    if form == 3 {
+        return Ok(Event::Saved { group, index: b.u64()?, term: b.u64()? });
     }
     let file = (b.u64()?, b.u64()?, b.u64()?);
     let (part, at, len) = (b.u8()?, b.u64()?, b.varint()?);

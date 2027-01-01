@@ -17,11 +17,12 @@ use alloc::vec::Vec;
 use rule::rule;
 use wire::answer::Member;
 use wire::num::{ix, len64};
+use wire::raft_heal::{Snapshot, Verb as HealVerb};
 use wire::slot::SLOTS;
 use wire::tape::{Ends, Event, Group as TapeGroup, Hand};
 
 use crate::chunks::Chunks;
-use crate::consensus::{Back, Dials, Drive, Restore, Row, Said};
+use crate::consensus::{Back, Dials, Drive, Fill, Restore, Row, Said};
 use crate::effect::Effects;
 use crate::fresh::Point;
 use crate::group::Group;
@@ -192,6 +193,9 @@ pub enum NodeIn<'a> {
     /// word and index, `part` [`saves::HEAD`](crate::saves::HEAD), `ROWS`
     /// or `TABLES`, `at` its first byte there.
     Load { group: TapeGroup, file: (u64, u64, u64), part: u8, at: u64, bytes: &'a [u8] },
+    /// Tape 29, form 3: the save of a group at `index` is its newest: its
+    /// file is flushed, and its `start` names it.
+    Saved { group: TapeGroup, index: u64, term: u64 },
     /// Tape 8, 11 to 15, 19 and 22: a call over the line.
     Line(LineCall<'a>),
     /// Tape 23: a hand-off, under `Threads::Group` alone (spec/SHELL.md
@@ -356,6 +360,8 @@ pub struct NodeOut {
     pub flush: bool,
     /// The read-backs asked of the journal.
     pub backs: Vec<Back>,
+    /// What is done with saved rows, sent and come (spec/DISK.md 2.15).
+    pub fills: Vec<Fill>,
     /// The restores asked of the journal, one a reopen of
     /// a resource whose copies handed out a row in this life
     /// (spec/SHELL.md 2.6).
@@ -416,6 +422,7 @@ impl NodeOut {
         self.rows.clear();
         self.flush = false;
         self.backs.clear();
+        self.fills.clear();
         self.restores.clear();
         self.looks.clear();
         self.stores.clear();
@@ -890,7 +897,7 @@ impl Node {
         self.links.frame(link, bytes, only, cut, out);
         self.heard_on(link);
         self.route(out);
-        self.verbs_in();
+        self.verbs_in(out);
         self.pings_in(out);
     }
 
@@ -915,6 +922,9 @@ impl Node {
                 }
             }
             NodeIn::LinkDown { link } => {
+                if let Some(n) = self.links.server_of(*link) {
+                    self.drive.as_mut().expect(IN).unsent_to(n);
+                }
                 self.links.down(*link);
                 self.gone(*link);
                 // Its root calls: under `Threads::Group` the hub no longer
@@ -958,6 +968,9 @@ impl Node {
                 self.drive.as_mut().expect(IN).boot(*group, *first, *last, *end, rows);
             }
             NodeIn::Save { group, begins } => out.save = Some(self.save(*group, *begins)),
+            NodeIn::Saved { group, index, term } => {
+                self.drive.as_mut().expect(IN).saved((group.resource, group.group), (*index, *term));
+            }
             NodeIn::Load { group, part, bytes, .. } => self.load_run(*group, *part, bytes),
             NodeIn::Line(call) => {
                 take = matches!(call, LineCall::Take(_));
@@ -1090,7 +1103,9 @@ impl Node {
                         "kernel: resource {n} owes a hand-off, and the step did not note it"
                     );
                 }
-                let owes = h.owes || r.ready() || h.g.fresh_calls() > 0 || h.g.window.asked();
+                // A group whose saved rows are loading owes at the load's end.
+                let owed = h.owes || h.g.fresh_calls() > 0 || h.g.window.asked();
+                let owes = r.ready() || h.load.is_none() && owed;
                 assert!(
                     !owes || self.owing.binary_search(n).is_ok(),
                     "kernel: resource {n} owes the main thread an item, and no step since the last take noted it"
@@ -1379,6 +1394,12 @@ impl Node {
         }
         d.sends.clear();
         d.sent.clear();
+        for (to, head) in core::mem::take(&mut d.fills) {
+            match self.link_of(to) {
+                Some(link) => out.fills.push(Fill::Send { link, head }),
+                None => d.unsent((head.group.resource, head.group.group), head.to),
+            }
+        }
         self.quiet_out(&mut d, out);
         out.rows.append(&mut d.rows);
         out.flush |= core::mem::take(&mut d.flush);
@@ -1442,11 +1463,14 @@ impl Node {
 
     /// The Raft verbs the last frame brought from a member,
     /// each into its copy, or what another start of this root asked or gave:
-    /// a read index (`consensus/voice.rs`) or a group (`give.rs`). One for a
+    /// a read index (`consensus/voice.rs`) or a group (`give.rs`); or what
+    /// became of saved rows: `io` hands the head of those that came whole as
+    /// the one message of a frame, and a member says so of its own that did
+    /// not (spec/DISK.md 2.15). One for a
     /// resource not open here, or a group past 1, is dropped: a peer may
     /// open a resource first (spec/SHELL.md 2.6).
-    fn verbs_in(&mut self) {
-        let mut wanted = None;
+    fn verbs_in(&mut self, out: &mut NodeOut) {
+        let (mut wanted, mut filled) = (None, None);
         let d = self.drive.as_mut().expect(IN);
         let mut marks = self.links.marks().iter();
         for (link, verb, flags, body) in self.links.verbs() {
@@ -1457,6 +1481,17 @@ impl Node {
             if verb == wire::frame::TRANSFER {
                 let m = wire::raft_heal::read(verb, flags, body, u64::MAX);
                 wanted = Some(m.expect("kernel: a TRANSFER the link's read took reads again").head.group);
+                continue;
+            }
+            if verb == wire::frame::SNAPSHOT {
+                let m = wire::raft_heal::read(verb, flags, body, u64::MAX);
+                let m = m.expect("kernel: a SNAPSHOT the link's read took reads again");
+                match m.verb {
+                    HealVerb::Snapshot(Snapshot::Chunk { first: Some(s), .. }) => {
+                        filled = Some((m.head, s.index, s.term))
+                    }
+                    _ => d.unsent((m.head.group.resource, m.head.group.group), m.head.from),
+                }
                 continue;
             }
             let (g, m) = crate::consensus::verbs::read(verb, flags, body, &mut marks)
@@ -1472,6 +1507,12 @@ impl Node {
         }
         if let Some(group) = wanted {
             self.asked_for(group);
+        }
+        if let Some((head, index, term)) = filled {
+            match self.drive.as_mut().expect(IN).fill(&head, index, term) {
+                Some(hard) => self.filled(head.group, index, hard, out),
+                None => out.fills.push(Fill::Drop { group: head.group }),
+            }
         }
     }
 

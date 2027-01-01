@@ -208,7 +208,8 @@ const CASES: &[(&str, Case)] = &[
     ("tape-step", Case::Event(Event::Step { resource: 300, group: 1, room: 4096, asks: STEP_ENDS })),
     ("tape-save", Case::Event(Event::Save { group: G_BACK, begins: true })),
     ("tape-load", Case::Event(Event::Load { group: G_BACK, file: (3, 1 << 40, 9000), part: 2, at: 134, len: 65_600 })),
-    ("bad-tape-save-form-3", BadEvent(Bad::Save)),
+    ("tape-saved", Case::Event(Event::Saved { group: G_BACK, index: 9000, term: 7 })),
+    ("bad-tape-save-form-4", BadEvent(Bad::Save)),
     ("bad-tape-save-flag-2", BadEvent(Bad::Flag)),
     ("bad-tape-load-part-4", BadEvent(Bad::Save)),
     ("bad-tape-load-empty", BadEvent(Bad::Save)),
@@ -546,6 +547,10 @@ mod json {
             ),
             Event::Save { group: g, begins } => {
                 format!("{{\"kind\":\"save\",\"group\":{},\"begins\":{begins}}}", group(g))
+            }
+            Event::Saved { group: g, index, term } => {
+                let (index, term) = (num(index), num(term));
+                format!("{{\"kind\":\"saved\",\"group\":{},\"index\":{index},\"term\":{term}}}", group(g))
             }
             Event::Load { group: g, file: (hold, word, index), part, at, len } => format!(
                 "{{\"kind\":\"load\",\"group\":{},\"hold\":{},\"word\":{},\"index\":{},\"part\":{},\"at\":{},\"len\":{}}}",
@@ -944,6 +949,7 @@ fn one_of_each() -> Vec<Event<'static>> {
         Event::Step { resource: 300, group: u16::MAX, room: 1 << 20, asks: STEP_ENDS },
         Event::Save { group: g, begins: false },
         Event::Load { group: g, file: (u64::MAX, u64::MAX, 1), part: 3, at: u64::MAX - 1, len: 1 },
+        Event::Saved { group: g, index: u64::MAX, term: 1 },
         Event::Gave { call: 2, gave: 317, bytes: Some(GAVE_TAKE) },
         Event::Gave { call: 10, gave: 1, bytes: Some(&[3]) },
         Event::Gave { call: 8, gave: u64::MAX, bytes: None },

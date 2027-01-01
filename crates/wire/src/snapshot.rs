@@ -354,6 +354,21 @@ fn put_stream(out: &mut Vec<u8>, st: Stream<'_>) {
 /// their place empty and gives them once the last row is written.
 pub type Sealed = (u64, [u8; 12]);
 
+/// How many bytes field 1 takes: the header, then the own part.
+pub const OWN: u64 = file::HEADER as u64 + 28;
+
+/// Writes field 1, which a file says of its copy alone, [`OWN`] bytes long:
+/// the rest of a file is the same whichever copy holds it.
+pub fn put_own(out: &mut Vec<u8>, header: &Header, own: &Own) {
+    put_header(out, FILE_KIND, FILE_VERSION, header);
+    let from = out.len();
+    for v in [own.mark, own.term, own.vote] {
+        put_u64(out, v);
+    }
+    let crc = crc32(out.get(from..).unwrap_or_default());
+    out.extend_from_slice(&crc.to_le_bytes());
+}
+
 /// Writes a snapshot file in parts: the head at once, each row as it comes,
 /// whole blocks going out as they fill, then the tables. It writes what it
 /// is given; the read is the check.
@@ -373,13 +388,7 @@ impl Writer {
     /// Begins a file: `out` gains its header and its head, with 12 bytes
     /// empty for fields 9 and 10.
     pub fn new(out: &mut Vec<u8>, h: &Head<'_>) -> Writer {
-        put_header(out, FILE_KIND, FILE_VERSION, &h.header);
-        let own = out.len();
-        for v in [h.own.mark, h.own.term, h.own.vote] {
-            put_u64(out, v);
-        }
-        let crc = crc32(out.get(own..).unwrap_or_default());
-        out.extend_from_slice(&crc.to_le_bytes());
+        put_own(out, &h.header, &h.own);
         let mut head = Vec::new();
         put_u16(&mut head, FORMAT);
         head.extend_from_slice(&h.group.resource);

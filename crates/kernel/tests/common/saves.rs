@@ -128,10 +128,23 @@ pub fn save(g: Group, mut step: impl FnMut(NodeIn<'_>) -> Save) -> Option<File> 
 
 /// Gives a restore of table `id` what a take reads: each group's save in
 /// `whole`, a run a part, then the rows of `journal` above it in one piece.
-pub fn take(id: [u8; 16], journal: &[Row], whole: &BTreeMap<([u8; 16], u16), File>, mut step: impl FnMut(NodeIn<'_>)) {
-    for group in 0..2 {
+pub fn take(id: [u8; 16], journal: &[Row], whole: &BTreeMap<([u8; 16], u16), File>, step: impl FnMut(NodeIn<'_>)) {
+    again(id, [0; 2], journal, whole, step);
+}
+
+/// The same for groups that have applied the entries to `applied`: of a save
+/// no later than those, the head alone.
+pub fn again(
+    id: [u8; 16],
+    applied: [u64; 2],
+    journal: &[Row],
+    whole: &BTreeMap<([u8; 16], u16), File>,
+    mut step: impl FnMut(NodeIn<'_>),
+) {
+    for (group, applied) in (0..2).zip(applied) {
         let Some(f) = whole.get(&(id, group)) else { continue };
-        for (part, at, bytes) in runs(&f.bytes) {
+        let all = head(&f.bytes).expect("a head reads").0.index > applied;
+        for (part, at, bytes) in runs(&f.bytes).into_iter().take(if all { 3 } else { 1 }) {
             step(NodeIn::Load { group: Group { resource: id, group }, file: (1, 1, 1), part, at, bytes });
         }
     }

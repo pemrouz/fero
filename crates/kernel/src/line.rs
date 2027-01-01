@@ -774,6 +774,10 @@ impl Node {
                 crate::node::note(&mut self.touched, number);
             }
             for h in r.groups.iter_mut().flatten() {
+                // Half a save's rows are of no commit: its end owes the take.
+                if h.load.is_some() {
+                    continue;
+                }
                 // Under `group` form 25 says the main thread has the take;
                 // under `one` it has it at once (spec/ROWSTORE.md part 2).
                 let take = if two { Input::Ahead } else { Input::Take };

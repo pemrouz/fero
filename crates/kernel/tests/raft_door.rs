@@ -1340,6 +1340,81 @@ fn append_batch(batch: &[u8]) -> Vec<u8> {
     m
 }
 
+/// D37 (`raft-snapshot.6`; spec/DISK.md 2.15): a voter that lacks an entry
+/// its group saved twice since is given the newest saved rows, once, and no
+/// read-back; one that lacks only later ones is asked one. They go again an
+/// election timeout after the voter said no, or its link ended. Once it
+/// answers from where they stand it goes on from there.
+#[test]
+fn d37_raft_snapshot_6_a_voter_far_behind_is_given_the_newest_saved_rows() {
+    for holds in [0, 3, 4] {
+        let (mut t, ms) = T::leader(Dials { memory_cap: 0, ..dials() });
+        t.durable(2);
+        t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, 1));
+        assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+        for n in 1..=12 {
+            assert_eq!(client_write_n(&mut t, 7, n), []);
+            let chain = t.out.rows.last().unwrap().chain;
+            t.durable(chain);
+            t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, n + 1));
+            t.tick(ms + n);
+        }
+        for index in [4, 9] {
+            t.step(NodeIn::Saved { group: g0(), index, term: 1 });
+        }
+        // It comes back, holding that many entries.
+        let back = if holds == 0 { beat_answer(OTHER_ID, ME_ID, 1) } else { appended(OTHER_ID, ME_ID, 1, holds) };
+        t.heard(TO_OTHER, &back);
+        let mut at = ms + 13;
+        t.tick(at);
+        if holds == 4 {
+            // The entry saved at is asked of no log, which may begin after it:
+            // the save says its term.
+            let b = kernel::Back { group: g0(), voter: 2, first: 5, last: 13 };
+            assert_eq!(t.out.backs, core::slice::from_ref(&b));
+            assert_eq!(t.out.fills, []);
+            t.answer(&b, 99);
+            assert_eq!(t.node.kept(1, 0), Some((5, 13)));
+            continue;
+        }
+        let send = |link| [kernel::Fill::Send { link, head: head(ME_ID, OTHER_ID, 1) }];
+        assert_eq!((&t.out.fills[..], &t.out.backs[..]), (&send(TO_OTHER)[..], &[][..]), "holds {holds}");
+        // Ticks with both voters heard, until the rows go again or `most`.
+        let mut ticks = |t: &mut T, other: u32, most: u64| {
+            (1..=most).find(|_| {
+                at += 1;
+                t.tick(at);
+                let fills = t.out.fills.clone();
+                t.heard(TO_PEER, &beat_answer(PEER_ID, ME_ID, 1));
+                t.heard(other, &beat_answer(OTHER_ID, ME_ID, 1));
+                assert!(fills.is_empty() || fills == send(other), "{fills:?}");
+                !fills.is_empty()
+            })
+        };
+        assert_eq!(ticks(&mut t, TO_OTHER, 50), None, "one on its way at a time");
+        let mut no = Vec::new();
+        let lost = wire::raft_heal::Verb::Snapshot(wire::raft_heal::Snapshot::Lost);
+        wire::raft_heal::put(&mut no, &wire::raft_heal::Message { head: head(OTHER_ID, ME_ID, 1), verb: lost })
+            .unwrap();
+        t.heard(TO_OTHER, &no);
+        assert_eq!(ticks(&mut t, TO_OTHER, 50), Some(11), "after an election timeout");
+        t.step(NodeIn::LinkDown { link: TO_OTHER });
+        assert_eq!(t.up(9, Role::Member, OTHER), []);
+        assert_eq!(ticks(&mut t, 9, 50), Some(11), "its link ended");
+        // It stands at the save's index: a read-back brings the rest.
+        t.heard(9, &appended(OTHER_ID, ME_ID, 1, 9));
+        assert_eq!(ticks(&mut t, 9, 1), None);
+        assert_eq!(t.node.kept(1, 0), Some((14, 13)));
+    }
+}
+
+/// D37's bite: with `raft-snapshot.6` off it is asked a read-back.
+#[test]
+#[cfg(feature = "switch")]
+fn d37_raft_snapshot_6_off_bites() {
+    bites("raft-snapshot.6", "d37_raft_snapshot_6_a_voter_far_behind_is_given_the_newest_saved_rows");
+}
+
 /// D19 (`batch-checksum.1`): a member's batch is checked as it comes, at
 /// the link's read: one whose checksum is wrong (the frame's checksum
 /// leaves batches out) closes the link `bad-shape` before Raft takes it,
@@ -1473,7 +1548,7 @@ fn d20_a_reopen_restores_its_copies_from_the_journal() {
     t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
     t.step(NodeIn::Line(LineCall::Open { name: NAME, options: IN_GROUPS }));
     assert_eq!(t.out.line, 2);
-    assert_eq!(t.out.restores, [Restore { resource: id(), last, group: None, anew: true }]);
+    assert_eq!(t.out.restores, [Restore { resource: id(), last, group: None, applied: [0; 2] }]);
     assert_eq!(t.node.kept(2, 0), None, "no copy before the restore's last piece");
     // OTHER asks for a vote in term 1 meanwhile: dropped.
     assert_eq!(t.heard(TO_OTHER, &vote(OTHER_ID, ME_ID, 1, (1, 2), false)), []);
@@ -1507,10 +1582,10 @@ fn d20_a_close_during_a_restore_drops_it() {
     t.durable(1);
     t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
     t.step(NodeIn::Line(LineCall::Open { name: NAME, options: IN_GROUPS }));
-    assert_eq!(t.out.restores, [Restore { resource: id(), last: 1, group: None, anew: true }]);
+    assert_eq!(t.out.restores, [Restore { resource: id(), last: 1, group: None, applied: [0; 2] }]);
     t.step(NodeIn::Line(LineCall::Close { resource: 2 }));
     t.step(NodeIn::Line(LineCall::Open { name: NAME, options: IN_GROUPS }));
-    assert_eq!(t.out.restores, [Restore { resource: id(), last: 1, group: None, anew: true }], "asked again");
+    assert_eq!(t.out.restores, [Restore { resource: id(), last: 1, group: None, applied: [0; 2] }], "asked again");
     let rows: Vec<Row> = t.journal.values().cloned().collect();
     t.step(NodeIn::Boot { group: g0(), first: 1, last: 1, end: Ends::Last, rows: &rows });
     assert_eq!(t.node.kept(3, 0), None, "the first answer is passed over");
@@ -2220,7 +2295,7 @@ fn d35_a_reopen_s_notices_past_the_take_room_are_told_in_parts() {
         t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
         t.step(NodeIn::Line(LineCall::Open { name: NAME, options: IN_GROUPS }));
         let last = *t.journal.keys().last().unwrap();
-        assert_eq!(t.out.restores, [Restore { resource: id(), last, group: None, anew: true }]);
+        assert_eq!(t.out.restores, [Restore { resource: id(), last, group: None, applied: [0; 2] }]);
         let rows: Vec<Row> = t.journal.values().cloned().collect();
         t.step(NodeIn::Boot { group: g0(), first: 1, last, end: Ends::Last, rows: &rows });
         assert_eq!(t.node.group(2, 0).unwrap().0.applied(), 41, "the restore applied every entry");

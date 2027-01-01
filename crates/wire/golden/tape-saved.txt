@@ -1,0 +1,8 @@
+= {"form":"tape-event","event":{"kind":"saved","group":{"resource":"0102030405060708090a0b0c0d0e0f10","group":"1"},"index":"9000","term":"7"}}
+1d                       # SHAPES 10.4 field 1 kind: 29, a save's step, or a save loaded or named (11.10)
+23                       # SHAPES 10.4 field 2 length: varint, 35 bytes of body
+03                       # SHAPES 10.4 body: form u8, 3, a save named
+01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10 # SHAPES 10.4 body: group, SHAPES 2: the resource id, 16 bytes
+01 00                    # SHAPES 10.4 body: group, SHAPES 2: the group number u16, 1
+28 23 00 00 00 00 00 00  # SHAPES 10.4 body: the index it stands at u64, 9,000
+07 00 00 00 00 00 00 00  # SHAPES 10.4 body: that entry's term u64, 7

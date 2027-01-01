@@ -150,9 +150,10 @@ impl Node {
         if part == HEAD {
             let (head, _) = snapshot::head(bytes).expect(READ);
             assert!(h.load.is_none(), "kernel: a second save loads over one: the caller's fault");
-            h.load = Some(Load::begin(&mut h.g, &head, r.opened));
-            d.begins_at(key, &head);
-            self.unload(number, of.group);
+            if d.begins_at(key, &head) {
+                h.load = Some(Load::begin(&mut h.g, &head, r.opened));
+                self.unload(number, of.group);
+            }
             return;
         }
         let load = h.load.as_mut().expect("kernel: a save's head loads first");

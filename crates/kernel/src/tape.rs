@@ -24,7 +24,7 @@ use wire::num::{ix64, len64, put_varint, varint_len};
 use wire::rows::Conf;
 use wire::tape::{put_cut, put_event, put_header, Event, Fnv, Header};
 
-use crate::consensus::{Row, RowBody};
+use crate::consensus::{Fill, Row, RowBody};
 use crate::node::{LogRead, NodeIn, NodeOut};
 use crate::saves::Save;
 
@@ -128,6 +128,7 @@ impl Tape {
             &NodeIn::Load { group, file, part, at, bytes } => {
                 self.put(&Event::Load { group, file, part, at, len: len64(bytes) });
             }
+            &NodeIn::Saved { group, index, term } => self.put(&Event::Saved { group, index, term }),
             // `input-recorder.6`: a call over the line is recorded like a
             // frame. Off, it is not recorded.
             NodeIn::Line(call) => rule!("input-recorder.6", {
@@ -363,6 +364,21 @@ impl Tape {
                 d.fold(&b.voter.to_le_bytes());
                 d.fold_u64(b.first);
                 d.fold_u64(b.last);
+            }
+        }
+        // What is done with saved rows, only when any is.
+        if !out.fills.is_empty() {
+            d.fold_u64(len64(&out.fills));
+            for f in &out.fills {
+                let (code, group, n) = match f {
+                    Fill::Send { link, head } => (0, head.group, [u64::from(*link), head.term, 0]),
+                    Fill::Drop { group } => (1, *group, [0; 3]),
+                    Fill::Take { group, index, hard } => (2, *group, [*index, hard.0, hard.1]),
+                };
+                d.fold(&[code]);
+                d.fold(&group.resource);
+                d.fold(&group.group.to_le_bytes());
+                n.iter().for_each(|&n| d.fold_u64(n));
             }
         }
         // The restores asked, only when there are any.
