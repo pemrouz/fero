@@ -62,7 +62,7 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::batch::Checked;
-use wire::change::STEP_TEXT;
+use wire::change::{Type, STEP_TEXT};
 use wire::num::{ix, ix64, len32, len64};
 use wire::record::Body;
 use wire::slot::{slot_of, SLOT_MASK};
@@ -73,6 +73,7 @@ use wire::{Keys, Reader, Version};
 
 use crate::apply::{parts, version};
 use crate::chunks::Chunks;
+use crate::effect::Notice;
 use crate::group::Group;
 use crate::index::Id;
 use crate::input::Entry;
@@ -977,29 +978,38 @@ fn key_slot(key: &[u8]) -> u16 {
     payload.map_or(0, |p| slot_of(p, SLOT_MASK))
 }
 
-/// A snapshot loaded into a new group, a piece a step.
+/// A snapshot loaded into a group, a piece a step: a new one, or one whose
+/// rows were too far behind to be brought up by its log (spec/DISK.md 2.15).
 #[derive(Debug, Default)]
 pub struct Load {
     rows: u64,
     /// The room a value's tags are read with.
     keys: Keys,
+    /// Into a group the main thread was told of, whose rows then change as by
+    /// records: the row number of each of the snapshot's rows, in its order,
+    /// which a new group's places follow by themselves.
+    over: Option<Vec<u32>>,
 }
 
 impl Load {
-    /// Begins the load of the snapshot whose head is `s` into `g`, a new
-    /// group with nothing in it: the applied index and the commit, each
-    /// slot's sequence and the offset of the next record. Node steps no
-    /// other input of the group until [`Load::end`].
+    /// Begins the load of the snapshot whose head is `s` into `g`: the
+    /// applied index and the commit, each slot's sequence and the offset of
+    /// the next record. Of a group with rows only those stay. Once the main
+    /// thread was `told` of the group, each row the snapshot has otherwise
+    /// changes as by a record of its own; before that it reads them from the
+    /// open's answer on. Node steps no other input of the group until
+    /// [`Load::end`].
     ///
     /// # Panics
-    /// If `g` holds anything, `s` is another group's, or a cursor's slot is
-    /// not one `g` holds: each the caller's fault, or a file `wire`'s
-    /// checks passed that no cut wrote.
+    /// If `g` applied an entry past `s`, `s` is another group's, or a
+    /// cursor's slot is not one `g` holds: each the caller's fault, or a file
+    /// `wire`'s checks passed that no cut wrote.
     #[must_use]
-    pub fn begin(g: &mut Group, s: &ReadHead<'_>) -> Load {
+    pub fn begin(g: &mut Group, s: &ReadHead<'_>, told: bool) -> Load {
         assert!(
-            g.applied == 0 && g.next == 1 && g.share.given() == 0 && g.index.is_empty() && g.streams.all().is_empty(),
-            "kernel: a snapshot loads into a new group with nothing in it, not one at {}",
+            g.applied <= s.index && g.overlay.is_empty(),
+            "kernel: a snapshot at {} loads into a group that is not past it and judges nothing, not one at {}",
+            s.index,
             g.applied
         );
         assert!(
@@ -1008,6 +1018,8 @@ impl Load {
             s.group.group,
             g.opts.group
         );
+        let over = (told || g.share.given() > 0).then(Vec::new);
+        g.begins_again();
         let (first, count) = g.opts.held;
         for (slot, v) in s.cursor {
             assert!(
@@ -1024,7 +1036,7 @@ impl Load {
         g.tail.commit = g.tail.commit.max(s.index);
         g.next = s.offset + 1;
         g.next_end = g.next;
-        Load::default()
+        Load { over, ..Load::default() }
     }
 
     /// Ends the load, every row in its place: the rows' ends and ties, the
@@ -1038,7 +1050,10 @@ impl Load {
     /// a tie is of no row: a file `wire`'s checks passed that no cut wrote.
     pub fn end(self, g: &mut Group, c: &mut Chunks, t: &ReadTables<'_>) {
         t.extras(|place, x| {
-            let row = u32::try_from(place).ok().and_then(|k| g.share.row(k));
+            let row = u32::try_from(place).ok().and_then(|k| match &self.over {
+                None => g.share.row(k),
+                Some(rows) => rows.get(ix(k)).copied(),
+            });
             let row = row.expect("kernel: a snapshot's end or tie is of a row it holds");
             let p = c.place_mut(row);
             assert!(p.here_applied(), "kernel: a snapshot's end or tie is of a row that is there");
@@ -1077,8 +1092,11 @@ impl Load {
         for session in t.sessions() {
             g.lapses.ended_applied(session);
         }
-        g.window.loaded();
-        g.taken = g.applied;
+        // What changed over a group with rows is the next take's to tell.
+        if self.over.is_none() {
+            g.window.loaded();
+            g.taken = g.applied;
+        }
     }
 
     /// One piece of rows from `rows` into `g`, at most `size`'s: each into
@@ -1105,34 +1123,75 @@ impl Load {
         false
     }
 
-    /// One row into a new place: a row there, or an absent row as a place
-    /// with no row that keeps its remove's version (SHAPES 9 field 7).
+    /// One row into its place, a new one or the one its key has: a row there,
+    /// or an absent row as a place with no row that keeps its remove's
+    /// version (SHAPES 9 field 7).
     fn put(&mut self, g: &mut Group, c: &mut Chunks, r: Row<'_>) {
         let h = g.index.hash(r.key);
         let found = g.index.find(h, |id| match id {
             Id::Row(x) => c.place(x).key_is(&g.big, &KeyWords::pack(r.key)),
             Id::Overlay(_) => false,
         });
-        let Err(hole) = found else {
-            panic!("kernel: a snapshot holds a key twice, the row of version {:?}", r.version)
+        let row = match found {
+            Err(hole) => {
+                let row = g.share.give(c, &g.big, r.key);
+                self.make(g, c.place_mut(row), row, r);
+                g.index.put(hole, Id::Row(row));
+                row
+            }
+            Ok(Id::Row(row)) if self.over.is_some() => {
+                self.change(g, c.place_mut(row), row, r);
+                row
+            }
+            Ok(_) => panic!("kernel: a snapshot holds a key twice, the row of version {:?}", r.version),
         };
-        let row = g.share.give(c, &g.big, r.key);
-        let p = c.place_mut(row);
+        self.rows += 1;
+        if let Some(rows) = &mut self.over {
+            rows.push(row);
+        }
+    }
+
+    /// A key's first place, `p`.
+    fn make(&mut self, g: &mut Group, p: &mut Place, row: u32, r: Row<'_>) {
         let here = r.here();
         p.make(&mut g.big, r.key, r.bytes, r.version, (r.version, here));
+        g.window.made(p);
         if here {
             p.set_bytes_applied(holds_bytes(r.bytes, &mut self.keys));
-            g.window.made(p);
+            if self.over.is_some() {
+                g.window.notice(p, row, Type::Update.code(), true);
+            }
         } else {
             // As a remove leaves it: the key and the version, no value, no
             // row. Made in the open window, so as of the last take it was
             // not there, and no row is counted.
             p.set_applied(r.version, false);
-            g.window.made(p);
             g.window.moved(false);
         }
-        g.index.put(hole, Id::Row(row));
-        self.rows += 1;
+    }
+
+    /// The place `p` its key has, as the snapshot's row leaves it. A row of
+    /// the version it has is the row it has. Its end and its tie come with
+    /// the tables.
+    fn change(&mut self, g: &mut Group, p: &mut Place, row: u32, r: Row<'_>) {
+        p.set_ends_applied(false);
+        p.set_ends_at_end(false);
+        p.set_tied(false);
+        let (was, here) = (p.here_applied(), r.here());
+        if (p.applied(), was) != (r.version, here) {
+            let fresh = g.window.save(p, &g.big);
+            p.set_value(&mut g.big, r.bytes);
+            p.set_applied(r.version, here);
+            p.set_bytes_applied(here && holds_bytes(r.bytes, &mut self.keys));
+            if was != here {
+                g.window.moved(here);
+            }
+            let flags = if here { Type::Update.code() } else { Type::Remove.code() | Notice::GONE };
+            if was || here {
+                g.window.notice(p, row, flags, fresh);
+            }
+        }
+        p.set_end(r.version, here);
     }
 
     /// How many rows it has loaded, absent rows among them.

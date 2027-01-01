@@ -972,7 +972,7 @@ impl Run {
         assert!(bytes == whole, "{}: the cut of entry {index} saw a later edit", self.ctx);
         self.saw("snapshot");
         let mut b = Bench::follower();
-        load(&mut b.g, &mut b.c, &bytes, size).unwrap_or_else(|e| panic!("{}: {e}", self.ctx));
+        load(&mut b.g, &mut b.c, &bytes, size, false).unwrap_or_else(|e| panic!("{}: {e}", self.ctx));
         let f = 1 - self.lead;
         b.log.clone_from(&self.on[f].log);
         for &session in &self.fed {

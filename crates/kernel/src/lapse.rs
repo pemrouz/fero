@@ -59,6 +59,12 @@ pub(crate) enum Lapse {
 }
 
 impl Lapses {
+    /// What a group that begins again has of these: the sessions fed, which
+    /// Node feeds once.
+    pub(crate) fn again(self) -> Lapses {
+        Lapses { applied: BTreeSet::default(), end: Vec::default(), ..self }
+    }
+
     /// Node fed `session`: `#sessions` committed its lapse. Whether it was
     /// not fed before.
     ///

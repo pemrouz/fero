@@ -137,7 +137,7 @@ impl Node {
     ///
     /// # Panics
     /// The caller's fault: a run that does not read, one out of the file's
-    /// order, and one for a group that holds anything.
+    /// order, and one for a group past the save.
     pub(crate) fn load_run(&mut self, of: TapeGroup, part: u8, bytes: &[u8]) {
         let key = (of.resource, of.group);
         let d = self.drive.as_mut().expect(IN);
@@ -150,7 +150,7 @@ impl Node {
         if part == HEAD {
             let (head, _) = snapshot::head(bytes).expect(READ);
             assert!(h.load.is_none(), "kernel: a second save loads over one: the caller's fault");
-            h.load = Some(Load::begin(&mut h.g, &head));
+            h.load = Some(Load::begin(&mut h.g, &head, r.opened));
             d.begins_at(key, &head);
             self.unload(number, of.group);
             return;
@@ -164,7 +164,11 @@ impl Node {
         let t = snapshot::tables(bytes, load.rows()).expect(READ);
         let load = h.load.take().expect(IN);
         load.end(&mut h.g, &mut r.chunks, &t);
-        // Its system records go in as its log's do, an index's together.
+        // Its system records go in as its log's do, an index's together, in
+        // place of those a copy replaced had.
+        if let Some(homes) = &mut r.homes {
+            homes.again(of.group);
+        }
         let mut records = Vec::new();
         t.system(|index, record| records.push((index, record)));
         for run in records.chunk_by(|a, b| a.0 == b.0) {

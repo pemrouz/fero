@@ -65,7 +65,7 @@ pub const ROWS: Table = &[
     ),
     ("a_load_in_pieces_of_any_size_is_the_same", a_load_in_pieces_of_any_size_is_the_same),
     ("a_take_in_the_middle_of_a_load_hides_none_of_its_rows", a_take_in_the_middle_of_a_load_hides_none_of_its_rows),
-    ("a_load_into_a_group_with_rows_is_refused", a_load_into_a_group_with_rows_is_refused),
+    ("a_load_into_a_group_that_is_past_it_is_refused", a_load_into_a_group_that_is_past_it_is_refused),
     ("a_load_of_another_groups_snapshot_is_refused", a_load_of_another_groups_snapshot_is_refused),
     ("an_install_keeps_the_log_after_its_index_and_term", an_install_keeps_the_log_after_its_index_and_term),
     ("an_install_drops_the_whole_log_when_the_term_differs", an_install_drops_the_whole_log_when_the_term_differs),
@@ -903,7 +903,7 @@ fn a_take_in_the_middle_of_a_load_hides_none_of_its_rows() -> Result<(), String>
     let s = read(&file).map_err(|e| format!("{e:?}"))?;
     let few = Size { rows: 5, bytes: 1 << 20, places: 5, keys: u32::MAX };
     let mut x = Copy::new(&OPTS);
-    let mut load = Load::begin(&mut x.g, &s.head);
+    let mut load = Load::begin(&mut x.g, &s.head, false);
     let mut from = Rows::new(s.rows);
     load.piece(&mut x.g, &mut x.c, &mut from, few);
     x.step(Input::Ahead);
@@ -924,13 +924,14 @@ fn a_take_in_the_middle_of_a_load_hides_none_of_its_rows() -> Result<(), String>
     Ok(())
 }
 
-fn a_load_into_a_group_with_rows_is_refused() -> Result<(), String> {
+fn a_load_into_a_group_that_is_past_it_is_refused() -> Result<(), String> {
     let (_, f) = both(24, 20);
     let file = snapshot(&f, PIECE);
     let s = read(&file).map_err(|e| format!("{e:?}"))?;
-    let mut x = history(25, 5);
-    panics("a load into a group that holds rows", || {
-        let _ = Load::begin(&mut x.g, &s.head);
+    let mut x = history(25, 40);
+    hold(x.g.applied() >= s.head.index, "the copy is past the save")?;
+    panics("a load into a group past it", || {
+        let _ = Load::begin(&mut x.g, &s.head, false);
     })
 }
 
@@ -940,7 +941,7 @@ fn a_load_of_another_groups_snapshot_is_refused() -> Result<(), String> {
     let s = read(&file).map_err(|e| format!("{e:?}"))?;
     let mut x = Copy::new(&GroupOpts { group: 2, ..OPTS });
     panics("a load of another group's snapshot", || {
-        let _ = Load::begin(&mut x.g, &s.head);
+        let _ = Load::begin(&mut x.g, &s.head, false);
     })
 }
 

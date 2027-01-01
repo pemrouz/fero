@@ -152,7 +152,7 @@ fn group_with(rows: &[Owned], streams: &[Stream<'_>]) -> (Group, Chunks) {
     let s = read(&bytes).unwrap();
     let mut g = common::group(&OPTS);
     let mut c = Chunks::new();
-    let mut load = Load::begin(&mut g, &s.head);
+    let mut load = Load::begin(&mut g, &s.head, false);
     let mut it = as_rows(rows).map(|(r, _)| r);
     while !load.piece(&mut g, &mut c, &mut it, PIECE) {}
     load.end(&mut g, &mut c, &s.tables);
@@ -260,7 +260,7 @@ fn reading(n: u32, form: Form) {
         let mut cx = Chunks::new();
         let mut it = Rows::new(s.rows);
         let start = Instant::now();
-        let mut load = Load::begin(&mut x, &s.head);
+        let mut load = Load::begin(&mut x, &s.head, false);
         loop {
             let t = Instant::now();
             let done = load.piece(&mut x, &mut cx, &mut it, PIECE);

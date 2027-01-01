@@ -366,7 +366,7 @@ fn r2_a_gain_s_fold_a_drop_s_fold_and_an_install_make_no_place() {
     assert_eq!(cut_rows(l), 0);
     let term = l.log.iter().find(|e| e.0 == l.g.applied()).unwrap().1;
     let mut x = rowless_copy();
-    load(&mut x.g, &mut x.c, &save(&l.g, &l.c, term, PIECE), PIECE).expect("the snapshot loads");
+    load(&mut x.g, &mut x.c, &save(&l.g, &l.c, term, PIECE), PIECE, false).expect("the snapshot loads");
     on[1].asks(&sets(200));
     let next = on[1].append();
     on[1].commit(next);

@@ -493,7 +493,7 @@ pub fn snapshot(x: &Copy, size: Size) -> Vec<u8> {
 /// step.
 pub fn loaded(o: &GroupOpts, bytes: &[u8], size: Size) -> Result<Copy, String> {
     let mut x = Copy::new(o);
-    load(&mut x.g, &mut x.c, bytes, size)?;
+    load(&mut x.g, &mut x.c, bytes, size, false)?;
     let s = read(bytes).map_err(|e| format!("the snapshot does not read: {e:?}"))?;
     x.base = (s.head.index, s.head.term);
     Ok(x)

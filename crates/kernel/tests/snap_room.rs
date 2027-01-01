@@ -43,6 +43,7 @@ fn a_rows_code_names_no_heap_word() {
         &[
             (KEYS.1, "a run's keys, laid in its order: one block a walk"),
             (BACK.1, "an ended run's keys go back: one a run"),
+            ("then(Vec::new);", "a load over a group with rows: which it holds, once a load"),
         ],
     );
     for (head, line) in [KEYS, BACK] {

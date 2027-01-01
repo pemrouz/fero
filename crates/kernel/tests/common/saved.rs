@@ -64,9 +64,9 @@ pub fn save(g: &Group, c: &Chunks, term: u64, size: Size) -> Vec<u8> {
 
 /// Loads the file `bytes` into the new group `g`, a piece of `size` a
 /// step: how many steps it took, or what the file's reader found.
-pub fn load(g: &mut Group, c: &mut Chunks, bytes: &[u8], size: Size) -> Result<u32, String> {
+pub fn load(g: &mut Group, c: &mut Chunks, bytes: &[u8], size: Size, told: bool) -> Result<u32, String> {
     let s = read(bytes).map_err(|e| format!("the snapshot does not read: {e:?}"))?;
-    let mut load = Load::begin(g, &s.head);
+    let mut load = Load::begin(g, &s.head, told);
     let mut rows = Rows::new(s.rows);
     let mut steps = 1;
     while !load.piece(g, c, &mut rows, size) {

@@ -18,7 +18,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use wire::num::{ix64, put_varint};
+use wire::num::{ix, ix64, put_varint};
 use wire::slot::fnv1a64_on;
 use wire::system::{Gate, Member, Settings};
 use wire::Reader;
@@ -79,6 +79,14 @@ impl Homes {
     /// Tables that hold nothing yet.
     pub(crate) fn new() -> Homes {
         Homes { home: Home::new(), own: [Own::new(0), Own::new(1)] }
+    }
+
+    /// What group `group`'s log says begins again.
+    pub(crate) fn again(&mut self, group: u16) {
+        if group == 0 {
+            self.home = Home::new();
+        }
+        self.own[ix(u32::from(group))] = Own::new(group);
     }
 }
 

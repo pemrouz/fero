@@ -98,6 +98,7 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
     ("seq.rs", "pub(crate) fn new(slots: u32) -> Seq {", "a new group's slot sequences"),
     ("chunks.rs", "pub struct Chunks {", "the list of chunks, by its type"),
     ("chunks.rs", "pub fn take(&mut self, after: Option<u32>) -> u32 {", "a new chunk of places, which only new keys reach"),
+    ("group.rs", "pub(crate) fn begins_again(&mut self) {", "a group's tables begin again as saved rows load over its rows"),
     ("chunks.rs", "pub fn back(self, chunks: &mut Chunks) {", "a region's chunks given back as its table is lost"),
     ("chunks.rs", "pub fn new(key: Key) -> Share {", "a new group's share of the chunks"),
     ("rooms.rs", "pub(crate) struct Rooms {", "the blocks of its words, by their type"),

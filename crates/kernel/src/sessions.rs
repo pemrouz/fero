@@ -446,6 +446,7 @@ impl Node {
         let r = self.resources.get_mut(&number).expect("kernel: a resource loaded is open");
         let h = r.groups[ix(u32::from(group))].as_mut().expect(crate::resource::HELD);
         let (mut path, mut key, mut value) = (Vec::new(), Vec::new(), Vec::new());
+        self.sessions.groups[ix(u32::from(group))] = Leases::default();
         for (session, time) in t.leases() {
             let text = hex(session);
             path.clear();

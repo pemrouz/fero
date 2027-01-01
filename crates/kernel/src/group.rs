@@ -171,6 +171,21 @@ impl Group {
         }
     }
 
+    /// The group begins again with nothing applied. Its rows stand as the
+    /// main thread was told them, for what is applied next to change, and so
+    /// does what its open and this life gave it.
+    pub(crate) fn begins_again(&mut self) {
+        let mut old = core::mem::replace(self, Group::new(&self.opts));
+        core::mem::swap(&mut self.share, &mut old.share);
+        core::mem::swap(&mut self.index, &mut old.index);
+        core::mem::swap(&mut self.big, &mut old.big);
+        core::mem::swap(&mut self.window, &mut old.window);
+        self.keeps_rows = old.keeps_rows;
+        self.lapses = old.lapses.again();
+        self.open.level = old.open.level;
+        self.shifts = old.shifts + 1;
+    }
+
     /// Ends the group: its places go back to the resource's chunks.
     pub(crate) fn leave(self, c: &mut Chunks) {
         self.share.back(c);

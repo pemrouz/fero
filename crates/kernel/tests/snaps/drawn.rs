@@ -6,6 +6,7 @@
 //! loaded from it and a follower that applied the log to its index take the
 //! rest of the log, lead, and must answer and log the same.
 
+use kernel::effect::Notice;
 use wire::ask::{AskParts, Item};
 use wire::record::Body;
 
@@ -152,6 +153,39 @@ pub fn runs() -> Result<(), String> {
     hold(whole >= 200, &format!("{whole} runs of 300 went to their end; the row wants 200"))
 }
 
+/// `x`, a copy behind the snapshot `bytes`, which loads over its rows: who
+/// was told those, and then what the next take tells, knows the new ones, and
+/// until that take reads the old.
+fn loaded_over(mut x: Copy, bytes: &[u8], size: Size) -> Result<Copy, String> {
+    type Told = BTreeMap<u32, (Version, Vec<u8>)>;
+    let told = |x: &Copy| {
+        let mut all = Told::new();
+        x.g.read_pass(&x.c, &mut |row, _, version, bytes| {
+            all.insert(row, (version, bytes.to_vec()));
+        });
+        all
+    };
+    x.step(Input::Listen(true));
+    x.step(Input::Take);
+    let (mut knows, count) = (told(&x), x.g.count());
+    load(&mut x.g, &mut x.c, bytes, size, true)?;
+    same("the rows read before the take", (told(&x), x.g.count()), (knows.clone(), count))?;
+    x.step(Input::Take);
+    for n in &x.fx.notices {
+        match n.bytes {
+            _ if n.flags & Notice::GONE != 0 => hold(knows.remove(&n.row).is_some(), "a row gone was there")?,
+            Some(at) => drop(knows.insert(n.row, (n.version, x.fx.arena[ix(at.at)..][..ix(at.len)].to_vec()))),
+            None => return Err(format!("a changed row with no bytes: {n:?}")),
+        }
+    }
+    same("the rows told", &knows, &told(&x))?;
+    same("the rows counted", x.g.count(), u64::try_from(knows.len()).unwrap_or(0))?;
+    let s = read(bytes).map_err(|e| format!("the snapshot does not read: {e:?}"))?;
+    x.base = (s.head.index, s.head.term);
+    x.log.clear();
+    Ok(x)
+}
+
 /// The records of a batch, in an order of their own, the group's own
 /// (stream 0) without the numbers their order gives them.
 fn records(e: Option<&(u64, u64, Vec<u8>)>) -> Vec<String> {
@@ -198,8 +232,11 @@ fn run(seed: u64) -> Result<bool, String> {
     same_bytes("the cut and a still copy's", &bytes, &snapshot(&y, size))?;
 
     // The load, then the rest of the log: some as a follower, the tail
-    // folded at the gain.
-    let mut x = loaded(&o, &bytes, size)?;
+    // folded at the gain. In one run of two it is over a copy that is behind.
+    let mut x = match r.d.below(2) {
+        0 => loaded(&o, &bytes, size)?,
+        _ => loaded_over(follower(&o, &l.log, r.d.below(at.max(1))), &bytes, size)?,
+    };
     same_state("loaded", &x, &y)?;
     let mid = at + r.d.below(l.last() - at + 1);
     let tail: Log = l.log.iter().filter(|e| e.0 > mid).cloned().collect();

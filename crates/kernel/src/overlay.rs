@@ -69,6 +69,11 @@ pub(crate) struct Overlay {
 }
 
 impl Overlay {
+    /// Whether it holds no key.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
     /// Its keys' and rows' room in bytes, when the tally is built (CP1).
     #[cfg(feature = "tally")]
     pub(crate) fn room(&self) -> u64 {
