@@ -1,10 +1,10 @@
-= {"form":"ask","refused":"NotZero"}
+= {"form":"ask","ask":"3","kind":"hint","resource":"07070707070707070707070707070707","check":{"name":"orders","version":"1","incarnation":"0"},"stream":"9","number":"0","floor":"0","copy":"0","call_id":"0","time_left":"5000","before":"0","stage":"0","rows":[],"path":[],"count":"0","items":[],"call":null}
 20                                               # SHAPES 7.2 field 1 verb: 0x20, ASK (11.1)
 01                                               # SHAPES 7.2 field 2 flags: bit 0, the resource check follows
 2e 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 46 bytes of body
 03                                               # SHAPES 7.5 ASK field 1 ask number: 3
 05                                               # SHAPES 7.5 ASK field 2 ask kind: 5, hint
-07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 7.5 ASK field 3 resource id: id16
+07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 7.5 ASK field 3 resource id: id16, the one the client had
 06 6f 72 64 65 72 73                             # SHAPES 7.5 ASK field 4 resource check: name, text, "orders"
 01                                               # SHAPES 7.5 ASK field 4 resource check: protocol version, u8, 1
 00                                               # SHAPES 7.5 ASK field 4 resource check: home group incarnation, 0

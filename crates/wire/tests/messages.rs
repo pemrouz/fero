@@ -901,7 +901,7 @@ fn each_refusal_is_named() {
     put_call(&mut call, "add", &value(&Value::Null));
     end_message(&mut call, at, 0).unwrap();
     cases.push((call, Refused::EmptyKey));
-    // A hint without its check, and one naming a resource.
+    // A hint without its check; one that names the id it had reads.
     let mut hint = Vec::new();
     let at = begin_ask(
         &mut hint,
@@ -913,7 +913,7 @@ fn each_refusal_is_named() {
     let check = Some(Check { name: "orders", version: 1, incarnation: 0 });
     let at = begin_ask(&mut hint, &AskHead { check, number: 0, floor: 0, before: 0, ..ask_head(AskKind::Hint, 0) });
     end_message(&mut hint, at, 0).unwrap();
-    cases.push((hint, Refused::NotZero));
+    assert!(again(&hint).is_ok());
     // A hint is no attempt, so its call id is 0.
     let mut hint = Vec::new();
     let check = Some(Check { name: "orders", version: 1, incarnation: 0 });

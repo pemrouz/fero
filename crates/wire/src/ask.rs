@@ -1082,7 +1082,8 @@ pub const STAGE_MAX: u8 = 2;
 /// first given as the item and the others' bytes in its [`Write::next`]; a
 /// call has a count of 0 and its method and argument, and a root call (no
 /// row key) has 0 in fields 6, 7 and 10; a hint carries the resource
-/// check, and fields 3, 6, 7, 10, 13 and 19 and its path are 0. A write's
+/// check, in field 3 the id its table had when the client knows one, and
+/// fields 6, 7, 10, 13 and 19 and its path are 0. A write's
 /// and a call's call id (field 19) is a count from 1, so 0 there names no
 /// attempt (V5-49 item 2). Every kind has stage 0 in field 11: stages 1
 /// and 2 are named but not built, and until they are they do not decode
@@ -1185,7 +1186,7 @@ pub fn ask<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Ask<'a>, Re
             if count != 0 {
                 return Err(Refused::BadCount);
             }
-            if resource != [0; 16] || number != 0 || floor != 0 || before != 0 || call_id != 0 || !no_path {
+            if number != 0 || floor != 0 || before != 0 || call_id != 0 || !no_path {
                 return Err(Refused::NotZero);
             }
             (None, None)

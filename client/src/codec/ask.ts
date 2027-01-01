@@ -67,7 +67,7 @@ import { type Parts, putPosition, readPosition } from './version.ts'
 import { type Change, type Step, HAS_AT, HAS_MARK, HAS_MORE, changeBits, putChange, putSteps, readChange, readSteps, typeOf } from './change.ts'
 import { KIND_CHANGE, KIND_MARK, isMarkStream, readOutputSlot, recordKind } from './record.ts'
 import { ASK, beginMessage, checkFlags, endMessage } from './frame.ts'
-import { checkId16, isZeroId, readId16 } from './cursor.ts'
+import { checkId16, readId16 } from './cursor.ts'
 
 /** A write's guard (field 15). Judged at the leader and never logged. */
 export type Guard =
@@ -403,7 +403,7 @@ const markAgrees = (stream: bigint, marked: boolean): void => {
 // |---|---|---|
 // | 1 | ask number | varint: this link's count of its asks |
 // | 2 | ask kind | u8: 1 a write, 2 a call, 5 a hint (3 and 4 have no fields drawn yet: BadCode) |
-// | 3 | resource id | id16; zero on a hint |
+// | 3 | resource id | id16; on a hint the one the client had for the name, zero at first |
 // | 4 | resource check | with flag bit 0: the resource's name as text, the protocol version as a u8, the home group's incarnation as a varint |
 // | 5 | stream | u64, a bigint |
 // | 6, 7 | number, floor | varints |
@@ -420,7 +420,7 @@ const markAgrees = (stream: bigint, marked: boolean): void => {
 // By kind, as wire reads it: a write has its one item, whose bit 6 must agree with the
 // stream's bit 63 (checkMark, BadMark); a call has its method and argument, and a root call (no
 // row key) 0 in fields 6, 7 and 10 (NotZero), and no field path without a row key (EmptyKey); a
-// hint carries the check (BadFlags without it), and fields 3, 6, 7, 10 and 19 and its path are 0
+// hint carries the check (BadFlags without it), and fields 6, 7, 10 and 19 and its path are 0
 // (NotZero). A write's and a call's call id counts from 1, so 0 there is BadCount, checked with
 // the count (V5-49 item 2). Fields 6, 7 and 10 are bigints on a deriver's stream, where they are marks, and
 // JavaScript numbers on any other, as a record's numbers are. Every whole number kept as a
@@ -615,7 +615,7 @@ const askHead = (w: Writer, a: AskHead, items: number): { at: number, wide: bool
     default:
       if (a.check === null) throw new Refused('BadFlags', 'a hint without its check')
       if (hasItem) throw new Refused('BadCount', 'an item on a hint')
-      if (!isZeroId(resource) || !isZero(nb.number) || !isZero(nb.floor) || !isZero(nb.before) || a.callId !== 0 || !noPath) throw new Refused('NotZero', 'a hint\'s fields')
+      if (!isZero(nb.number) || !isZero(nb.floor) || !isZero(nb.before) || a.callId !== 0 || !noPath) throw new Refused('NotZero', 'a hint\'s fields')
   }
   return { at, wide }
 }
@@ -798,7 +798,7 @@ export const readAsk = (flags: number, body: Uint8Array): Ask => {
     default:
       if (check === null) throw new Refused('BadFlags', 'a hint without its check')
       if (count !== 0) throw new Refused('BadCount', 'a hint\'s count other than 0')
-      if (!isZeroId(resource) || !isZero(number) || !isZero(floor) || !isZero(before) || callId !== 0 || !noPath) throw new Refused('NotZero', 'a hint\'s fields')
+      if (!isZero(number) || !isZero(floor) || !isZero(before) || callId !== 0 || !noPath) throw new Refused('NotZero', 'a hint\'s fields')
   }
   if (!r.done()) throw new Refused('Trailing')
   const safe = (v: number | bigint): boolean => typeof v === 'bigint' || v < SAFE_END

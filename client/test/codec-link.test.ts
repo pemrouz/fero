@@ -98,6 +98,7 @@ test('ASK: each kind round trips, a deriver\'s numbers as bigints past 2^53', ()
     ask({ kind: 'call', rows: ['u1'], path: ['cart', 0], item: null, call: { method: 'add', arg: { n: [1, undefined] } } }),
     ask({ kind: 'call', numbers: plain(9n, 0, 0, 0), item: null, call: { method: 'ping', arg: undefined } }),
     ask({ kind: 'hint', resource: ZERO, check, numbers: plain(9n, 0, 0, 0), item: null }),
+    ask({ kind: 'hint', resource: R, check, numbers: plain(9n, 0, 0, 0), item: null }),
     ask({ kind: 'hint', resource: ZERO, check: { name: '', version: 255, incarnation: 2 ** 53 - 1 }, numbers: marks(0n, 0n, 0n), item: null }),
   ]
   for (const a of asks) assert.deepEqual(again(putAsk, readAsk, a), a)
@@ -134,7 +135,6 @@ test('ASK: the writer refuses in the read\'s order, and leaves the writer as it 
     [{ ...call, call: { method: 'x', arg: 'a\ud800' } }, 'NotUtf8', 'a lone surrogate argument'],
     [{ ...hint, check: null }, 'BadFlags', 'a hint without its check'],
     [{ ...hint, item: ask({}).item }, 'BadCount', 'an item on a hint'],
-    [{ ...hint, resource: R }, 'NotZero', 'a hint\'s resource'],
     [{ ...hint, numbers: plain(9n, 1, 0, 0) }, 'NotZero', 'a hint\'s number'],
     [{ ...hint, callId: 1 }, 'NotZero', 'a hint\'s call id'],
     [ask({ callId: 0 }), 'BadCount', 'a write\'s call id of 0'],
@@ -255,7 +255,7 @@ test('ASK: the read refuses by wire\'s names, in wire\'s order', () => {
   refuses(() => readAsk(2, hint()), 'BadFlags')
   refuses(() => readAsk(1, hint('03')), 'BadCode')
   refuses(() => readAsk(1, hint('04')), 'BadCode')
-  refuses(() => readAsk(1, hint('05', '07'.repeat(16))), 'NotZero')
+  assert.deepEqual([...readAsk(1, hint('05', '07'.repeat(16))).resource], Array(16).fill(7))
   refuses(() => readAsk(1, hint('05', '00'.repeat(16), '010000')), 'NotZero')
   refuses(() => readAsk(1, hint('05', '00'.repeat(16), '000000', '01')), 'BadCount')
   refuses(() => readAsk(1, hint('05', '00'.repeat(16), '000000', '00', '00')), 'Trailing')
