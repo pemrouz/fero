@@ -1313,7 +1313,14 @@ impl FullWorld {
             };
             let m = &self.root.mine[ix(server)];
             let its = m.of((r.resource, groups[0])).unwrap_or_default();
-            if let Some(address) = m.tables.get(&its).and_then(Table::away).filter(|_| told.insert(its.clone())) {
+            // One lost while no copy of it was open was told to nobody: no
+            // copy starts (`io`'s `kthread.rs`).
+            if let Some(Table::Lost(_)) = m.tables.get(&its) {
+                if let Some(n) = self.servers[ix(server)].threads[ix(thread)].node.held(&r.resource) {
+                    self.root_tells(server, thread, n, "");
+                }
+            } else if let Some(address) = m.tables.get(&its).and_then(Table::away).filter(|_| told.insert(its.clone()))
+            {
                 self.root_away(server, &its, address);
             }
             let mut loads = Vec::new();
