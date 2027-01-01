@@ -59,6 +59,11 @@ impl Lost {
         (self.stage != Stage::Held).then_some(&self.holder)
     }
 
+    /// Whether the store thread's answer is out: no file of it is read here.
+    pub(crate) fn asked(&self) -> bool {
+        self.stage == Stage::Asked
+    }
+
     /// Whether its rows here go on as its holder's do.
     pub(crate) fn follows(&self) -> bool {
         matches!(self.stage, Stage::Follows(_))
@@ -158,7 +163,7 @@ impl Node {
     /// lost. A view.
     #[must_use]
     pub fn held(&self, id: &[u8; 16]) -> Option<u64> {
-        self.ids.get(id).copied().filter(|n| self.resources[n].lost.as_ref().is_none_or(|l| l.stage != Stage::Asked))
+        self.ids.get(id).copied().filter(|n| self.resources[n].lost.as_ref().is_none_or(|l| !l.asked()))
     }
 
     /// The store's answer of `form` to [`Node::holder`]'s ask: `io`

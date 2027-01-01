@@ -11,7 +11,7 @@ use wire::tape::Hand;
 
 use super::lost::ends;
 use super::machines::{health, hello_on};
-use super::saves::{after, among, founded, life, lone, save};
+use super::saves::{after, among, founded, life, lone, ringed, save};
 use super::subs::sub_msg;
 use super::*;
 
@@ -116,6 +116,26 @@ fn n_follow_a_followed_table_is_open_and_goes_on_as_its_holder_does() {
     assert_eq!(f.ask(2), (MOVED, Some(String::from(B))));
     f.t.frame(1, &framed(&sub_msg(7, x, wire::flow::WHOLE, wire::flow::STATE, 0, &[], None), 1));
     assert_eq!(ends(&f.t, 1), [(7, MOVED, Some(String::from(B)))]);
+    f.t.done();
+}
+
+/// The app reads a followed table's log from its first entry, which is in
+/// no ring here: the read is fed from the files, as on a table held. Once
+/// the holder is another, it is owed when this table is followed again.
+#[test]
+fn n_follow_the_app_reads_the_log_below_the_ring() {
+    let (x, rows) = founded();
+    let mut f = Follower::on(ringed(x, &MEMBERS, 1), x);
+    f.piece(&rows, Ends::Now);
+    let slot = wire::slot::slot_of(part(0).as_bytes(), 4095);
+    f.t.call3(&sub_msg(3, x, wire::flow::WHOLE, wire::flow::LOG, 0, &[(slot, 0)], None));
+    let owed = |f: &Follower| f.t.node.feeds().map(|f| (f.link, f.sub, f.owed)).collect::<Vec<_>>();
+    assert_eq!(owed(&f), [(0, 3, true)]);
+    f.t.step(NodeIn::Hand(Hand::Holder { resource: 1, address: C }));
+    assert_eq!(owed(&f), []);
+    f.t.step(NodeIn::Store { resource: 1, form: KEEP, id: x });
+    f.t.step(follows(C));
+    assert_eq!(owed(&f), [(0, 3, true)]);
     f.t.done();
 }
 

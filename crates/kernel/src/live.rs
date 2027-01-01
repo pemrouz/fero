@@ -332,9 +332,9 @@ impl Node {
     /// when one is owed, and else each `Past` from the feed's next index up
     /// to its `to` (server/DESIGN.md 2.11, spec/LOG.md pick 5). One of a
     /// table that waits for its folder is left out until the folder is
-    /// held again (spec/DISK.md 2.6). A view.
+    /// held again (spec/DISK.md 2.6) or followed (2.13). A view.
     pub fn feeds(&self) -> impl Iterator<Item = &Feed> {
-        self.feeds.values().filter(|f| self.resources[&f.resource].lost.as_ref().and_then(Lost::holder).is_none())
+        self.feeds.values().filter(|f| !self.resources[&f.resource].lost.as_ref().is_some_and(Lost::asked))
     }
 
     /// A read of a group's log for the feed of `link` and `sub`, the link
