@@ -188,6 +188,7 @@ export const ranText = (e: Entry, r: Ran, file: string, n: Number): string[] => 
     ...(r.same && !on ? [] : table(['', ''], both.flatMap(([when, all]) => all.map((l, i) => [i === 0 ? `  ${when}` : '', l]))).slice(1)),
     ...(!r.same && both[0][1].join() === both[1][1].join() ? [`The two read the same here. What differs first is ${r.differs}.`] : []),
     ...(r.threw === null ? [] : ['It threw where nothing caught it, which ends its server:', ...r.threw.split('\n').map((l) => `  ${l}`)]),
+    ...(r.printed === '' ? [] : ['It printed:', ...r.printed.trimEnd().split('\n').map((l) => `  ${l}`)]),
     ...r.lacks.map((k) => `It now reads ${k.join(' ')}, which it did not then. What was there is not known here, so it was told there is nothing.`),
     ...(r.repeats ? [] : ['Two runs of it differ: it goes by something of its own, such as the clock, a random number or a count, and not by what ctx gives.']),
     ...(r.reached.length === 0 ? ['No row was changed, and nothing outside was reached.'] : ['No row was changed. It was stopped where it', ...r.reached.map((x) => `  ${x}`)]),

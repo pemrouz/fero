@@ -193,6 +193,7 @@ test('a call run again says what it did then and does now, and nothing twice', (
   ])
 
   // What its code did beside its call.
+  assert.deepEqual(again(SOLD, { printed: 'qty is 2\n  so 1 is left\n' }).slice(1), ['It printed:', '  qty is 2', '    so 1 is left', SAFE])
   assert.deepEqual(again(SOLD, { lacks: [['o-9', 'qty']], repeats: false, reached: ['connects to api.example.com:443'] }).slice(1), [
     'It now reads o-9 qty, which it did not then. What was there is not known here, so it was told there is nothing.',
     'Two runs of it differ: it goes by something of its own, such as the clock, a random number or a count, and not by what ctx gives.',
