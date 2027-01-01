@@ -538,8 +538,9 @@ export class Attempts {
 
   /**
    * `res`'s routes were read from a check's answer or a `moved`, and `fresh` are its groups with a
-   * new leader, or another only member: a copy that waits out a not-now wait, or the one after a lost
-   * dial, for one of them goes at once (2.4, "The wait after not now"). On the line the sign of a leader change is a kind 3 item, which calls `resend`.
+   * new leader, or another only member: a copy that waits out a not-now wait, or an only member's
+   * lost dial, for one of them goes at once (2.4, "The wait after not now"). On the line the sign of
+   * a leader change is a kind 3 item, which calls `resend`.
    */
   learned(res: Resource, fresh: readonly number[]): void {
     // An attempt made before its resource's routes waits for them, new: the lease's register, made
@@ -730,19 +731,21 @@ export class Attempts {
 
   /**
    * `link` is lost (2.4's last row). What waited on it while it dialed goes again as it was, to
-   * the group's next guess, after 200 ms, no copy of it having been put; or at once where that is
-   * another server beside it, but after a not-now wait if that one sent it here. A write's copy out
-   * goes again at once to the group's next guess, and a call's is lost with it (`#lost`).
+   * the group's next guess, after 200 ms, no copy of it having been put. Of a group of one member,
+   * those end as another is named, and it goes at once where that is so and its link is up, but after
+   * a not-now wait if it was sent here. A write's copy out goes again at once to the group's next
+   * guess, and a call's is lost with it (`#lost`).
    */
   lost(link: Link): void {
     for (const a of this.#open) {
       if (a.state !== 'wait' || a.wait !== link.id) continue
       a.wait = null
       this.#elsewhere(a, link)
-      if (this.#beside(a, link)) this.#again(a, 0, a.last === MOVED)
+      const only = this.#only(a)
+      if (only !== null && only !== link.address && this.#links.isUp(only)) this.#again(a, 0, a.last === MOVED)
       else {
         this.#again(a, AGAIN_MS)
-        this.#notNow.add(a)
+        if (only !== null) this.#notNow.add(a)
       }
     }
     for (const { attempt: a, copy } of link.asks.values()) {
@@ -782,10 +785,9 @@ export class Attempts {
     routes?.next(routes.groupOf(a.slot), link.address)
   }
 
-  /** Whether the server of `link` was one of a folder, and another whose link is up has named itself as `a`'s group's only member since. */
-  #beside(a: Attempt, link: Link): boolean {
+  /** The only member of `a`'s group, as `Routes.only` has it, or null. */
+  #only(a: Attempt): string | null {
     const routes = this.#opens.get(a.resource)?.routes ?? null
-    const only = a.slot === null || routes === null ? null : routes.only(routes.groupOf(a.slot))
-    return only !== null && only !== link.address && this.#links.isUp(only)
+    return a.slot === null || routes === null ? null : routes.only(routes.groupOf(a.slot))
   }
 }
