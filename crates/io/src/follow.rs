@@ -330,14 +330,15 @@ impl Follower {
         }
         let unread = self.read(t, all, watch).into_iter().chain(self.give(t, all, cap));
         over.extend(unread.map(|(group, name)| (group, t.unfollow(&name, group.group))));
+        // First: a take must not go on past rows that were refused.
+        for (group, address) in over {
+            self.over(group, address);
+        }
         for f in self.follows.values().filter(|f| f.read.0.is_empty()) {
             let tail = f.at.as_ref().and_then(|at| Some((at.word, self.tails.get(&at.word)?)));
             if let Some((word, Tail { next, file: Some((_, first, at)), .. })) = tail {
                 f.seen().reach = Some(Reach { word, next: *next, first: *first, at: *at });
             }
-        }
-        for (group, address) in over {
-            self.over(group, address);
         }
         if all {
             self.wants(t, now, watch);
