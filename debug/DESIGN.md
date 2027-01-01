@@ -219,7 +219,7 @@ Nothing asks for a change in the kernel now.
 
 The bars are fixed here, before the code.
 
-1. **The list is the log** ([test/log.test.ts](test/log.test.ts); the worlds' seeds are owed). On the world's `base` seeds 1 to 3, and a real run with a leader killed, the list has each record some two copies hold and a commit covers, once, and equals the early tool's, which replays.
+1. **The list is the log** ([test/log.test.ts](test/log.test.ts) and [test/world.test.ts](test/world.test.ts)). On the world's `base` seeds 1 to 3, and a real run with a leader killed, the list has each record some two copies hold and a commit covers, once, and equals the early tool's, which replays.
 2. **Every call the same.** On `methods` traces and a real run with a kill, each call that reads no clock of its own replays the same, saved to a file and run in a new process that has nothing else. For methods that act alone, each try of each call, checks byte for byte.
 3. **A change is caught.** A planted change in a handler makes exactly the calls it touches differ, and no other.
 4. **Watching costs nothing.** On a steady load with the debugger attached every other 4 seconds, the calls a second and the p99 with it are within 3 % of those without, on the laptop. A live line is at most 250 ms late.

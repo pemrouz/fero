@@ -128,7 +128,7 @@ type Row = [chain: number, kind: number, at: number, len: number, one: number, t
 class Segment {
   readonly file: string
   readonly first: number
-  /** `WIDTH` numbers a row, in the chain's order: an entry's last two are its index and its count of records, a term row's first its commit, a cut's first the last index it keeps. */
+  /** `WIDTH` numbers a row, in the chain's order: an entry's last two are its index and its count of records, a term row's first its commit. */
   readonly rows = new Map<string, number[]>()
   /** The chain number of the next row, which is not read yet. */
   next: number
@@ -245,15 +245,12 @@ export class Copy {
       this.commit = Math.max(this.commit, one)
       return
     }
-    const keep = kind === CUT ? one : one - 1
-    if (this.first === 0 && kind === ENTRY) this.first = one
-    const n = Math.max(0, keep - this.first + 1)
-    if (n > this.#at.length) {
-      if (kind === CUT) return
-      throw new Unreadable(`${seg.file} gives ${this.table}/${this.group} entry ${one} after entry ${this.first + this.#at.length - 1}`)
-    }
+    // An entry at an index already held takes its place, and the later ones go: so a cut's own row, written before such entries, says nothing more.
+    if (kind !== ENTRY) return
+    if (this.first === 0) this.first = one
+    const n = one - this.first
+    if (n < 0 || n > this.#at.length) throw new Unreadable(`${seg.file} gives ${this.table}/${this.group} entry ${one} after entry ${this.first + this.#at.length - 1}`)
     for (const list of [this.#seg, this.#at, this.#len, this.#count]) list.length = n
-    if (kind === CUT) return
     if (this.#segs.at(-1) !== seg) this.#segs.push(seg)
     this.#seg.push(this.#segs.length - 1)
     this.#at.push(at)
