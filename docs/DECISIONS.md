@@ -1470,3 +1470,18 @@ Decision: **the open waits until another server answers**, however long that is,
 
 Consequences:
 - The simulated world's `directory` runs no longer ask that such an open ends, where no live machine has the table ([HEAL](../spec/HEAL.md) 5.1). Every other open must end as before.
+
+## V5-119 — Seven test rules ask for less than they did (2027-01-01; the owner's pick)
+
+Context: seven rules of the tests were red on runs where the code had done what its page says. In five the rule misread the run; one world setting was a case that no server can have; and one count held only where two servers came at the same moment. Each was changed after its red run, which the owner alone may allow.
+
+Decision: **the seven stay as they now are.**
+
+Consequences, each with what it still catches:
+- `M-move`, its cursor: a picture behind what the client had already been handed is no place it held, if its link was lost in that tick. Any picture that the client took is.
+- `M-move`, its record of the servers left: it starts again for a partition that the whole had covered (`selection.5`).
+- `CL3`: a partition's `SUB` is judged by whether it was sent after the whole's picture came, not by its tick.
+- `run-writes`: a handler's write sent less than one wait ago is under way. One that never ends is red.
+- `churn`, a thread a group: a link's queue holds 256 bytes, not 128, so the largest batch of a seed fits it.
+- The recorder's row: a tick or a note of free space may stand between a call and its record.
+- Two servers that come to one with six groups: four moves or five, where it was four.
