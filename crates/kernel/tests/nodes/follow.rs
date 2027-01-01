@@ -258,10 +258,11 @@ fn n_follow_the_app_s_own_asks_go_to_the_holder() {
 }
 
 /// A fresh point of a table followed asks the holder for each group's read
-/// index, on the link to it, or with none ends at once. The holder answers
-/// for the folder, so it looks first (2.5); and the point is reached once
-/// the rows here are as far as it said. No other word of Raft's passes on
-/// such a link.
+/// index, on the link to it, or with none ends at once. It asks again at each
+/// tick until it is told, as a holder that does not lead yet lets an ask go.
+/// The holder answers for the folder, so it looks first (2.5); and the point
+/// is reached once the rows here are as far as it said. No other word of
+/// Raft's passes on such a link.
 #[test]
 fn n_follow_a_fresh_point_asks_the_holder() {
     let (x, mut h) = lone();
@@ -287,7 +288,10 @@ fn n_follow_a_fresh_point_asks_the_holder() {
     h.send(1, &[w(20, 0, 5)]);
     h.durable();
     assert_eq!(fresh(&mut f), 2);
-    assert_eq!(f.t.out.frames.len(), 1, "both groups' in one frame");
+    let asked = f.t.out.frames.clone();
+    assert_eq!(asked.len(), 1, "both groups' in one frame");
+    f.t.tick(1_000);
+    assert_eq!(f.t.out.frames, asked);
     carry(&f.t, &mut h);
     assert_eq!((h.out.looks.len(), h.out.frames.len()), (2, 0), "it says nothing before the look");
     h.looked();
@@ -297,6 +301,8 @@ fn n_follow_a_fresh_point_asks_the_holder() {
     assert_eq!(f.t.messages(9, &old), []);
     carry(&h, &mut f.t);
     assert_eq!((f.at(), f.t.ended()), (at, vec![]), "a write the holder committed is not here yet");
+    f.t.tick(1_001);
+    assert_eq!(f.t.out.frames, [], "told, it asks no more");
     f.piece(&rows(&h, more), Ends::Now);
     assert_eq!((f.at(), f.t.ended()), (at + 1, vec![(2, true)]));
     f.t.done();

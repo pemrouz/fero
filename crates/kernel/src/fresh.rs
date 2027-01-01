@@ -27,12 +27,14 @@
 //!
 //! A resource this server follows has no copy here: its point's read
 //! indexes are asked of its holder, on the link to it, and each comes back
-//! as the same fact (spec/DISK.md 2.13).
+//! as the same fact (spec/DISK.md 2.13). A holder that does not lead yet lets
+//! an ask go, so one with no answer is asked again at each tick.
 //!
 //! Every read index a point or a round asks waits for a look at the
 //! group's folder that began after it was asked, where the copy that
 //! answers for the group stands (`consensus/voice.rs`; spec/DISK.md 2.5).
 
+use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -120,9 +122,8 @@ impl Node {
         }
     }
 
-    /// Table `number` has another holder, or this server holds it again: the
-    /// read indexes its points still wait for are asked there, since the last
-    /// holder may have let them go with the group.
+    /// The read indexes the points of table `number` still wait for are asked
+    /// where its groups are now: of its next holder, or here.
     pub(crate) fn indexes_again(&mut self, number: u64, out: &mut NodeOut) {
         let wants = |p: &Point| [0, 1].map(|g: usize| p.waits[g] && p.index[g].is_none());
         let of = self.points.iter().filter(|(_, p)| p.resource == number && wants(p) != [false; 2]);
@@ -238,10 +239,15 @@ impl Node {
     }
 
     /// At a tick: a point asked before the life's first tick is timed from
-    /// it, and each point open `fresh_ms` or more ends not reached.
+    /// it, each point open `fresh_ms` or more ends not reached, and those left
+    /// of a table this server follows are asked again.
     pub(crate) fn fresh_deadlines(&mut self, out: &mut NodeOut) {
         let (now, wait) = (self.now, self.fresh_ms);
         self.points_over(Err(None), out, |_, p| now >= p.at.get_or_insert(now).saturating_add(wait));
+        let open: BTreeSet<u64> = self.points.values().map(|p| p.resource).collect();
+        for number in open.into_iter().filter(|&n| self.followed_on(n).is_some()).collect::<Vec<_>>() {
+            self.indexes_again(number, out);
+        }
     }
 
     /// A point's own half ended: under `Threads::One` the point ended;
