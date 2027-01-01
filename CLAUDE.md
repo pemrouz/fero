@@ -72,7 +72,7 @@ Every change leaves the part it touches simpler than it found it. This is part o
 | cli/ | `fero`, the command a person types | [DESIGN](cli/DESIGN.md) |
 | client/ | the client: lens, writes, reads, session, finding, its own codec; `src/web.ts`, the same in a web page | [DESIGN](client/DESIGN.md), [SURFACE](spec/SURFACE.md), [BROWSER](spec/BROWSER.md) |
 | world/ | the test world: whole servers and clients under seeded chaos; the viewer, the debugger | [README](world/README.md), [RECORDER](spec/RECORDER.md) |
-| debug/ | the debugger users get: the reader of a server's folder is built, the rest designed | [DESIGN](debug/DESIGN.md) |
+| debug/ | the debugger users get: the library under `fero debug`, which reads servers' folders and runs a recorded call again | [DESIGN](debug/DESIGN.md) |
 | examples/ | runnable examples, one lesson each, and their checks | [README](examples/README.md) |
 | perf/ | timed pins, the laptop's sheet | [SHELL](spec/SHELL.md) 5.5, kernel [DESIGN](crates/kernel/DESIGN.md) 5.6 |
 | models/ | TLA+ models, one folder each | each README |
