@@ -617,7 +617,7 @@ Rules that depend on it: `stream-numbers`, `client-sessions`, `caller-keys`, `wr
 
 ### 7.6 The flow family (L3)
 
-Slice 1 builds three selectors: the whole resource, one partition (since V5-49 item 3) and a one-time read; slice 4 a log read over a link. A state link resumes from the ring; a log reader resumes from the ring or, below its floor, from the group's log (since V5-49 item 4). Fan-out sends committed bytes from the log to links inside Rust, many records per socket write *(checked: BUILD 2.2, 3.4)*.
+Slice 1 builds three selectors: the whole resource, one partition and a one-time read; slice 4 a log read over a link. A state link resumes from the ring; a log reader resumes from the ring or, below its floor, from the group's log. Fan-out sends committed bytes from the log to links inside Rust, many records per socket write *(checked: BUILD 2.2, 3.4)*.
 
 **`SUB`**.
 
@@ -625,7 +625,7 @@ Slice 1 builds three selectors: the whole resource, one partition (since V5-49 i
 |---|---|---|---|---|
 | 1 | sub number | `varint` | This link's count of its subscriptions. Later frames name it | N |
 | 2 | resource id | `id16` | Which resource. In slice 1 no resource check rides a `SUB`: a hint `ASK` goes first on a new link (7.5 field 4) | S (field) |
-| 3 | selector kind | `u8` | Section 11.8. Flag bit 0, `fresh` (V5-107), beside kind 3 alone, or the message does not decode: the leader answers at or past Raft's read index (`get.3`). Bit 1: field 6 is a group's place, beside kinds 1 (mode 1) and 4 alone. Bit 2, `word` (V5-116): beside kinds 1 and 2 in mode 1, with a place in field 6: the server says so once it has sent all it holds past it (`DELTA`) | S (the kinds), P (codes) |
+| 3 | selector kind | `u8` | Section 11.8. Flag bit 0, `fresh` (V5-107), beside kind 3 alone, or the message does not decode: the leader answers at or past Raft's read index (`get.3`). Bit 1: field 6 is a group's place, beside kinds 1 (mode 1) and 4 alone. Bit 2, `word` (V5-116): beside kinds 1 and 2 in mode 1, with a place in field 6: the server says so once it has sent all it holds past it (`DELTA`). Bit 3, `past` ([PAST.md](PAST.md) pick 9): beside kind 4 alone | S (the kinds), P (codes) |
 | 4 | mode | `u8` | 1 `state`: a picture, then changes. 2 `log`: records from a place, by selector 1 in the server's own process (10.1 call 3), by 4 over a link. Selectors 2 and 3 are state mode alone, 4 log mode alone: another pair does not decode. Only a place the log no longer holds ends `expired` | S (a mode), P (codes) |
 | 5 | group number | `u16` | Which group's part of the resource this link serves | N, question 6 |
 | 6 | cursor | as 3.3 fields 4 to 6; with flag bit 1, field 8's position and count | Where the reader is. Empty for "from now". Kind 1 in mode 1 and a root's log read name a place so alone, kind 1's of count 0, a log read's with start 0. For a partition (kind 2), it names the partition's slot alone: two or more do not decode, refused as the cursor is read. A slot that is not the key's slot decodes; the server ends that `SUB` `bad-cursor`, as a one-time read of a partition not the group's | S |

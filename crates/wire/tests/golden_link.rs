@@ -253,6 +253,9 @@ const CASES: &[&str] = &[
     "msg-sub-partition-word",
     "bad-msg-sub-word-from-now",
     "bad-msg-sub-word-one-read",
+    "msg-sub-past",
+    "bad-msg-sub-past-one-read",
+    "bad-msg-sub-past-root",
     "msg-sub-from-now",
     "msg-sub-one-read",
     "msg-sub-one-read-two-slots",
@@ -672,10 +675,11 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
         }
         frame::SUB => {
             let s = flow::sub(m.flags, m.body)?;
-            // Fresh, the word and a place in the group's log print only when set, so
-            // a file of before reads as it did.
+            // Fresh, the word, a past and a place in the group's log print only when
+            // set, so a file of before reads as it did.
             let fresh = if s.fresh { ",\"fresh\":true" } else { "" };
             let word = if s.word { ",\"word\":true" } else { "" };
+            let past = if s.past { ",\"past\":true" } else { "" };
             let at = s.at.map_or_else(String::new, |p| format!(",\"at\":{}", place(p)));
             // A log read's body prints only on a log read, so a file of
             // before reads as it did.
@@ -698,7 +702,7 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
                 format!(",\"log\":{{\"rows\":{rows},\"path\":{path},\"start\":{start},\"end\":{end}}}")
             });
             format!(
-                "{{\"form\":\"sub\",\"sub\":{},\"resource\":{},\"selector\":{},\"mode\":{},\"group\":{},\"cursor\":{},\"key\":{}{log}{fresh}{word}{at}}}",
+                "{{\"form\":\"sub\",\"sub\":{},\"resource\":{},\"selector\":{},\"mode\":{},\"group\":{},\"cursor\":{},\"key\":{}{log}{fresh}{word}{past}{at}}}",
                 num(s.sub),
                 hex(&s.resource),
                 num(s.selector),

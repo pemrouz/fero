@@ -7,8 +7,8 @@
 //! selector's body: for kinds 2 and 3, a partition's key as 5.1's row-key
 //! list of exactly one step, the partition (`record-key.1`); for kind 4, a
 //! log read's. Flag bit 0 is a fresh read's; bit 2, of a live link that
-//! resumes, asks for the word. A whole link and a root's log
-//! read name a place alone, never slots, and a whole link's has a count of
+//! resumes, asks for the word; bit 3 makes a log read a past's. A whole
+//! link and a root's log read name a place alone, never slots, and a whole link's has a count of
 //! 0. Selector kinds read here (11.8): 1 the whole
 //! resource, 2 one partition's link (since V5-49 item 3), 3 a one-time
 //! read and 4 a log read over a link; modes 1 `state` and 2 `log`. Kinds 2
@@ -28,7 +28,10 @@
 //! for now, 2 a version, 3 a time, 4 a place in the group's log. A version
 //! or a count back on the root's lens is [`Refused::BadCode`]; slots in
 //! field 6 beside starts 1, 2 and 4, a place there beside any start but 0,
-//! and slots on the root [`Refused::BadCursor`].
+//! and slots on the root [`Refused::BadCursor`]. A past's (flag bit 3,
+//! spec/PAST.md pick 9) begins early enough that the lens's value before
+//! the start is known, and its end of none is where the start is; it
+//! reads one partition, so the root's lens is [`Refused::EmptyKey`].
 //!
 //! **`SNAP`**, a picture: the sub number, the format (`u16`, 1), the part
 //! in the flags (bit 0 first, bit 1 last, bit 2 cut, bit 3 piece), the
@@ -149,6 +152,8 @@ pub const SUB_AT: u8 = 1 << 1;
 /// `SUB`'s flag bit 2: a live link that resumes from its place asks for
 /// the word, a [`Delta`] of nothing, once all past it has gone (V5-116).
 pub const SUB_WORD: u8 = 1 << 2;
+/// `SUB`'s flag bit 3: a log read that is a past's (`past-reader.1`).
+pub const SUB_PAST: u8 = 1 << 3;
 /// `DELTA`'s flag bit 0: a whole resource's, each run with its index.
 pub const DELTA_AT: u8 = 1;
 /// `END`'s flag bit 0: its earliest place is an entry of the group's log.
@@ -182,6 +187,8 @@ pub struct Sub<'a> {
     pub fresh: bool,
     /// Flag bit 2: it asks for the word.
     pub word: bool,
+    /// Flag bit 3: a log read that is a past's.
+    pub past: bool,
     /// Field 7: for selector kinds 2 and 3, the partition's key: one step.
     pub key: Option<Steps<'a>>,
     /// Field 7: for selector kind 4, the log read's body.
@@ -440,9 +447,9 @@ impl<'a> Reader<'a> {
 /// kind other than 1 to 4, a mode other than 1 or 2, a partition's link or
 /// a one-time read in log mode, or a log read in state mode;
 /// [`Refused::BadFlags`] for bit 0 beside any selector but a one-time
-/// read's, bit 1 beside any but a whole link's or a log read's, or bit 2
-/// beside any but a whole link's or a partition's; as
-/// [`Reader::slots`] or [`Reader::place`] for the cursor;
+/// read's, bit 1 beside any but a whole link's or a log read's, bit 2
+/// beside any but a whole link's or a partition's, or bit 3 beside any but
+/// a log read's; as [`Reader::slots`] or [`Reader::place`] for the cursor;
 /// [`Refused::BadCursor`] for a whole link's that names a slot, a
 /// partition's link's that names more than one, or bit 2 beside none, and
 /// [`Refused::BadCount`]
@@ -469,9 +476,11 @@ pub fn sub(flags: u8, body: &[u8]) -> Result<Sub<'_>, Refused> {
     let whole = selector == WHOLE && mode == STATE;
     let fresh = flags & FRESH != 0;
     let word = flags & SUB_WORD != 0;
+    let past = flags & SUB_PAST != 0;
     if (fresh && selector != ONE_READ)
         || (flags & SUB_AT != 0 && !whole && selector != LOG_READ)
         || (word && !whole && selector != PARTITION)
+        || (past && selector != LOG_READ)
     {
         return Err(Refused::BadFlags);
     }
@@ -499,7 +508,10 @@ pub fn sub(flags: u8, body: &[u8]) -> Result<Sub<'_>, Refused> {
     }
     let log = if selector == LOG_READ {
         let from = r;
-        r.log_read(Some(at.is_none().then(|| cursor.left())))?;
+        let l = r.log_read(Some(at.is_none().then(|| cursor.left())))?;
+        if past && l.rows.left() == 0 {
+            return Err(Refused::EmptyKey);
+        }
         Some(LogBody(r.since(from)))
     } else {
         None
@@ -507,7 +519,7 @@ pub fn sub(flags: u8, body: &[u8]) -> Result<Sub<'_>, Refused> {
     if !r.is_done() {
         return Err(Refused::Trailing);
     }
-    Ok(Sub { sub, resource, selector, mode, group, cursor, at, fresh, word, key, log })
+    Ok(Sub { sub, resource, selector, mode, group, cursor, at, fresh, word, past, key, log })
 }
 
 /// Where a `SNAP` begun by [`begin_snap`] starts in its buffer, and where

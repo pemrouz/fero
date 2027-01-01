@@ -800,7 +800,7 @@ fn each_refusal_is_named() {
         (PING, 0x10),
         (ASK, 2),
         (ANSWER, 0x80),
-        (SUB, 8),
+        (SUB, 16),
         (SNAP, 32),
         (DELTA, 2),
         (END, 0x80),
@@ -1103,6 +1103,19 @@ fn each_refusal_is_named() {
     cases.push((word(sub(1, 2, &slot, &[])), Refused::BadFlags));
     cases.push((word(sub(3, 1, &slot, &[1, 1, 1, b'a'])), Refused::BadFlags));
     cases.push((word(at(sub(4, 2, &[0, 7, 2], &[0, 0, 0, 0]))), Refused::BadFlags));
+    // Flag bit 3, a past's (spec/PAST.md pick 9), beside a log read of one
+    // partition alone.
+    let past = |mut m: Vec<u8>| {
+        m[1] |= flow::SUB_PAST;
+        m
+    };
+    assert!(again(&past(sub(4, 2, &[0], &[1, 1, 1, b'a', 0, 3, 5, 0]))).is_ok());
+    assert!(again(&past(at(sub(4, 2, &[0, 7, 2], &[1, 1, 1, b'a', 0, 0, 0])))).is_ok());
+    cases.push((past(sub(4, 2, &[0], &[0, 0, 1, 0])), Refused::EmptyKey));
+    cases.push((past(sub(4, 2, &[0], &[0, 0, 2, 0, 1, 0])), Refused::BadCode));
+    cases.push((past(sub(1, 2, &slot, &[])), Refused::BadFlags));
+    cases.push((past(sub(2, 1, &slot, &[1, 1, 1, b'a'])), Refused::BadFlags));
+    cases.push((past(sub(3, 1, &slot, &[1, 1, 1, b'a'])), Refused::BadFlags));
     cases.push((fresh(sub(1, 1, &[0], &[])), Refused::BadFlags));
     cases.push((fresh(sub(1, 2, &[0], &[])), Refused::BadFlags));
     cases.push((fresh(sub(2, 1, &[0], &[1, 1, 1, b'a'])), Refused::BadFlags));
