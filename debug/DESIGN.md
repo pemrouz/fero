@@ -89,7 +89,7 @@ $ fero debug pay-o12.case --with ./app.ts
 
 ```ts
 import { again } from 'fero/debug'
-test('pay takes one tea', () => again('./pay-o12.case', { orders }))
+test('pay takes one tea', async () => assert.equal((await again('./pay-o12.case', './app.ts')).differs, null))
 ```
 
 ### 1.6 Live, stopped, or far away
@@ -195,9 +195,11 @@ What one turn told a call reaches it together, since a handler that waits for tw
 - It writes something else, in a method that acts alone: the writes are the answer, since nothing it wrote is seen before it ends.
 - It writes something else in a root method or a plan, and waits for what fero says: the run stops there, "your code does something new here". Judging a new write needs a fork, a later stage.
 
-**A call run again never reaches outside.** A handler may charge a card. So the process that runs it opens no connection, starts no program and writes no file, and one that tries is stopped, with the address it wanted. Once outside answers are recorded (`tapes.1`), it gets those.
+**The code is the app's own file**, as it is now. It is loaded whole, and its open of the call's table gives the methods and the check; no server starts, and the file goes no further than that open. An open before it gives a handle whose every call never ends.
 
-**Not repeatable.** A handler that reads the clock or draws random numbers itself, and not through `ctx`, does something new each time. Each call is run twice first, and one whose two runs differ is named so, with the first thing that differs.
+**A call run again never reaches outside.** A handler may charge a card. So the process that runs it opens no connection, looks up no name, starts no program and writes no file. One that tries is stopped, and told with the address it wanted. A handler that catches that goes on, and is held to what it then does. Node's own permission switch keeps files, programs, workers and native code from the process, and what would leave by the network is stopped at each of Node's ways out. This guards against a mistake, not against code written to get out: the code is the app's own, and a saved call holds none. Once outside answers are recorded (`tapes.1`), it gets those.
+
+**Not repeatable.** A handler that reads the clock or draws random numbers itself, and not through `ctx`, does something new each time. So each call is run twice, and one whose two runs differ is named so.
 
 ### 2.5 A saved call
 

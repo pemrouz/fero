@@ -3,11 +3,15 @@
 // and no server's address.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { Sim, loadModule, modulePath } from '../../world/wasm.ts'
 import { replayAlone } from '../../world/calls.ts'
 import { readArgs } from '../../world/options.ts'
 import { Runner } from '../../world/runner.ts'
 import type { SeedTrace } from '../../world/tape.ts'
+import { again } from '../again.ts'
 import type { Cut } from '../cut.ts'
 import { hide, valuesOf } from '../hide.ts'
 import { type Code, type Host, type Played, play } from '../play.ts'
@@ -29,7 +33,7 @@ const traceOf = async (threads: string, seed: number): Promise<SeedTrace> => {
 
 for (const [threads, seed] of [['group', 7], ['shared2', 9]] as const) test(`each call of methods seed ${seed} under ${threads} runs again from its file alone`, async () => {
   const trace = await traceOf(threads, seed)
-  const sizes: number[] = [], took = { looked: 0, rows: 0 }
+  const one = new Map<string, string>(), sizes: number[] = [], took = { looked: 0, rows: 0 }
   const red = await replayAlone(new Sim(module), trace, async (call, code, host): Promise<Played> => {
     const kept = keep(call), first = await play(kept.call, code, host)
     assert.equal(first.differs, null)
@@ -44,12 +48,31 @@ for (const [threads, seed] of [['group', 7], ['shared2', 9]] as const) test(`eac
       assert.equal(again.differs, null)
       if (!s.plain) assert.deepEqual(again, first)
     }
-    sizes.push(textOf(saved).length)
+    const text = textOf(saved)
+    sizes.push(text.length)
+    one.set(call.method, text)
     took.looked += saved.looked.length
     took.rows += saved.looked.reduce((n, x) => n + x.found.length, 0)
     return first
   })
   assert.equal(red.red, null)
+  // One of each method runs in a process of its own, which has the file and the app's code alone.
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'fero-saved-')), app = path.join(dir, 'app.ts')
+  const of = (file: string): string => JSON.stringify(new URL(file, import.meta.url).href)
+  writeFileSync(app, `import { fero } from ${of('../../server/index.ts')}
+import { worldTables } from ${of('../../world/calls.ts')}
+await fero('totals', { server: true, methods: Object.fromEntries(Object.entries(worldTables('totals') ?? {}).map(([k, run]) => [k, { at: 'any', run }])) })
+`)
+  try {
+    assert.ok(one.size > 5)
+    await Promise.all([...one].map(async ([method, text]) => {
+      const file = path.join(dir, `${method}.case`)
+      writeFileSync(file, text)
+      assert.deepEqual(await again(file, app), { differs: null, reached: [], repeats: true }, method)
+    }))
+  } finally {
+    rmSync(dir, { recursive: true })
+  }
   sizes.sort((a, b) => a - b)
   assert.ok(sizes.length > 30 && took.looked > 5 && took.rows > 3, JSON.stringify({ calls: sizes.length, ...took, sizes }))
 })

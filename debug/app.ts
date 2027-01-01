@@ -1,0 +1,35 @@
+// The methods and the check an app's own file gives a resource (debug/DESIGN.md 2.4): the file is
+// loaded as it is, and its opens are taken here before any server starts.
+import { pathToFileURL } from 'node:url'
+import { FeroError } from '../client/src/error.ts'
+import { depthOf } from '../client/src/shape.ts'
+import type { Rows } from '../client/src/shape.ts'
+import { checkOf } from '../server/check.ts'
+import { methodsOf } from '../server/handler/methods.ts'
+import { type Stage, setStage } from '../server/shared.ts'
+import type { Code } from './play.ts'
+
+/** What an open that is not the one looked for gives: a handle that the file may go on with, whose every call never ends. */
+const idle = (): unknown => new Proxy(() => {}, {
+  get: (_of, name) => (name === 'then' || typeof name === 'symbol' ? undefined : idle()),
+  apply: () => Object.assign(new Promise(() => {}), { [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => {}) }) }),
+})
+
+/** What `file`'s server open of `table` says, or an error that says why there is none. The file goes no further than that open. */
+export const codeIn = (file: string, table: string, rows: Rows): Promise<Code> => new Promise((ok, no) => {
+  const opened = new Set<string>()
+  const none = (why: string): void => { no(new Error(`${file} ${why}${opened.size === 0 ? '' : `; it opened ${[...opened].join(', ')}`}`)) }
+  const first: Stage['first'] = (name, o, server) => {
+    if (server) opened.add(name)
+    if (!server || name !== table) return Promise.resolve(idle() as never)
+    const methods = methodsOf(name, o['methods']), check = checkOf(name, o['check'])
+    if (methods instanceof FeroError) no(methods)
+    else if (check instanceof FeroError) no(check)
+    else if (depthOf((o['rows'] ?? true) as Rows) !== depthOf(rows)) none(`opens ${table} with other rows than the call had`)
+    else ok({ methods, check })
+    return new Promise(() => {})
+  }
+  // An open is given to `first` before it reads anything else of its stage.
+  setStage({ names: new Set<string>(), first } as unknown as Stage)
+  import(pathToFileURL(file).href).then(() => { none(`opens no server of ${table}`) }, (e: unknown) => { none(`threw before it opened ${table}: ${e instanceof Error ? e.message : String(e)}`) })
+})
