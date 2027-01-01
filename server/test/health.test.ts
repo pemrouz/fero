@@ -3,12 +3,14 @@
 // live read, over the addon, is live.test.ts's.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { type GroupHealth, decodeHealth, isUp, storeFile, waiting } from '../shell.ts'
+import { type GroupHealth, decodeHealth, health, isUp, storeFile, waiting } from '../shell.ts'
 import { waitLine } from '../main.ts'
 import type { Why } from '../line.ts'
 import { FeroError } from '../../client/src/error.ts'
 import { fero } from '../open.ts'
+import { world } from '../test-world/world.ts'
 import { LEADERSHIP, OPENED, WAITS } from '../items.ts'
+import './solo.ts'
 import { aroundMain, leadership, opened, outcome, take, waits } from './stub.ts'
 
 const id = (fill: number): Uint8Array => new Uint8Array(16).fill(fill)
@@ -179,4 +181,12 @@ test('a broken table: its open fails with the refusal\'s name and words, and so 
     await (await totals).close()
     assert.equal(closed, 1, 'an open that failed keeps no server up')
   })
+})
+
+test('a server of 1,300 tables leaves none out of its health', async () => {
+  const w = world()
+  try {
+    const all = await Promise.all(Array.from({ length: 1_300 }, (_, i) => fero(`t${i}`, { server: true })))
+    assert.equal(health().groups.length, 2 * (all.length + 1), 'its two groups each, and those of #sessions')
+  } finally { await w.close() }
 })

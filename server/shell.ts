@@ -244,14 +244,21 @@ const isLed = (g: GroupHealth): boolean => g.leader > 0 || g.role === 'leads' ||
 export const waiting = (holders: readonly Holder[], groups: readonly GroupHealth[]): Holder[] =>
   holders.filter((h) => !groups.some((g) => g.name === h.name && g.group === 0 && isLed(g)))
 
-const HEALTH_ROOM = 64 * 1024
+/** More than one row of call 4 takes, in bytes. */
+const HEALTH_ROW = 128
+
+/** Call 4's bytes now: it leaves out each row past the room, so a room that may be full is asked again, twice as large. */
+const healthBytes = (room = 64 * 1024): Uint8Array => {
+  const buf = new Uint8Array(room)
+  const n = line().health(buf)
+  return n > room - HEALTH_ROW ? healthBytes(2 * room) : buf.subarray(0, n)
+}
 
 /** This server's health (call 4), decoded, with the opens that wait, read on its own main thread. Throws when no server runs. */
 export const health = (): Health => {
   if (shell === null) throw new Error('fero: no server runs')
-  const buf = new Uint8Array(HEALTH_ROOM)
   const main = shell.main
-  const h = decodeHealth(buf.subarray(0, line().health(buf)), (id) => main.nameOf(id))
+  const h = decodeHealth(healthBytes(), (id) => main.nameOf(id))
   return { ...h, waits: waiting(main.holders(), h.groups) }
 }
 
