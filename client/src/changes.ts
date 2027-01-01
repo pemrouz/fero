@@ -20,6 +20,7 @@ import { refused } from './error.ts'
 import { type Free, type Given, LogRead } from './log.ts'
 import type { Logs } from './logs.ts'
 import { type Resource } from './opens.ts'
+import { now } from './world.ts'
 import { READ } from './write.ts'
 import type { Changes, Cursor, Entry, Version } from './types.ts'
 
@@ -57,6 +58,8 @@ export class Reader extends LogRead implements Changes<Entry> {
   /** Its number in the client, on each of its entries: a write from one names it so, and an entry printed shows no more. */
   readonly id: number
   readonly closed: Promise<void>
+  /** When it was made, in ms since 1970, for `f.cluster`. */
+  readonly since = now()
   #closes: { ok: () => void, err: (e: unknown) => void } | null = null
   readonly #buf: (Given | Free)[] = []
   #head = 0

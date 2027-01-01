@@ -3,6 +3,7 @@
 import { type Message } from './codec/frame.ts'
 import { type Step } from './codec/change.ts'
 import { type Parts } from './codec/version.ts'
+import { type OpenAt } from './cluster.ts'
 import { type Callback, type LinkArgs, type LiveLink } from './connect.ts'
 import { type FeroError } from './error.ts'
 import { type Link } from './link.ts'
@@ -88,6 +89,13 @@ export class Selections {
     if (this.logs.live) return true
     for (const r of this.#reads.values()) if (r.watching) return true
     return false
+  }
+
+  /** The links and readers open on `res`, for `f.cluster`: an open's `hold: 'all'` by that word. */
+  * opened(res: Resource): Generator<OpenAt> {
+    const held = new Set([...res.holds].map((h) => h.all))
+    for (const { path, link } of this.#reads.get(res.name)?.opened() ?? []) yield { path, kind: held.has(link) ? 'hold' : 'connect', since: link.since }
+    for (const r of this.logs.opened(res)) yield { path: [...r.rows, ...r.path], kind: 'changes', since: r.since }
   }
 
   // ---- The links ----

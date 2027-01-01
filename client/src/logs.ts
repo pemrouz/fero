@@ -134,9 +134,15 @@ export class Logs {
       r.begin(plan)
     }
     this.#all.add(r)
+    this.net.pulse.beat()
   }
 
-  remove(r: LogRead): void { this.#all.delete(r) }
+  remove(r: LogRead): void {
+    if (this.#all.delete(r)) this.net.pulse.beat()
+  }
+
+  /** The `changes()` readers of `res` that are open, for `f.cluster`. */
+  opened(res: Resource): Reader[] { return [...this.#all].filter((r): r is Reader => r instanceof Reader && r.res === res) }
 
   /**
    * What holds a write of `res` in `slot` made now (`changes.1`, V5-104): each reader of it whose

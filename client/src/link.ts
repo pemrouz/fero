@@ -316,6 +316,9 @@ export class Links {
     return link
   }
 
+  /** The servers a link is up to, the first made first. */
+  peers(): string[] { return [...this.#byAddress.values()].filter((l) => l !== this.line && l.state === 'up').map((l) => l.address) }
+
   /** Whether a link to `address` is up. */
   isUp(address: string): boolean { return this.#byAddress.get(address)?.state === 'up' }
 

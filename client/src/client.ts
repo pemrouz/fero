@@ -39,6 +39,7 @@ import { GIVEN, MARKED, NO_LEASE, type NoTie, READ, type Tally, encodeMark, enco
 import { type Batched, batchAtIssue } from './batch.ts'
 import { roomAtIssue } from './room.ts'
 import { callAtIssue } from './call.ts'
+import { Cluster, type ClusterHost, Outcomes, Pulse } from './cluster.ts'
 import { isFn } from './lens.ts'
 import { AGAIN_MS, TICK_MS, type Net, Timers, soonest } from './net.ts'
 import { KEYS } from './opening.ts'
@@ -134,6 +135,11 @@ export class Client {
   readonly #attempts: Attempts
   /** The writes' answers and `set(fn)`s that wait for a selection here. */
   readonly #behind: Behind
+  /** What an app sees of it: the servers and its open links, and its writes (cluster.ts). */
+  readonly #pulse = new Pulse()
+  readonly #outcomes = new Outcomes()
+  /** Who listens to either: each holds the process, as a link does. */
+  #listening = 0
   /** `set(fn)`s not ended: each holds the process, as a write does. */
   #setFns = 0
   /** What its parts are given (net.ts). */
@@ -192,6 +198,8 @@ export class Client {
       moved: (res) => { this.#behind.moved(res) },
       lined: (reader) => this.#attempts.lined(reader),
       whenShort: () => this.#attempts.whenShort(),
+      pulse: this.#pulse,
+      outcomes: this.#outcomes,
       lapsed: (s) => { if (s === this.session && this.#lease !== null) this.#lapse() },
       after: (ms, fire) => this.#timers.add(this.#clock() + ms, fire),
     }
@@ -567,6 +575,7 @@ export class Client {
     // A tied write of the old one that never left goes under the new one, and waits for its
     // register (spec/SURFACE.md 5.17 pick 2).
     if (old !== null) this.#attempts.moved(old, this.session)
+    this.#pulse.beat()
   }
 
   /**
@@ -633,6 +642,21 @@ export class Client {
     return h
   }
 
+  /** What `h`'s app sees of the servers, its open links and its writes. */
+  cluster(h: Holder): Cluster {
+    const host: ClusterHost = {
+      pulse: this.#pulse,
+      outcomes: this.#outcomes,
+      session: () => this.session.id,
+      open: () => this.open,
+      peers: () => this.#links.peers(),
+      opened: (res) => this.reads.opened(res),
+      listening: (by) => { this.#listening += by },
+      print: this.#net.print,
+    }
+    return new Cluster(host, h)
+  }
+
   /**
    * Answers the writes and calls in flight of handle `h` `closed` (2.2, "The handle"): outcome
    * `unknown` once a copy left, `refused` before; each number is a hole. At the resource's last
@@ -660,6 +684,9 @@ export class Client {
     if (h.closed) return false
     h.closed = true
     h.res.handles--
+    // Who listened through it is told, and ends.
+    this.#pulse.beat()
+    this.#outcomes.pulse.beat()
     const held = h.res.holds.delete(h)
     if (last) this.close(h.res)
     else if (held) {
@@ -680,6 +707,7 @@ export class Client {
     this.reads.closed(res)
     this.#opens.end(res)
     this.#attempts.ended(res.name)
+    this.#outcomes.closed(res.name)
     return true
   }
 
@@ -722,6 +750,7 @@ export class Client {
     const link = this.#links.get(id)
     if (link === undefined || link.state !== 'dialing') return
     link.state = 'up'
+    this.#pulse.beat()
     link.heard = this.#now
     // A directory link's lookups go at the next drain.
     if (!link.directory) this.#opens.up(link)
@@ -786,7 +815,7 @@ export class Client {
    */
   waits(): boolean {
     if (this.#opens.waiting() || this.#attempts.waiting()) return true
-    return this.#behind.any || this.#setFns > 0 || this.unread.waits || this.reads.waiting() || this.reads.watching()
+    return this.#behind.any || this.#setFns > 0 || this.#listening > 0 || this.unread.waits || this.reads.waiting() || this.reads.watching()
   }
 
   /** Whether no resource is left of those it had: a live process's client ends then (live.ts). False before the first. */
@@ -944,6 +973,7 @@ export class Client {
    */
   #lose(link: Link): void {
     this.#links.drop(link)
+    this.#pulse.beat()
     if (link.directory) {
       this.#finder.lost(link, this.#now)
       return

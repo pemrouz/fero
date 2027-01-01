@@ -121,6 +121,9 @@ interface Read {
   readonly err: (e: unknown) => void
 }
 
+/** A link that is open, and its lens's path. */
+export interface LinkAt { readonly path: readonly Step[], readonly link: LiveLink }
+
 /** What a subscription serves: a selection, or a one-time read. */
 export type Served = Whole | Part | Read
 
@@ -200,6 +203,12 @@ export class Reads {
     return false
   }
 
+  /** Its `connect()` links that are open, for `f.cluster`. */
+  * opened(): Generator<LinkAt> {
+    if (this.#whole !== null) for (const link of this.#whole.links) yield { path: [], link }
+    for (const p of this.#parts.values()) for (const link of p.links) yield { path: [p.key, ...link.path], link }
+  }
+
   // ---- connect (2.9) ----
 
   /**
@@ -224,6 +233,7 @@ export class Reads {
     // A row of a room is a place below its partition, as a field is.
     const link = new LiveLink(this.#source(sel), rows.length < 2 ? path : [...rows.slice(1), ...path], fn)
     sel.links.add(link)
+    this.#net.pulse.beat()
     // Its ends first: one that has come ends it before its picture, held here or not (`connect.10`).
     if (ends !== undefined) link.listen(ends.signal, ends.until)
     if (sel.ready) link.due()
@@ -443,6 +453,7 @@ export class Reads {
   /** A link ended: at the selection's last, it lingers, then ends (`subscribe.27`). */
   #drop(sel: Whole | Part, link: LiveLink): void {
     if (!sel.links.delete(link)) return
+    this.#net.pulse.beat()
     sel.holds--
     // Off, the last disconnect sends no END and the selection stays.
     if (sel.holds <= 0) rule('subscribe.27', () => { this.#linger(sel) })

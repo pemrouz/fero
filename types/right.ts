@@ -1,6 +1,6 @@
 // What must compile (spec/TYPES.md): each way to give a resource its types, and what each call then
 // gives. Never run. `Eq` fails to compile where a type is wider than it says, `any` among them.
-import { fero, op, type Commit, type Cursor, type Entry, type Link, type Live, type Past, type Rows, type Turn, type Version } from '../server/index.ts'
+import { fero, op, type ClusterValue, type Commit, type Cursor, type Entry, type Link, type Live, type Past, type Rows, type Turn, type Version, type WriteRow } from '../server/index.ts'
 
 type Eq<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false
 const is = <A, B>(_: Eq<A, B>): void => {}
@@ -88,6 +88,16 @@ is<typeof before.value, number | undefined>(true)
 await bolt.past(before.cursor)
 if (ack) await bolt.past(ack.version)
 await bolt.past(Promise.resolve(place), { to: new Date(1) })
+
+// The servers, and this process's own links and writes.
+const { cluster } = parts
+is<typeof cluster.value, ClusterValue>(true)
+console.log(cluster.value.groups?.[0]?.leader, cluster.value.members?.length, cluster.value.links[0]?.count)
+const watching = cluster.connect((now) => { is<typeof now, ClusterValue>(true) }, { signal: AbortSignal.timeout(1) })
+watching.disconnect()
+cluster.writes.connect((rows) => { is<typeof rows, readonly WriteRow[]>(true) })
+is<WriteRow | undefined, Awaited<ReturnType<typeof cluster.writes.lookup>>>(true)
+if (ack?.attempt !== undefined) console.log((await cluster.writes.lookup(ack.attempt))?.state)
 
 // ---- A server typed by its rows, its check among them ----
 const served = await fero<Part>('parts', { server: true, check: (next, now) => next === undefined || next.stock >= 0 || `only ${now?.stock} left` })

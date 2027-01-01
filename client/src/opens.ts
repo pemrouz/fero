@@ -367,7 +367,7 @@ export class Opens {
     res.id = check.resource
     res.incarnation = check.incarnation
     res.seeds.answered(check)
-    res.routes ??= new Routes()
+    res.routes ??= new Routes(() => { this.#net.pulse.beat() })
     const fresh = res.routes.learn(check)
     res.knows()
     link.known.add(res.name)

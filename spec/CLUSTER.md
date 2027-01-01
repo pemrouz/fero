@@ -32,9 +32,9 @@ try { await shop.data.tea.left.set(3, { timeout: '1s' }) } catch (e) {
 2. **`id`, `members` and `groups` are `undefined` until a server has answered** (`cluster.2`), never an empty list. Then they are what the last answer said. A `leader` is the one this process sends to: what an answer said last, or `null` from the moment it was found not to lead until another is known. After `close()` the value throws `ended`, as a link's does.
 3. **A server is named by its address**, `host:port`, as `hosts` and `fero ls` name it. `peers` are the ones this process has a connection to now.
 4. **`links` is what this process has open** (`cluster.3`): each path once for each kind, with how many there are and the time the oldest was opened. The kinds are `connect`, `changes` and `hold`, an open's `hold: 'all'`. They stand in the order of their paths. A `get()` or a `past()` on its way is none: it ends by itself. A link fero opened for itself is none either.
-5. **`writes.value` is a list of the writes and method calls that are not committed** (`cluster.4`), oldest first: `{ attempt, key, state, code? }`, and `method` on a call. `state` is `pending` from the call on; `refused`, with its `code`; or `unknown`, when its caller was told so and its answer is still to come. One that commits leaves the list, since its caller was told. The last 100 that were refused stay.
-6. **`lookup(attempt)`** takes the `attempt` an error carries, and gives a promise of that write's row once it has ended: `committed`, with its `version`, or `refused`. It waits while fero still asks. An attempt that this process did not make, or that ended before the last 100 that had not simply committed, gives `unknown` at once: this process cannot say.
-7. **`connect(fn)`**, on `cluster` and on `writes`, follows a link's rules: the first call a microtask after it returns, then one call in each turn of the process in which something changed, with the value then. `signal`, `until`, `disconnect()` and `close()` end it. A throw in `fn` is one line of the fault printer.
+5. **`writes.value` is a list of the writes and method calls that are not committed** (`cluster.4`): `{ attempt, key, state, code? }`, and `method` on a call. First those that ended, then those on their way, each the oldest first. `state` is `pending` from the call on; `refused`, with its `code`; or `unknown`, when its caller was told so, and its answer is still to come or never will. One that commits leaves the list, since its caller was told. The last 100 that ended so stay.
+6. **`lookup(attempt)`** takes the `attempt` an error carries, and gives a promise of that write's row once it has ended: `committed`, with its `version`, or `refused`. It waits while fero still asks. An attempt this process did not make, or has forgotten, gives `undefined` at once: this process cannot say. It forgets one that simply committed as it ends, since its caller was told, and of the others all but the last 100.
+7. **`connect(fn)`**, on `cluster` and on `writes`, follows a link's rules: the first call a microtask after it returns, then one a microtask after something changed, for all that changed before it, with the value then. `signal`, `until`, `disconnect()` and `close()` end it. A throw in `fn` is one line of the fault printer.
 8. **What is not known is not there.** `writable`, `health`, each copy's lag, memory and clients come from a server (section 5). Until they do, no field stands for them, so none reads as a good state that nobody checked.
 9. **On a server's handle** the same fields are read from its own health, with no trip: `role` is `'server'`, each group has the `lag` of this server's copy, the records it holds that its rows do not show yet, and `connect(fn)` looks for a change once a second.
 
@@ -45,14 +45,14 @@ Written before the code; each plant must turn the named check red.
 - **C1, the value** (`client/test/cluster.test.ts`): the fields before a server answers, after, after a leader moves and after a link is lost; the same object while nothing changed and a new one after; frozen to its leaves; `ended` after `close()`. Plants: `cluster.1` off, the one object changed in place; `cluster.2` off, empty lists for what is not known.
 - **C2, the links**: seeded opens and ends of links on rows, fields, rooms, the whole and logs, against a plain count by path; a loop that broke; a link ended by its signal. Plant: `cluster.3` off, a path counted once however many are open.
 - **C3, the writes**: one on its way, one committed, one refused, one that timed out and then committed, one that timed out and then was refused, a method call; the last 100; `lookup` of each, before and after its end, of another process's and of one long gone. Plant: `cluster.4` off, a refused write leaves the list.
-- **C4, `connect(fn)`**: one call a turn however many changes; none when nothing changed; each way it ends; a throw in `fn`.
+- **C4, `connect(fn)`**: one call however many changes came before it; none when nothing changed; each way it ends; a throw in `fn`.
 - **C5, a real server** (`server/test`): three servers, one killed: a client's value names another leader for the groups it led, and a server's own says the same.
 - **C6, one app** (`examples/19-cluster`): a page of who leads, and a link that was forgotten, found.
 
-**The costs, set before any run.**
+**The costs, set before any run, and as read** by [cluster.bench.ts](../client/test/cluster.bench.ts) on the cloud box *(provisional)*.
 - A `get()` and a link's commit run no line of this. A write that commits runs one check at its start and one at its end, whether anyone looks, and makes nothing.
-- Reading `value` when nothing changed: under 0.1 µs.
-- Making it anew with 1,000 links open: under 0.5 ms.
+- Reading `value` when nothing changed: under 0.1 µs. 0.01.
+- Making it anew with 1,000 links open: under 0.5 ms. 0.37.
 
 ## 4. The order
 

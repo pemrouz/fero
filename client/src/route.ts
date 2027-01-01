@@ -12,8 +12,12 @@ interface Group { members: string[], leader: string | null, turn: number }
 
 /** A resource's routes: its layout and its groups' leaders. */
 export class Routes {
+  /** Told as its layout, its members or a leader it knows changes. */
+  readonly #changed: () => void
   readonly #groupOf = new Uint16Array(SLOTS)
   readonly #groups = new Map<number, Group>()
+
+  constructor(changed: () => void = () => {}) { this.#changed = changed }
 
   /** Takes a check's answer: the layout, the members, and each leader hint it gives. Gives the groups with a new leader. */
   learn(check: CheckAnswer): number[] {
@@ -26,6 +30,7 @@ export class Routes {
       if (hint !== null && hint !== known?.leader) fresh.push(g.number)
       this.#groups.set(g.number, { members, leader: hint ?? known?.leader ?? null, turn: known?.turn ?? 0 })
     }
+    this.#changed()
     return fresh
   }
 
@@ -67,6 +72,7 @@ export class Routes {
     // Off, the same guess is tried again.
     return rule('route-smart.1', () => {
       g.leader = where
+      this.#changed()
       return true
     }, false)
   }
@@ -83,6 +89,7 @@ export class Routes {
     const i = now === null ? -1 : g.members.indexOf(now)
     g.leader = null
     g.turn = (i >= 0 ? i : g.turn) + 1
+    this.#changed()
   }
 }
 

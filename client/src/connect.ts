@@ -20,7 +20,7 @@ import { type Printer, type Sink, clean } from './fault.ts'
 import { type Step } from './codec/change.ts'
 import { type Commit, type Entry, moved } from './fold.ts'
 import { FeroError, refused } from './error.ts'
-import { type Collected, type Stop } from './world.ts'
+import { type Collected, type Stop, now } from './world.ts'
 import { type Target, listen, signalOf, untilOf } from './ends.ts'
 import { isFn, isLens, isPlainObject, optionsOf } from './lens.ts'
 import { NAMED, namedStep } from './get.ts'
@@ -61,8 +61,7 @@ const ENDED_BY: Readonly<Record<By, string>> = { disconnect: 'disconnect()', sig
 export const says = (unread: boolean): boolean => unread || !rule('connect.7', on, false)
 
 /** Calls a link's callback; a throw goes to the fault printer (`fault.1`). */
-export const call = (l: LiveLink, v: unknown, c: Commit, print: Printer): void => {
-  const fn = l.fn as Callback
+export const call = (fn: Callback, v: unknown, c: Commit, print: Printer): void => {
   // Off, the throw goes up into the link's step.
   if (rule('fault.1', () => true, false)) {
     try {
@@ -136,6 +135,8 @@ export class LiveLink {
   opening = false
   /** On the root, its own view of the whole, and on a room of its rows, made at its first read (`link-ends.7`). */
   view: View | null = null
+  /** When it was made, in ms since 1970, for `f.cluster`. */
+  readonly since = now()
   readonly #source: LinkSource
   /** The two ends of its one `ready`, kept until its picture comes: they hold the handle, which nothing else here does (`link-ends.6`). */
   #ready: { readonly ok: () => void, readonly err: (e: unknown) => void } | null = null
@@ -199,7 +200,7 @@ export class LiveLink {
     if (this.fn === null) return
     // Only a field's link asks its last value (`state-rule.1`): a row's would keep its old row.
     if (this.path.length > 0) this.last = v
-    call(this, v, this.#source.first(this.path), this.#source.print)
+    call(this.fn, v, this.#source.first(this.path), this.#source.print)
   }
 
   /** A `ready` that resolves to `v`: its handle's to the handle, which asks once and keeps it; or the open's, for its whole. */

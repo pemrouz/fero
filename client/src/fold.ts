@@ -15,7 +15,7 @@ import { Refused } from './codec/num.ts'
 import { type Change, type Step, typeCode } from './codec/change.ts'
 import { type Parts, partsOf, versionNumber, versionText } from './codec/version.ts'
 import { type Printer } from './fault.ts'
-import { type LiveLink, call } from './connect.ts'
+import { type Callback, type LiveLink, call } from './connect.ts'
 import { refused } from './error.ts'
 import { NAMED } from './get.ts'
 import type { Rec } from './types.ts'
@@ -425,7 +425,7 @@ export const deliver = (tally: FoldTally, links: Iterable<LiveLink>, made: () =>
       // Off, it takes the whole commit.
       c = rule('commit-object.3', () => { const m = (cuts ??= new Map()); return m.get(row) ?? (m.set(row, whole.cut(row)).get(row) as Commit) }, c)
     }
-    call(l, v, c, print)
+    call(l.fn as Callback, v, c, print)
     calls++
   }
   if (calls > 0) tally.delivered++

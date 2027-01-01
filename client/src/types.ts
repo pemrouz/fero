@@ -413,12 +413,61 @@ declare const streamOf: unique symbol
 export interface Typed<Row = any, M = any, G = any> { readonly name: string, readonly [typesOf]: { readonly row: Row, readonly methods: M, readonly rows: G } }
 export interface TypedStream<Row = any> { readonly name: string, readonly [streamOf]: Row }
 
+/** One path this process has links open on (spec/CLUSTER.md pick 4). */
+export interface OpenLink {
+  readonly path: readonly Key[]
+  readonly kind: 'connect' | 'changes' | 'hold'
+  readonly count: number
+  /** When the oldest of them was opened, in ms since 1970. */
+  readonly since: number
+}
+/** What this process knows of a resource's servers, and has open there. What no server has said yet is undefined. */
+export interface ClusterValue {
+  readonly id: string | undefined
+  /** This process's session, and the servers it has a connection to now. */
+  readonly me: { readonly id: string, readonly role: 'client', readonly peers: readonly string[] }
+  readonly members: readonly string[] | undefined
+  /** Each group by its number: its leader, null while none is known, and the servers that vote in it. */
+  readonly groups: Readonly<Record<number, { readonly leader: string | null, readonly voters: readonly string[] }>> | undefined
+  readonly links: readonly OpenLink[]
+}
+/** A write or a method call that is not committed; or, from `lookup`, how one ended. */
+export interface WriteRow {
+  /** What an error and an answer call `attempt`. */
+  readonly attempt: string
+  readonly key: readonly string[]
+  /** `unknown`: its caller was told that nobody could say, and its answer is still to come, or never will. */
+  readonly state: 'pending' | 'committed' | 'refused' | 'unknown'
+  /** A call's method. */
+  readonly method?: string
+  /** What its caller was told. */
+  readonly code?: string
+  /** A committed write's. */
+  readonly version?: string
+}
+/** State of this process's own, read with no trip: frozen, and the same object until it changes. */
+export interface Watched<T> {
+  readonly value: T
+  /** `fn` is given the value a microtask from now, and then after each change. */
+  connect(fn: (now: T) => void, opts?: Pick<LinkOpts, 'signal' | 'until'>): { readonly disconnect: () => void }
+}
+/** `f.cluster`. */
+export interface Cluster extends Watched<ClusterValue> {
+  /** This process's writes and calls on their way, and the last that were refused. */
+  readonly writes: Watched<readonly WriteRow[]> & {
+    /** How a write ended, once it has; undefined where this process cannot say. */
+    lookup(attempt: string): Promise<WriteRow | undefined>
+  }
+}
+
 /** A resource opened as a client. */
 export type Opened<Row = any, M = {}, G extends Shape = true> = {
   readonly name: string
   /** The address of every row. */
   readonly data: Lens<any, Row, M, 'root', keyof M extends never ? 'client' : 'door', G>
   readonly at: At<any, Row, M, 'root', keyof M extends never ? 'client' : 'door', G>
+  /** The servers, and this process's own links and writes (spec/CLUSTER.md). */
+  readonly cluster: Cluster
   /** Ends this handle. */
   close(): Promise<boolean>
 } & (keyof M extends never ? ClientWrites<Row, G> : DoorArrayWrites)
@@ -438,6 +487,7 @@ export interface OpenedStream<Row = any> {
   readonly name: string
   readonly data: StreamReads<Row, false> & { readonly [key: string]: StreamReads<Row, true> & { set(value: Row, opts?: { timeout?: Duration }): Promise<Ack> } }
   set(path: readonly [Key], value: Row, opts?: { timeout?: Duration }): Promise<Ack>
+  readonly cluster: Cluster
   close(): Promise<boolean>
 }
 

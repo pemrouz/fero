@@ -57,6 +57,7 @@ export interface Ask {
   readonly key: Key
   /** A bare mark's output slot; any other ask's slot is its key's. */
   readonly slot?: number
+  readonly method?: string | undefined
   readonly items?: Attempt['items']
   /** What it asks, encoded once by the verb (`write-surface.2`). */
   readonly body: AskBody
@@ -208,7 +209,7 @@ export class Attempts {
       name: { stream: stream.id, call },
       resource: res.name, holder, until: now + (ask.timeout ?? WRITE_MS), timed: ask.timeout !== undefined, retry: ask.retry === true, queued: -1, place: null, copies: 0, state: 'line', at: now, wait: null, left: false, clear: false, unsure: false, last: null, turn: 0, where: null,
       // A log reader not open yet holds the writes made after its call to its selection (`changes.1`). Off, none waits.
-      held: rule('changes.1', () => this.#reads.logs.holdOf(res.name, slot), null), reader: ask.reader,
+      held: rule('changes.1', () => this.#reads.logs.holdOf(res.name, slot), null), reader: ask.reader, method: ask.method, told: null,
       // Once: a write past its `timeout` still has its answer to come.
       end: (ok, value) => {
         if (handle.settled) return
@@ -217,6 +218,7 @@ export class Attempts {
       },
     }
     this.#open.push(a)
+    this.#net.outcomes.pulse.beat()
     if (lined) this.#line.push(a)
     else this.#goes(a, queued)
     this.#net.poke()
@@ -497,7 +499,9 @@ export class Attempts {
       else if (a.left) {
         if (!a.timed) continue
         a.timed = false
-        a.end(false, pastDeadline(a))
+        a.told = pastDeadline(a)
+        this.#net.outcomes.pulse.beat()
+        a.end(false, a.told)
       } else if (rule('admission-credits.2', () => true, false)) {
         this.#end(a, false, refused('timeout', a.resource, { key: keyOf(a), attempt: a.name, hint: NEVER_LEFT, detail: `never sent within ${a.timed ? 'its timeout' : '10 s'}` }), true)
       }
@@ -716,6 +720,7 @@ export class Attempts {
     if (a.slot !== null && a.life === a.stream.life && state !== 'line') a.stream.settle(a.resource, a.slot, a.number, hole)
     if (place !== null) this.#freed(place)
     if (this.#notNow.size > 0) this.resend((b) => b.at === Infinity && before(a, b) && !this.#waitsCall(b))
+    this.#net.outcomes.ended(a, ok, value)
     if (!waits) a.end(ok, value)
     this.#fromLine()
   }

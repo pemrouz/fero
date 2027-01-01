@@ -22,6 +22,7 @@
 // argument gives. A live process's is made by its first open (live.ts); the test world makes its own.
 import { on, rule } from './rule.ts'
 import { type Client } from './client.ts'
+import { type Cluster } from './cluster.ts'
 import { type Holder, type OpenEvent, shut } from './opens.ts'
 import { type LensHost, at, isPlainObject, lens, optionsOf } from './lens.ts'
 import { FeroError, refused } from './error.ts'
@@ -48,6 +49,8 @@ export interface Opened {
   touch(path: readonly unknown[], opts?: unknown): Handle<Ack>
   /** Several changes to one partition, all or none: `f.batch([{ key: [k], value }])` (batch.ts). */
   batch(writes: readonly unknown[], opts?: unknown): Handle<Ack[]>
+  /** The servers, and this process's own links and writes (spec/CLUSTER.md). */
+  readonly cluster: Cluster
   /** Ends this handle. Gives true the first time. */
   close(): Promise<boolean>
 }
@@ -166,6 +169,7 @@ export const open = (name: string, opts?: OpenOptions, client: Client | (() => C
 /** The handle `holder` of a resource on `c`, as app code has it. */
 const handleOf = (c: Client, holder: Holder): Opened => {
   const { name, holds } = holder.res
+  let cluster: Cluster | null = null
   if (holder.all !== null) holder.all.opening = false
   const given = <T>(r: Handle<T> | Error, verb: string, steps: readonly unknown[], assigned = false): Handle<T> => c.unread.given(r, name, verb, steps, assigned)
   const plain = (steps: readonly unknown[], verb: 'set' | 'remove', value: unknown, opts: unknown, assign: boolean): unknown => {
@@ -199,6 +203,7 @@ const handleOf = (c: Client, holder: Holder): Opened => {
   return {
     name,
     data: lens(host, []),
+    get cluster() { return cluster ??= c.cluster(holder) },
     at: (...keys) => at(host, [], keys),
     set: (path, value, opts) => write(path, 'set', value, opts),
     remove: (path, opts) => write(path, 'remove', undefined, opts),
