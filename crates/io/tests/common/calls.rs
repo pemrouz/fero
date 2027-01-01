@@ -213,7 +213,7 @@ fn write_to(
 
 /// The id the store beside `dir` founded for `name` (spec/HEAL.md 2.3).
 fn id(dir: &Scratch, name: &str) -> Option<[u8; 16]> {
-    Some(super::scratch::founded(dir.path(), "shop", name))
+    Some(super::scratch::founded(dir.path(), name))
 }
 
 /// Each server's place among the members as an answer names them, in
@@ -316,7 +316,7 @@ fn a_closed_open_s_word_does_nothing_after_the_reopen() -> Result<(), String> {
     // A word that names a leader no one has, of the open `resource`.
     let word = |resource: u64, at: [usize; 2]| {
         for g in 0..2u16 {
-            let group = Group { resource: super::scratch::founded(dir.path(), "shop", "orders"), group: g };
+            let group = Group { resource: super::scratch::founded(dir.path(), "orders"), group: g };
             let mut body = Vec::new();
             put_hand(&mut body, &Hand::Leader { resource, group, term: 1 << 40, leader: 9 });
             s.hand(at[1 - usize::from(g)] as u64, body);

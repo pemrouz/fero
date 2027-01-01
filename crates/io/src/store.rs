@@ -6,12 +6,13 @@
 //! - A write: the candidate the table's `start` holds, or, with none, the
 //!   one asked, marked a candidate in each group's `start` first; a kept id
 //!   there answers kept.
-//! - [`Store::create`]: the look at group 0's hold, then the exclusive
-//!   create: the object written under a side name that carries the root's
-//!   id and this start's word, flushed, hard-linked onto `id-<name hash>`
-//!   (which fails when the name is taken), the side name unlinked and the
-//!   folder flushed. The answer is the id the store holds after it; a kept
-//!   id in `start` answers kept with no create.
+//! - [`Store::create`]: the look at group 0's hold; then, for a root alone,
+//!   the candidate, with no store; else the exclusive create: the object
+//!   written under a side name that carries the root's id and this start's
+//!   word, flushed, hard-linked onto `id-<name hash>` (which fails when the
+//!   name is taken), the side name unlinked and the folder flushed. The
+//!   answer is the id the store holds after it; a kept id in `start`
+//!   answers kept with no create.
 //! - A keep: the id marked kept in each group's `start`.
 //! - [`StoreThread`]: the store thread, one a server, which answers each
 //!   kernel thread's asks once the table is taken, each to the thread that
@@ -95,7 +96,8 @@ pub fn name_hash(project: &str, name: &str) -> String {
 pub struct Store {
     tables: Arc<Tables>,
     files: Files,
-    objects: PathBuf,
+    /// The store's folder; none for a root alone (DISK 2.9).
+    objects: Option<PathBuf>,
     project: String,
     made: u64,
     /// Whether an ask waits for room.
@@ -103,26 +105,54 @@ pub struct Store {
 }
 
 impl Store {
-    /// The store of `project` at `objects`, for the start whose folder is
-    /// `files`: the folder made if it is not there, and the side names an
-    /// earlier start of this root left behind unlinked, once it does not
-    /// look live.
+    /// The store of `project` at `objects`, none for a root alone, for the
+    /// start whose folder is `files`: the folder made if it is not there,
+    /// and the side names an earlier start of this root left behind
+    /// unlinked, once it does not look live.
     ///
     /// # Errors
     /// The disk's error.
-    pub fn open(tables: Arc<Tables>, files: Files, objects: &Path, project: &str) -> io::Result<Store> {
-        let d = files.disk();
+    pub fn open(tables: Arc<Tables>, files: Files, objects: Option<&Path>, project: &str) -> io::Result<Store> {
+        let (made, full) = (0, false);
+        let s = Store { tables, files, objects: objects.map(Path::to_path_buf), project: project.into(), made, full };
+        let Some(objects) = objects else { return Ok(s) };
+        let (d, t) = (s.files.disk(), s.tables.takes());
         make_folder(d, objects)?;
-        let own = hex(&files.member());
-        let t = tables.takes();
+        let own = hex(&s.files.member());
         let log = t.root.join(crate::root::DATA).join(LOG);
         for name in d.list(objects)? {
-            let Some(word) = side_of(&name, &own).filter(|w| *w != files.word()) else { continue };
+            let Some(word) = side_of(&name, &own).filter(|w| *w != s.files.word()) else { continue };
             if live_now(d, &t.me, t.dials, &log.join(word_name(word)))?.is_none() {
                 found(d.remove_file(&objects.join(&name)))?;
             }
         }
-        Ok(Store { tables, files, objects: objects.to_path_buf(), project: project.into(), made: 0, full: false })
+        Ok(s)
+    }
+
+    /// Puts in the store each of `named`, the tables this root has an id for,
+    /// that it holds a copy of: a root alone founds with no store, and the
+    /// roots that join it later ask the store for the id (DISK 2.9).
+    ///
+    /// # Errors
+    /// A table that the store holds under another id; the disk's error.
+    pub fn join(&mut self, named: &[(String, [u8; 16])]) -> io::Result<()> {
+        let Some(objects) = self.objects.clone() else { return Ok(()) };
+        for (name, id) in named {
+            if !self.tables.takes().noted(name)? {
+                continue;
+            }
+            let there = objects.join(format!("id-{}", name_hash(&self.project, name)));
+            let known = found(self.files.disk().file_id_of(&there))?.is_some();
+            let kept = if known { self.stored(&there, name)? } else { self.create(name, *id)? };
+            if kept != *id {
+                let root = self.tables.takes().root.display();
+                return Err(io::Error::other(format!(
+                    "the table {name} was begun twice, once in {root} by a server alone in its hosts, and once by the                      other servers of this hosts list: {} names theirs. The rows of one are not in the other. Start                      this server with only its own address in hosts to read what it has, or give it an empty dir to                      join the others",
+                    there.display()
+                )));
+            }
+        }
+        Ok(())
     }
 
     fn header(&self) -> Header {
@@ -130,16 +160,17 @@ impl Store {
     }
 
     /// The exclusive create of `name` with `id`: the id the store holds
-    /// after it, `id` itself when the name was free.
+    /// after it, `id` itself when the name was free, or with no store.
     ///
     /// # Errors
     /// Another project's object or another name's; the disk's error.
     pub fn create(&mut self, name: &str, id: [u8; 16]) -> Result<[u8; 16], Bad> {
+        let Some(objects) = &self.objects else { return Ok(id) };
         let mut bytes = Vec::new();
         let object = StoreId { header: self.header(), project: &self.project, name, id };
         put_store_id(&mut bytes, &object);
         let hash = name_hash(&self.project, name);
-        let target = self.objects.join(format!("id-{hash}"));
+        let target = objects.join(format!("id-{hash}"));
         let d = self.files.disk();
         // `store-calls.1`: the object is whole before it is named. Off, it
         // is written under its own name, so a cut can leave it torn.
@@ -148,7 +179,7 @@ impl Store {
                 Ok(h) => {
                     d.write_all_at(&h, 0, &bytes)?;
                     d.sync_all(&h)?;
-                    d.sync_dir(&self.objects)?;
+                    d.sync_dir(objects)?;
                     Ok(id)
                 }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => self.stored(&target, name),
@@ -156,7 +187,7 @@ impl Store {
             };
         }
         self.made += 1;
-        let side = self.objects.join(format!(
+        let side = objects.join(format!(
             "id-{hash}.{}.{}.{}",
             hex(&self.files.member()),
             word_name(self.files.word()),
@@ -178,7 +209,7 @@ impl Store {
         // The side name goes whatever the answer; the off form of `.1`
         // moved it already.
         found(d.remove_file(&side))?;
-        d.sync_dir(&self.objects)?;
+        d.sync_dir(objects)?;
         answer
     }
 

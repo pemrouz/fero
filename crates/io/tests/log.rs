@@ -483,7 +483,7 @@ fn each_start(ring_cap: u64, n: u8) -> Result<(), String> {
     let mut room = Room::new(1 << 20);
     let ready = || leads(all[0]) && group_0(all[0], |_, _, members| members == [n, 0]);
     check!(turn_all(&all, &mut room, 30_000, ready), "server 0 leads groups of {n} voters");
-    let id = common::scratch::founded(dirs[0].path(), "shop", "orders");
+    let id = common::scratch::founded(dirs[0].path(), "orders");
     let p = part(0);
     let slot = wire::slot::slot_of(p.as_bytes(), wire::slot::SLOT_MASK);
     let (int, a, b) = (|n| Value::Int(n), &["a"][..], &["b"][..]);
@@ -606,7 +606,7 @@ fn a_reader_behind_a_log_that_is_written_comes_forward() {
     open(&server, "orders");
     let mut room = Room::new(1 << 20);
     assert!(turn_all(&[&server], &mut room, 30_000, || leads(&server)), "it leads its groups");
-    let id = common::scratch::founded(dirs[0].path(), "shop", "orders");
+    let id = common::scratch::founded(dirs[0].path(), "orders");
     let (p, seen) = (part(0), Seen::default());
     let mut c = Client::new(&hosts[0]);
     let mut link = None;
@@ -778,7 +778,7 @@ fn a_table_lost_and_taken_again_is_read_whole_and_replays() {
         }
     };
     let read = |s: &Server, to: u64, room: &mut Room| {
-        let id = common::scratch::founded(dir.path(), "shop", "orders");
+        let id = common::scratch::founded(dir.path(), "orders");
         let mut m = Vec::new();
         put_log_read(&mut m, 1, &id, 0, At::Slots(&[]), (&[Step::Text(&p)], &[]), Start::Earliest, Until::Never)
             .unwrap();

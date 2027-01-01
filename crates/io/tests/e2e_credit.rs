@@ -236,7 +236,7 @@ fn run(threads: Threads, holders: &[u64]) -> Result<(), String> {
     let flow = kernel::flow::Dials { ring_cap: 1 << 20, ..kernel::flow::Dials::default() };
     let s = common::server::led(Opts { threads, flow, ..opts(&dir, &hosts, 0, &halts) });
     common::server::open(&s, "orders");
-    let id = common::scratch::founded(dir.path(), "shop", "orders");
+    let id = common::scratch::founded(dir.path(), "orders");
     let seen = Arc::new(Mutex::new(Seen::default()));
     let stop = Arc::new(AtomicBool::new(false));
     let reader = slow_reader(&hosts[0], &id, 20, Arc::clone(&seen), Arc::clone(&stop));

@@ -507,7 +507,7 @@ impl Takes {
     /// Whether this root notes `table`, or did since this start: a delete
     /// may take the note too. Then a group's folder with no hold or no
     /// `start` was deleted, in part or whole. Off, no note is read.
-    fn noted(&self, table: &str) -> io::Result<bool> {
+    pub(crate) fn noted(&self, table: &str) -> io::Result<bool> {
         if found(self.disk.file_id_of(&self.note(table)))?.is_some() {
             self.seen().insert(String::from(table));
         }
@@ -1149,9 +1149,9 @@ fn alias(folder: &Path, other: &str, table: &str) -> Error {
 /// is not there: the table is broken, and no other (DISK 2.3).
 fn missing(table: &str, file: &str) -> Error {
     Refused::journal_unreadable(format!(
-        "{file} is not there, and this server's copy of {table} stands on it: put it back from a backup taken with \
-         the server stopped, or, only where other servers hold copies, stop this server and delete its data/, which \
-         drops its copy of every table"
+        "{file} is not there, and this folder's copy of {table} stands on it: put it back from a backup taken with \
+         its servers stopped. Only where servers with folders of their own hold copies, its servers may be stopped \
+         and its data/ deleted, which drops its copy of every table"
     ))
     .into()
 }

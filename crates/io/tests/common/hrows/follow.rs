@@ -141,7 +141,7 @@ fn a_follower_has_each_row_and_takes_the_table_with_them() -> Result<(), String>
     let answered = w.end();
     settled(&[(&a, na), (&b, nb)])?;
     check!(count(&b, nb) > 0, "no row to follow");
-    let (id, had) = (founded(root.path(), "shop", TABLE), count(&b, nb));
+    let (id, had) = (founded(root.path(), TABLE), count(&b, nb));
     for k in 1..=8 {
         check!(own(&b, id, (OWN, 0), k, 5_000), "the holder does not answer the follower's write {k}");
         let (reached, now) = (point(&b, nb), count(&b, nb));
@@ -209,7 +209,7 @@ fn followers_have_the_groups_between_them_once_the_holder_dies() -> Result<(), S
     let between = || (0..2).all(|g| b.leads(g) != c.leads(g)) && b.leads(0) != b.leads(1);
     check!(turn(&[&b, &c], 5_000, between), "the followers do not have the groups between them");
     check!(rows(&b, nb) == had && rows(&c, nc) == had, "the rows changed as the holder died");
-    let id = founded(root.path(), "shop", TABLE);
+    let id = founded(root.path(), TABLE);
     for (u, g, stream) in [(&b, 0, OWN), (&b, 1, OWN + 1), (&c, 0, OWN + 2), (&c, 1, OWN + 3)] {
         check!((1..=8).all(|k| own(u, id, (stream, g), k, 5_000)), "an own write of group {g} is not answered");
         answered.push((stream, (1..=8).collect()));

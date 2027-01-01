@@ -49,7 +49,7 @@ fn a_group_moves_to_a_new_server_under_load() -> Result<(), String> {
     check!(turn(&[&a], 10_000, || w.count() >= 50), "the first server answers {} of 50 writes", w.count());
     let nb = open(&b.s, TABLE);
     check!(turn(&[&a, &b], 5_000, || b.s.is_open(nb)), "the second server's open waits");
-    let (id, moved) = (founded(r, "shop", TABLE), || b.leads(1) && !a.leads(1));
+    let (id, moved) = (founded(r, TABLE), || b.leads(1) && !a.leads(1));
     let (mut k, mut said, end) = (0, Vec::new(), Instant::now() + Duration::from_secs(10));
     let mut after = 0;
     while after < 8 {

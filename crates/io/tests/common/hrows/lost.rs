@@ -19,6 +19,7 @@ pub const LOST_ROWS: &[(&str, Row)] = &[
     ("a_table_another_start_holds_is_known_and_waits_alone", a_table_another_start_holds_is_known_and_waits_alone),
     ("an_id_s_write_into_a_deleted_folder_stops_no_server", an_id_s_write_into_a_deleted_folder_stops_no_server),
     ("a_voter_whose_note_and_folder_went_forgets_nothing", a_voter_whose_note_and_folder_went_forgets_nothing),
+    ("a_table_begun_by_a_server_alone_is_not_begun_again", a_table_begun_by_a_server_alone_is_not_begun_again),
 ];
 
 /// How a server loses its table.
@@ -277,9 +278,9 @@ fn an_id_s_write_into_a_deleted_folder_stops_no_server() -> Result<(), String> {
 }
 
 /// DISK 2.5, `dir-lease.7`: a server judged by its touch holds `orders`, and
-/// the store's create of `stock` waits on a flush for far longer than its
-/// lease. Its record is touched all the while, so the server that waits for
-/// `orders` does not get it.
+/// its create of `stock` waits on a flush for far longer than its lease. Its
+/// record is touched all the while, so the server that waits for `orders` does
+/// not get it.
 fn a_slow_create_of_one_table_loses_no_other() -> Result<(), String> {
     let (root, world) = (Scratch::new(), World::new());
     let r = root.path();
@@ -290,13 +291,48 @@ fn a_slow_create_of_one_table_loses_no_other() -> Result<(), String> {
     let b = start(r, &FaultDisk::new(who(42), &world), 42)?;
     let nb = open(&b.s, TABLE);
     check!(turn(&[&a, &b], 5_000, || b.s.why(TABLE).is_some()), "B does not wait for orders");
-    let slow = da.pause(&[Op::SyncAll], "id-*");
+    // Its group 0's `start` is written by the take, then again with the id.
+    let writes = || da.pause(&[Op::SyncAll], &format!("{OTHER}/0/start-*"));
+    let take = writes();
     let _ = open(&a.s, OTHER);
+    check!(turn(&[&a, &b], 5_000, || take.try_arrived()), "stock is never taken");
+    let slow = writes();
+    take.go();
     check!(turn(&[&a, &b], 5_000, || slow.try_arrived()), "stock is never created");
     let lost = turn(&[&a, &b], 2_000, || b.s.is_open(nb));
     slow.go();
     check!(!lost, "B took orders from A while A's create of stock waited on the disk");
     check!(turn(&[&a, &b], 5_000, || a.holds(na)), "A leads orders no more");
+    Ok(())
+}
+
+/// DISK 2.9: a server alone in its `hosts` begins a table and answers writes.
+/// Then two more stand in `hosts` with it: the three have one table, every
+/// row in it. Where the two came first and began the table without the first,
+/// that one does not start, and says why.
+fn a_table_begun_by_a_server_alone_is_not_begun_again() -> Result<(), String> {
+    for late in [false, true] {
+        let (world, hosts, dirs) = (World::new(), ports(3), Scratch::cluster(3));
+        let server = |hosts: &[String], me: usize, pid: u32| {
+            member(&dirs, &FaultDisk::new(who(pid), &world), hosts, me, &[TABLE])
+        };
+        let alone = server(&hosts[..1], 0, 41)?;
+        check!(turn(&[&alone], 10_000, || leads(&alone.s)), "the server alone never leads the table");
+        let w = Writer::new(&hosts[0], TABLE, FIRST, 0);
+        check!(turn(&[&alone], 15_000, || w.count() >= 30), "it answers {} of 30 writes", w.count());
+        let answered = [(FIRST, w.end())];
+        check!(alone.stop(), "its stop is not clean");
+        if late {
+            let (one, two) = (server(&hosts, 1, 42)?, server(&hosts, 2, 43)?);
+            check!(turn(&[&one, &two], 20_000, || leads(&one.s) || leads(&two.s)), "the two never begin the table");
+            let why = server(&hosts, 0, 44).err().unwrap_or_default();
+            check!(why.contains("orders was begun twice"), "the first starts beside another table: {why:?}");
+        } else {
+            let (zero, one, two) = (server(&hosts, 0, 44)?, server(&hosts, 1, 42)?, server(&hosts, 2, 43)?);
+            check!(turn(&[&zero, &one, &two], 20_000, || leads_all(&zero, 1)), "the three never share the table");
+            kept(dirs[0].path(), TABLE, &answered)?;
+        }
+    }
     Ok(())
 }
 
