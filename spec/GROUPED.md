@@ -85,6 +85,11 @@ Written before the code. Each plant must turn the named check red.
 
 **The costs, each before and after.** A write to a plain resource: instructions counted at 64 writers, no more than now. A new row in a room: one lookup, timed at 100,000 rooms of 10 rows. A room's `get()` at 100 rows in a group of 100,000: within twice a plain `get()` of a 100-row value. `data`'s fold at two levels: its own bars (D3).
 
+*As read*, on the build box:
+- A plain write is 4,912 instructions at 64 writers, and was 4,918.
+- A new row of a room takes a follower 0.70 µs where the same row with a key of one step takes 0.52, and 6 bytes of tables more (`crates/kernel/tests/rooms_speed.rs`).
+- A room's `get()` is 0.21 ms at the middle of 2,000, and the row that holds the same 100 is 0.18: 1.2 times (`perf/rooms/bench.ts`, a real server). One row of that room is 0.19.
+
 ## 5. The order
 
 1. This page and the rule. 2. The byte, the log's word and its refusals. 3. Each room's places. 4. The client. 5. The server, and the types. 6. The test world, the command line, the big world. 7. The example, and one line each to the pages that say "not built".
