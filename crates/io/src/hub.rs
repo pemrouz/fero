@@ -445,9 +445,12 @@ impl Left {
         b[at..at + 4].copy_from_slice(&len.to_le_bytes());
     }
 
-    /// Leaves what the call before gave: call 0, and its event whole.
-    fn gave(&self, e: &Event<'_>) {
+    /// Leaves what the call before gave: call 0, and its event whole. Gives
+    /// whether nothing was left: the call's own record is on its way, so the
+    /// front may sleep by now, and is to be woken for this one.
+    fn gave(&self, e: &Event<'_>) -> bool {
         let mut b = self.held();
+        let taken = b.is_empty();
         b.push(0);
         let at = b.len();
         b.extend_from_slice(&[0; 4]);
@@ -455,6 +458,7 @@ impl Left {
         let len = u32::try_from(b.len() - at - 4).expect("io: what a call gave fits a tape event");
         b[at..at + 4].copy_from_slice(&len.to_le_bytes());
         b.extend_from_slice(&[0; 4]);
+        taken
     }
 
     /// The records left, given by `give` under the lock, when there are any.
@@ -971,7 +975,9 @@ impl Kernels {
         let bytes = (call != OPEN).then(|| &buf[..ix(gave)]);
         let whole = Event::Gave { call, gave, bytes };
         let fits = self.budget.takes(whole.body_len());
-        self.left.gave(&if fits { whole } else { Event::Gave { call, gave, bytes: None } });
+        if self.left.gave(&if fits { whole } else { Event::Gave { call, gave, bytes: None } }) {
+            self.records_first();
+        }
     }
 
     /// The records left put on the front's queue, which it is woken for.
@@ -1273,7 +1279,7 @@ mod tests {
         assert_eq!(read(&first), [(6, b"read".to_vec(), vec![]), (TAKE, b"take".to_vec(), threads)]);
         left.leave(9, b"", &[]);
         let gave = Event::Gave { call: 9, gave: 7, bytes: None };
-        left.gave(&gave);
+        assert!(!left.gave(&gave), "the front has the call's record still to take");
         let mut event = Vec::new();
         put_event(&mut event, &gave);
         // The queue holds an item: it comes first, and nothing is taken.
@@ -1284,6 +1290,8 @@ mod tests {
         assert_eq!(read(&out), [(9, vec![], vec![]), (0, event, vec![])]);
         assert_eq!(left.behind(&mut out, || None::<u8>), None);
         assert!(out.is_empty(), "taken once");
+        assert!(left.gave(&gave), "the front took the call's record: it is woken for this one");
+        left.flush(|b| assert_eq!(read(&b).len(), 1));
         left.flush(|_| panic!("nothing is left"));
     }
 
