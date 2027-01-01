@@ -1,6 +1,6 @@
 # Reading the past
 
-`lens.past(pos)` gives a row, or a room, as it was: a value read once from the log. This page is step A13 of [SURFACE.md](SURFACE.md) (2.12): what a user writes, what is fixed before the code, and the checks. A deriver's rows (`derive-rows.1` to `.3`) are A13's second half and not here. Words are as SURFACE's "Before you read" has them.
+`lens.past(pos)` gives a row, or a room, as it was: a value read once from the log. This page is step A13 of [SURFACE.md](SURFACE.md) (2.12): what a user writes, what is fixed before the code, and the checks. A deriver's rows are A13's second half, on [the deriver's page](../server/derive/DESIGN.md) (2.10). Words are as SURFACE's "Before you read" has them.
 
 **State.** It is all built. It builds on the log over a link ([LOG.md](LOG.md)), whose reader it is a user of.
 
@@ -77,6 +77,6 @@ Written before the code; each plant must turn the named check red.
 ## 5. Left for later
 
 - **From the nearest saved rows** (`past-reader.1`'s second half). A server saves each group's rows after every 64 MiB it logs ([DISK.md](DISK.md) 2.7), and the last save stands below most positions asked. Read from it, a room's past costs the save and at most the log since it. It needs a read of one partition out of a saved rows file, and the history window's own save for a log that is cut ([HEAL.md](HEAL.md) 3.5).
-- **A deriver with `rows`**, which opens its source's past at its marks (SURFACE 2.12).
+- **A deriver's first rows** (`rows: true`), from the same saves: it reads its source's whole log today ([the deriver's page](../server/derive/DESIGN.md) 2.10).
 - **On a server's own handle**, with the lens it has not yet (LOG pick 12).
 - Views over a past: a walk gives each commit's diff, which feeds one.

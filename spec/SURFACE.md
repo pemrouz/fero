@@ -5,7 +5,7 @@ This page is the design of slice 4, "the read surface" in [slices.json](slices.j
 The page says what is true now. The longer text it was cut from, with how each part came to be, is at `git show cb7cfd4d:spec/SURFACE.md`, under the same section numbers.
 
 - **Built**, each with its picks and tests: section 6's list.
-- **Not built yet**: smaller gaps of the judge (2.1), `data`'s build digest as the fold version (2.2), the hold of a method that acts alone (2.17), what only a server knows in `f.cluster`, and the memory guard's end on a server (2.8), a deriver's rows (2.12), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15), the tour (2.16).
+- **Not built yet**: smaller gaps of the judge (2.1), `data`'s build digest as the fold version (2.2), the hold of a method that acts alone (2.17), what only a server knows in `f.cluster`, and the memory guard's end on a server (2.8), `fero.drop` (2.13), the shipped debugger (2.14), the raise of `data`'s schedule version (2.15), the tour (2.16).
 
 Section 6 has the order of the rest, 7.2 the builder's open points and 7.3 the owner's.
 
@@ -53,7 +53,7 @@ Each pick is told where its part is: 1, 3 and 4 in 2.1; 2 in 2.2; 5 in 2.3 and 5
 | The test world | `world.3`, `world.4`, `world.6` | `server/test-world/`, `crates/solo` | [WORLD.md](WORLD.md) | `world.6`; `world.3` between two groups |
 | The types | `types.1` | `tools/typecheck.mjs` | [TYPES.md](TYPES.md) | yes |
 | The browser | `ws-listener.1` to `.3`, `browser.1` | `io`; the client | 2.11 | yes |
-| Looking back | `past-reader.1` to `.5`, `derive-rows.1` to `.3` | the client and `flow`; the deriver | [PAST.md](PAST.md), 2.12 | `past-reader.1` to `.5` |
+| Looking back | `past-reader.1` to `.5`, `derive-rows.1` to `.3` | the client and `flow`; the deriver | [PAST.md](PAST.md); [the deriver's page](../server/derive/DESIGN.md) 2.10 | `past-reader.1` to `.5`, `derive-rows.1` to `.3` |
 | `fero.drop` | `resource-drop.1` to `.3` | the kernel and `io`; the client | 2.13 | no |
 | `data` 5's part | `data-lens.1`, `.2`, `data-paths.1`, `data-sink.1` to `.4`, `data-store.6`, `.7`, `.9`, `data-views.1`, `data-fixes.1` to `.3`, `data-contract.1`, `.2` | `data`, on its own branch | 2.15 | all but `data-contract.2` and the handler's half of `data-views.1` |
 
@@ -155,9 +155,9 @@ Its own page: [BROWSER.md](BROWSER.md), pick 11 and rules `ws-listener.1` to `.3
 
 ### 2.12 Looking back
 
-**Built:** `past(pos)` (`past-reader.1` to `.5`): a row, a room or a field as it was, a value with its steps and its walk ([PAST.md](PAST.md)). Not built yet: its read from a saved picture of the rows in place of the log's start, and the deriver's rows.
+**Built:** `past(pos)` (`past-reader.1` to `.5`): a row, a room or a field as it was, a value with its steps and its walk ([PAST.md](PAST.md)). Not built yet: its read from a saved picture of the rows in place of the log's start.
 
-- **A deriver with `rows`** (`derive-rows.1` to `.3`) folds its share of the source, and gives `fn` the row after the record and the row before it. On a restart it opens the source's past at its marks, slot by slot, and folds on from there. In development it warns, naming the line, when `fn` reads `e.value` on a field record.
+- **A deriver with `rows`** (`derive-rows.1` to `.3`; `rows: true`) folds its source, and gives `fn` the row after the record and the row before it, `{ row, prev }`. In development it warns, naming the line, when `fn` reads `e.value` on a field record. **Built** ([the deriver's page](../server/derive/DESIGN.md) 2.10): at a start it reads the source's log up to its marks and folds that first; from saved rows is left, as for a past.
 
 ### 2.13 `fero.drop` (V5-64)
 
@@ -886,7 +886,7 @@ Each step has a short code, which comments, tests and other pages use.
 - A9's first three pieces: a method's place and name, its reads, waits, clock and ids, the places it wrote, and the refusals that name its methods ([METHODS.md](METHODS.md) A9a to A9c).
 - A10, all but the row below: `f.cluster`, a client's and a server's ([CLUSTER.md](CLUSTER.md)), and what a process may hold ([MEMORY.md](MEMORY.md)).
 - A11, all but the row below: a test world for an app's own tests, its shuffle, and the rows it begins with ([WORLD.md](WORLD.md)).
-- A13's first half: a row, a room or a field as it was ([PAST.md](PAST.md)).
+- A13: a row, a room or a field as it was ([PAST.md](PAST.md)), and a deriver's rows.
 - AD, in `data` 5 (2.15), all but the schedule version's raise: the lens, paths found by key, two levels, bytes a row, owned views, the commit object and versions in the diff, three fixes and the build id. fero pins it in [tools/data.mjs](../tools/data.mjs).
 
 **Not built yet:**
@@ -904,7 +904,6 @@ Each step has a short code, which comments, tests and other pages use.
 | A10 | what only a server knows in a client's `f.cluster`, and the memory guard's end on a server (2.8) | OPS-08's test; [MEMORY.md](MEMORY.md)'s checks | 7.2 item 8; slice 2's write gate for `memory-guard.4` |
 | A11 | the shuffle between two partitions of one group, and on a server's own copy ([WORLD.md](WORLD.md) 9) | `world.3` whole; TEST-12 | slice 3's slot moves |
 | A12 | the browser (2.11): fan-out over WebSocket read on the laptop | [BROWSER.md](BROWSER.md) 5, B1 and B2 | nothing |
-| A13 | a deriver's rows (2.12) | the deriver's restart | nothing |
 | A14 | `fero.drop` (2.13) | `drop`; SC-13's drop clause | slice 2's home log and store |
 | A15 | the debugger's recordings half (2.14) | `debug/check.mjs`; OPS-04's pin; the early tool's tests kept in `debug/` | A9 |
 | A16 | the ladder and the tour (2.16) | the ladder's script ends `ok`; a browser tab live on a row | A1 to A15 |

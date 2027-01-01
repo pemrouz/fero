@@ -662,7 +662,7 @@ When a local reader's cursor is below the ring, Node keeps a **feed** for it, sh
 
 A new ask of `flow`'s raises `to` and owes a `LogFrom` again. A feed ends when it reaches `to`, at its reader's end, at a `SUB` or `END` of its number, and at its resource's close. A place the log no longer holds ends the reader `expired`.
 
-**Not built yet:** the live server gives no `NodeIn::Log`, so a local reader below the ring waits there and gets nothing ([the deriver's page](derive/DESIGN.md) 7.2). Only the world and the tests feed one.
+A live server's kernel thread reads the batches from its journal (`crates/io/src/kthread.rs`); the world reads them from its copies' logs.
 
 #### Frames out
 
